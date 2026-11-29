@@ -270,10 +270,9 @@ describe('nextRunAfter', () => {
     expect(runs.every((r) => r.getHours() === 9 && r.getMinutes() === 0)).toBe(
       true
     );
-    const gap = (a: string, b: string) =>
-      (runs.find((r) => toCivil(r).startsWith(b))!.getTime() -
-        runs.find((r) => toCivil(r).startsWith(a))!.getTime()) /
-      3_600_000;
+    const at = (day: string) =>
+      (runs.find((r) => toCivil(r).startsWith(day)) as Date).getTime();
+    const gap = (a: string, b: string) => (at(b) - at(a)) / 3_600_000;
     expect(gap('2026-04-04', '2026-04-05')).toBe(25);
     expect(gap('2026-10-03', '2026-10-04')).toBe(23);
   });
