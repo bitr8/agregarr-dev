@@ -32,4 +32,10 @@ describe('TemplateEngine placeholders', () => {
       vi.useRealTimers();
     }
   });
+
+  it('leaves other brace text alone', () => {
+    expect(engine.processTemplate('Archive {year} {nope}', {})).toBe(
+      'Archive {year} {nope}'
+    );
+  });
 });
