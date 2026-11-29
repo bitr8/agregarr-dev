@@ -84,6 +84,7 @@ import {
   normalizeArticleForDisplay,
   pendingCollectionName,
 } from '@app/utils/collections/sortTitle';
+import { isRealDayMonth } from '@app/utils/collections/syncScheduleValidation';
 import {
   DATE_RANGE_ERROR,
   getTimeRestrictionErrors,
@@ -189,6 +190,9 @@ const messages = defineMessages({
   // Validation messages
   validationCollectionTypeRequired: 'Collection type is required',
   validationCollectionSubtypeRequired: 'Collection sub-type is required',
+  validationStartDateRequired: 'Start date is required',
+  validationStartDateReal: 'Enter a real date, e.g. 15-03',
+  validationStartTimeRequired: 'Start time is required',
   validationPersonMinimumItemsRequired: 'Minimum items is required',
   validationPersonMinimumItemsMin: 'Minimum items must be at least 2',
   validationFranchiseMinimumItemsRequired: 'Minimum movies is required',
@@ -1172,14 +1176,43 @@ const CollectionFormConfigForm = ({
       preset: Yup.string(),
       customCron: Yup.string(),
       startNow: Yup.boolean(),
-      startDate: Yup.string().matches(
-        /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/,
-        'Invalid date format (DD-MM)'
-      ),
-      startTime: Yup.string().matches(
-        /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/,
-        'Invalid time format (HH:MM)'
-      ),
+      startDate: Yup.string().when(['enabled', 'scheduleType', 'startNow'], {
+        is: (enabled?: boolean, scheduleType?: string, startNow?: boolean) =>
+          !!enabled && scheduleType === 'preset' && !startNow,
+        then: (schema) =>
+          schema
+            .required(intl.formatMessage(messages.validationStartDateRequired))
+            .matches(
+              /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/,
+              'Invalid date format (DD-MM)'
+            )
+            .test(
+              'real-date',
+              intl.formatMessage(messages.validationStartDateReal),
+              (value) => isRealDayMonth(value)
+            ),
+        otherwise: (schema) =>
+          schema.matches(
+            /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/,
+            'Invalid date format (DD-MM)'
+          ),
+      }),
+      startTime: Yup.string().when(['enabled', 'scheduleType', 'startNow'], {
+        is: (enabled?: boolean, scheduleType?: string, startNow?: boolean) =>
+          !!enabled && scheduleType === 'preset' && !startNow,
+        then: (schema) =>
+          schema
+            .required(intl.formatMessage(messages.validationStartTimeRequired))
+            .matches(
+              /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/,
+              'Invalid time format (HH:MM)'
+            ),
+        otherwise: (schema) =>
+          schema.matches(
+            /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/,
+            'Invalid time format (HH:MM)'
+          ),
+      }),
       firstSyncAt: Yup.string(),
     }),
 

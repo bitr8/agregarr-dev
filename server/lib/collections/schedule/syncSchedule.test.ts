@@ -507,6 +507,48 @@ describe('reconcileSchedule', () => {
   });
 });
 
+describe('live-box 6h fixtures keep their phase', () => {
+  const t = new Date(Date.UTC(2026, 10, 29, 12, 2));
+  const fixtureA = {
+    enabled: true,
+    scheduleType: 'preset',
+    preset: '6h',
+    startNow: true,
+    firstSyncAt: '2026-08-10T12:28:34.706Z',
+  } as CustomSyncSchedule;
+  const fixtureB = {
+    enabled: true,
+    scheduleType: 'preset',
+    preset: '6h',
+    startNow: true,
+    firstSyncAt: '2026-01-10T01:20:00.000Z',
+    customCron: '',
+    intervalHours: 6,
+  } as CustomSyncSchedule;
+
+  const nextOf = (s: CustomSyncSchedule, after: Date) => {
+    const { schedule, immediate } = reconcileSchedule(s, s, after, 'live');
+    expect(immediate).toBe(false);
+    const spec = toSpec(schedule) as ScheduleSpec;
+    expect(spec.kind).toBe('ms');
+    return nextRunAfter(spec, schedule.anchorAt as string, after) as Date;
+  };
+
+  it('A: next runs are :28 past 00/06/12/18 UTC (seconds truncated to :28:00)', () => {
+    const n1 = nextOf(fixtureA, t);
+    expect(n1.toISOString()).toBe('2026-11-29T12:28:00.000Z');
+    const spec = toSpec(fixtureA) as ScheduleSpec;
+    const { schedule } = reconcileSchedule(fixtureA, fixtureA, t, 'live');
+    const n2 = nextRunAfter(spec, schedule.anchorAt as string, n1) as Date;
+    expect(n2.toISOString()).toBe('2026-11-29T18:28:00.000Z');
+  });
+
+  it('B: empty customCron is a preset; next run is 13:20 UTC', () => {
+    expect(toSpec(fixtureB)).toEqual({ kind: 'ms', everyMs: 21_600_000 });
+    expect(nextOf(fixtureB, t).toISOString()).toBe('2026-11-29T13:20:00.000Z');
+  });
+});
+
 describe('spreadAnchor', () => {
   const now = L(2026, 11, 29, 10, 0);
   const minutesFromNow = (a: string) => {

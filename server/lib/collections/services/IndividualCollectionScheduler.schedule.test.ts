@@ -233,6 +233,35 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
     expect(Math.max(...delays)).toBeLessThanOrEqual(HOUR);
   });
 
+  it('ensureAnchors keeps the phase of the live 6h schedules', () => {
+    vi.setSystemTime(new Date(Date.UTC(2026, 10, 29, 12, 2)));
+    addConfig('a', {
+      enabled: true,
+      scheduleType: 'preset',
+      preset: '6h',
+      startNow: true,
+      firstSyncAt: '2026-08-10T12:28:34.706Z',
+    });
+    addConfig('b', {
+      enabled: true,
+      scheduleType: 'preset',
+      preset: '6h',
+      startNow: true,
+      firstSyncAt: '2026-01-10T01:20:00.000Z',
+      customCron: '',
+      intervalHours: 6,
+    });
+    expect(S.ensureAnchors(new Date())).toBe(2);
+    S.reconcileJobs();
+    const due = Object.fromEntries(
+      S.getJobsStatus().map((j) => [j.collectionId, j.due?.toISOString()])
+    );
+    expect(due).toEqual({
+      a: '2026-11-29T12:28:00.000Z',
+      b: '2026-11-29T13:20:00.000Z',
+    });
+  });
+
   it('custom cron is passed to node-schedule unchanged', () => {
     const spy = vi.spyOn(schedule, 'scheduleJob');
     addConfig(
