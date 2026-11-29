@@ -1,5 +1,5 @@
 import type { CollectionConfig } from '@server/lib/settings';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type MockInstance } from 'vitest';
 
 const { getTags } = vi.hoisted(() => ({ getTags: vi.fn() }));
 
@@ -39,7 +39,12 @@ describe('Radarr/Sonarr tag template context', () => {
   it('carries the tag label so {tagLabel} can be replaced', async () => {
     getTags.mockResolvedValue([{ id: 7, label: 'keep-4k' }]);
     const radarrSync = new RadarrTagCollectionSync();
-    vi.spyOn(radarrSync as never, 'getRadarrClient').mockReturnValue({
+    (
+      vi.spyOn(
+        radarrSync as never,
+        'getRadarrClient'
+      ) as unknown as MockInstance
+    ).mockReturnValue({
       getTags,
     } as never);
     const radarr = await (
@@ -53,7 +58,12 @@ describe('Radarr/Sonarr tag template context', () => {
     expect(radarr.tagLabel).toBe('keep-4k');
 
     const sonarrSync = new SonarrTagCollectionSync();
-    vi.spyOn(sonarrSync as never, 'getSonarrClient').mockReturnValue({
+    (
+      vi.spyOn(
+        sonarrSync as never,
+        'getSonarrClient'
+      ) as unknown as MockInstance
+    ).mockReturnValue({
       getTags,
     } as never);
     const sonarr = await (
