@@ -102,10 +102,10 @@ export function validateApiKeysForCollectionType(
 
     case 'overseerr':
       requirements.push({
-        service: 'Overseerr',
+        service: 'Seerr',
         required: true,
         configured: !!settings.overseerr?.apiKey,
-        settingsPath: '/settings/sources',
+        settingsPath: '/settings/downloads',
       });
       break;
 

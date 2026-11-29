@@ -41,7 +41,7 @@ export class AutoRequestService {
     const overseerrSettings = settings.overseerr;
 
     if (!overseerrSettings?.hostname || !overseerrSettings?.apiKey) {
-      throw new Error('Overseerr API settings not configured');
+      throw new Error('Seerr API settings not configured');
     }
 
     // Create fresh client with current settings
@@ -289,7 +289,7 @@ export class AutoRequestService {
 
           if (!serviceUserToUse.externalOverseerrId) {
             logger.error(
-              `Service user "${serviceUserToUse.displayName}" has no external Overseerr ID — skipping request for ${item.title}. Check Overseerr/Jellyseerr connection and service user setup.`,
+              `Service user "${serviceUserToUse.displayName}" has no external Seerr ID — skipping request for ${item.title}. Check Seerr connection and service user setup.`,
               {
                 label: 'Auto Request Service',
                 collection: config.name,

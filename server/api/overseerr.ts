@@ -243,7 +243,7 @@ class OverseerrAPI {
           }
         }
 
-        logger.error(`Overseerr API Error: ${error.message}`, {
+        logger.error(`Seerr API Error: ${error.message}`, {
           label: 'OverseerrAPI',
           url: safeUrl,
           method: error.config?.method?.toUpperCase(),
@@ -577,7 +577,7 @@ class OverseerrAPI {
       const response = await this.axios.get('/settings/main');
       const data: unknown = response.data;
       if (typeof data !== 'object' || data === null) {
-        throw new Error('Unexpected response from Overseerr /settings/main');
+        throw new Error('Unexpected response from Seerr /settings/main');
       }
       const body = data as Record<string, unknown>;
       const rawPatterns = body.ignoredPathPatterns;
@@ -594,12 +594,9 @@ class OverseerrAPI {
             : undefined,
       };
     } catch (error) {
-      logger.error(
-        `Failed to get main settings from Overseerr: ${error.message}`,
-        {
-          label: 'OverseerrAPI',
-        }
-      );
+      logger.error(`Failed to get main settings from Seerr: ${error.message}`, {
+        label: 'OverseerrAPI',
+      });
       return null;
     }
   }
