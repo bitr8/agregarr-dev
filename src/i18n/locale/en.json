@@ -575,7 +575,7 @@
   "components.Collections.Forms.tmdbSortVoteCountDesc": "Vote Count (High to Low)",
   "components.Collections.Forms.tmdbTvSortOrder": "TV Sort Order",
   "components.Collections.Forms.updateCollection": "Update Collection",
-  "components.Collections.Forms.validationAnilistUrlInvalid": "Please enter a valid AniList URL (e.g., user lists, search pages, or anime pages)",
+  "components.Collections.Forms.validationAnilistUrlInvalid": "Please enter a valid AniList URL (a user animelist or a search page)",
   "components.Collections.Forms.validationAnilistUrlRequired": "AniList list URL is required",
   "components.Collections.Forms.validationCollectionSubtypeRequired": "Collection sub-type is required",
   "components.Collections.Forms.validationCollectionTypeRequired": "Collection type is required",
