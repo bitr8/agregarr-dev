@@ -162,7 +162,25 @@ export class RadarrTagCollectionSync extends BaseCollectionSync<'radarrtag'> {
       ...this.templateEngine.getDefaultContext(),
       mediaType,
       source: 'radarrtag' as const,
+      tagLabel: await this.resolveTagLabel(config),
     };
+  }
+
+  private async resolveTagLabel(
+    config: CollectionConfig
+  ): Promise<string | undefined> {
+    if (!config.radarrTagId) return undefined;
+    const settings = getSettings();
+    const instance =
+      config.radarrInstanceId !== undefined
+        ? settings.radarr.find((i) => i.id === config.radarrInstanceId)
+        : settings.radarr.find((i) => i.isDefault) || settings.radarr[0];
+    if (!instance) return undefined;
+    const tags = await this.getRadarrClient(instance.id).getTags();
+    return (
+      tags.find((t) => t.id === config.radarrTagId)?.label ||
+      `Tag ID ${config.radarrTagId}`
+    );
   }
 
   /**

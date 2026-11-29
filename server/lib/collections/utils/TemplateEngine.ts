@@ -34,6 +34,7 @@ export interface TemplateContext {
   actor?: string; // Actor name for actor collections
   director?: string; // Director name for director collections
   value?: string; // Attribute value name for library essentials collections
+  tagLabel?: string; // Radarr/Sonarr tag label for tag collections
 }
 
 /**
@@ -49,13 +50,18 @@ export class TemplateEngine {
    * Process a template with the given context
    *
    * @param template - The template string with placeholders like {mediaType}
-   * @param context - Context object containing values for placeholder replacement
+   * @param baseContext - Context object containing values for placeholder replacement
    * @returns Processed template with placeholders replaced
    */
-  public processTemplate(template: string, context: TemplateContext): string {
+  public processTemplate(
+    template: string,
+    baseContext: TemplateContext
+  ): string {
     if (!template) {
       return '';
     }
+
+    const context = this.enhanceContextWithTime(baseContext);
 
     // Debug logging to see what context we're getting
     logger.debug('Template processing', {
@@ -173,6 +179,13 @@ export class TemplateEngine {
 
     if (context.value !== undefined) {
       processed = processed.replace(/{value}/g, context.value);
+    }
+
+    if (context.tagLabel !== undefined) {
+      processed = processed.replace(
+        /{tagLabel}/g,
+        () => context.tagLabel ?? ''
+      );
     }
 
     // Debug logging to see the final result

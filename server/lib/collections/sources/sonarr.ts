@@ -164,7 +164,25 @@ export class SonarrTagCollectionSync extends BaseCollectionSync<'sonarrtag'> {
       ...this.templateEngine.getDefaultContext(),
       mediaType,
       source: 'sonarrtag' as const,
+      tagLabel: await this.resolveTagLabel(config),
     };
+  }
+
+  private async resolveTagLabel(
+    config: CollectionConfig
+  ): Promise<string | undefined> {
+    if (!config.sonarrTagId) return undefined;
+    const settings = getSettings();
+    const instance =
+      config.sonarrInstanceId !== undefined
+        ? settings.sonarr.find((i) => i.id === config.sonarrInstanceId)
+        : settings.sonarr.find((i) => i.isDefault) || settings.sonarr[0];
+    if (!instance) return undefined;
+    const tags = await this.getSonarrClient(instance.id).getTags();
+    return (
+      tags.find((t) => t.id === config.sonarrTagId)?.label ||
+      `Tag ID ${config.sonarrTagId}`
+    );
   }
 
   /**
