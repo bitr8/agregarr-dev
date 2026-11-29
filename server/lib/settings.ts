@@ -1232,6 +1232,36 @@ class Settings {
     this.save();
   }
 
+  /**
+   * Rewrite minute steps of 60 or more, which fire hourly, to the hour step they were meant as
+   */
+  public migrateJobMinuteSteps(): void {
+    const migrationId = 'job-minute-steps-to-hours';
+
+    if (!this.data.completedMigrations) {
+      this.data.completedMigrations = [];
+    }
+    if (this.data.completedMigrations.includes(migrationId)) {
+      return;
+    }
+
+    for (const [jobId, job] of Object.entries(this.data.jobs ?? {})) {
+      const fixed = rewriteMinuteStepCron(job.schedule);
+      if (fixed) {
+        logger.info(
+          `Rewrote job ${jobId} schedule ${job.schedule} to ${fixed}`,
+          {
+            label: 'Settings Migration',
+          }
+        );
+        job.schedule = fixed;
+      }
+    }
+
+    this.data.completedMigrations.push(migrationId);
+    this.save();
+  }
+
   get main(): MainSettings {
     if (!this.data.main.apiKey) {
       this.data.main.apiKey = this.generateApiKey();
@@ -2616,6 +2646,16 @@ export const SYNC_SCHEDULE_PRESETS = [
   { key: '6m', label: 'Every 6 months', intervalHours: 4320 }, // ~180 days
   { key: '1y', label: 'Once yearly', intervalHours: 8760 }, // ~365 days
 ] as const;
+
+export const rewriteMinuteStepCron = (cron: string): string | undefined => {
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 6 || parts[0] !== '0') return undefined;
+  const step = parts[1].match(/^\*\/(\d+)$/);
+  if (!step) return undefined;
+  const minutes = parseInt(step[1], 10);
+  if (minutes < 60 || minutes % 60 !== 0 || minutes / 60 > 23) return undefined;
+  return ['0', '0', `*/${minutes / 60}`, ...parts.slice(3)].join(' ');
+};
 
 export interface CustomSyncSchedule {
   readonly enabled: boolean;

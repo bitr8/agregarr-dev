@@ -103,6 +103,8 @@ app
       });
     }
 
+    settings.migrateJobMinuteSteps();
+
     // Seed default source colors and poster template (one-time setup)
     try {
       const { seedSourceColors } = await import(

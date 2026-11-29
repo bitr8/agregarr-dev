@@ -93,6 +93,7 @@ const messages: { [messageName: string]: MessageDescriptor } = defineMessages({
     'Every {jobScheduleHours, plural, one {hour} other {{jobScheduleHours} hours}}',
   editJobScheduleSelectorMinutes:
     'Every {jobScheduleMinutes, plural, one {minute} other {{jobScheduleMinutes} minutes}}',
+  editJobScheduleSelectorEveryFiveHours: 'Every 5 hours (from midnight)',
   editJobScheduleSelectorSeconds:
     'Every {jobScheduleSeconds, plural, one {second} other {{jobScheduleSeconds} seconds}}',
   editJobScheduleUsePreset: 'Use Preset Intervals',
@@ -579,12 +580,16 @@ const SettingsJobs = () => {
                             ];
                             return presets.map((v) => (
                               <option value={v} key={`jobScheduleMinutes-${v}`}>
-                                {intl.formatMessage(
-                                  messages.editJobScheduleSelectorMinutes,
-                                  {
-                                    jobScheduleMinutes: v,
-                                  }
-                                )}
+                                {v === 300
+                                  ? intl.formatMessage(
+                                      messages.editJobScheduleSelectorEveryFiveHours
+                                    )
+                                  : intl.formatMessage(
+                                      messages.editJobScheduleSelectorMinutes,
+                                      {
+                                        jobScheduleMinutes: v,
+                                      }
+                                    )}
                               </option>
                             ));
                           })()}

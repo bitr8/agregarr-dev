@@ -1742,6 +1742,7 @@
   "components.Settings.SettingsJobsCache.editJobScheduleCustomCronInvalid": "Invalid CRON expression",
   "components.Settings.SettingsJobsCache.editJobScheduleCustomCronPlaceholder": "e.g. 0 */15 * * * * (every 15 min) or 0 0 */6 * * * (every 6 hours)",
   "components.Settings.SettingsJobsCache.editJobSchedulePrompt": "New Frequency",
+  "components.Settings.SettingsJobsCache.editJobScheduleSelectorEveryFiveHours": "Every 5 hours (from midnight)",
   "components.Settings.SettingsJobsCache.editJobScheduleSelectorHours": "Every {jobScheduleHours, plural, one {hour} other {{jobScheduleHours} hours}}",
   "components.Settings.SettingsJobsCache.editJobScheduleSelectorMinutes": "Every {jobScheduleMinutes, plural, one {minute} other {{jobScheduleMinutes} minutes}}",
   "components.Settings.SettingsJobsCache.editJobScheduleSelectorSeconds": "Every {jobScheduleSeconds, plural, one {second} other {{jobScheduleSeconds} seconds}}",
