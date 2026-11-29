@@ -2006,6 +2006,16 @@ components:
               description: 'ISO timestamp of when this schedule was first created (for persistence across restarts)'
               example: '2024-01-01T09:00:00.000Z'
               nullable: true
+            anchorAt:
+              type: string
+              description: 'Local date and time (YYYY-MM-DDTHH:mm) the schedule cycle is counted from; written by the server only'
+              example: '2026-12-05T09:00'
+              nullable: true
+          nullable: true
+        nextSyncAt:
+          type: string
+          format: date-time
+          description: 'Next scheduled sync for a preset schedule (read-only)'
           nullable: true
         downloadMode:
           type: string
@@ -2932,6 +2942,16 @@ components:
               description: 'ISO timestamp of when this schedule was first created (for persistence across restarts)'
               example: '2024-01-01T09:00:00.000Z'
               nullable: true
+            anchorAt:
+              type: string
+              description: 'Local date and time (YYYY-MM-DDTHH:mm) the schedule cycle is counted from; written by the server only'
+              example: '2026-12-05T09:00'
+              nullable: true
+          nullable: true
+        nextSyncAt:
+          type: string
+          format: date-time
+          description: 'Next scheduled sync for a preset schedule (read-only)'
           nullable: true
         downloadMode:
           type: string

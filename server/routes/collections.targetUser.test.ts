@@ -49,6 +49,8 @@ vi.mock(
   () => ({
     IndividualCollectionScheduler: {
       refreshAllJobs: vi.fn(),
+      reconcileJobs: vi.fn(),
+      syncNowOnce: vi.fn(),
       cancelCollectionSync: vi.fn(),
     },
   })

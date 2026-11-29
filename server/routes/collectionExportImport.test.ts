@@ -126,6 +126,65 @@ describe('buildExportPayload', () => {
     expect(schedule).not.toHaveProperty('firstSyncAt');
     expect(schedule).not.toHaveProperty('startNow');
   });
+
+  it('strips anchorAt and the placeholder date of a start-now schedule', () => {
+    const result = buildExportPayload(
+      makeConfig({
+        customSyncSchedule: {
+          enabled: true,
+          scheduleType: 'preset',
+          preset: '1w',
+          startNow: true,
+          startDate: '01-01',
+          startTime: '09:00',
+          firstSyncAt: '2026-01-01T00:00:00Z',
+          anchorAt: '2026-01-01T09:00',
+        },
+      })
+    );
+    expect(result.customSyncSchedule).toEqual({
+      enabled: true,
+      scheduleType: 'preset',
+      preset: '1w',
+    });
+  });
+
+  it('keeps the chosen start date of a dated schedule but drops anchorAt', () => {
+    const result = buildExportPayload(
+      makeConfig({
+        customSyncSchedule: {
+          enabled: true,
+          scheduleType: 'preset',
+          preset: '1w',
+          startNow: false,
+          startDate: '05-12',
+          startTime: '09:00',
+          anchorAt: '2026-12-05T09:00',
+        },
+      })
+    );
+    expect(result.customSyncSchedule).toEqual({
+      enabled: true,
+      scheduleType: 'preset',
+      preset: '1w',
+      startDate: '05-12',
+      startTime: '09:00',
+    });
+  });
+
+  it('import drops a hand-written anchorAt', () => {
+    const imported = buildConfigFromImport(
+      {
+        name: 'X',
+        type: 'tmdb',
+        customSyncSchedule: { enabled: true, preset: '1d', anchorAt: 'x' },
+      },
+      '10051',
+      '1',
+      'Movies'
+    );
+    expect(imported.customSyncSchedule).not.toHaveProperty('anchorAt');
+  });
 });
 
 describe('comingSoonIncludeMidSeason round trip', () => {
