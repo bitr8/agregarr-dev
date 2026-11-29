@@ -1,5 +1,6 @@
 import PlexAPI from '@server/api/plexapi';
 import {
+  canonicaliseLegacy,
   nextRunAfter,
   reconcileSchedule,
   toSpec,
@@ -106,9 +107,10 @@ export class IndividualCollectionScheduler {
       const current = c.customSyncSchedule;
       const spec = toSpec(current);
       if (!current || !spec || spec.kind === 'cron') return c;
+      const canonical = canonicaliseLegacy(current);
       const { schedule: reconciled } = reconcileSchedule(
-        current,
-        current,
+        canonical,
+        canonical,
         now,
         c.id,
         'past'
@@ -146,7 +148,14 @@ export class IndividualCollectionScheduler {
     }
 
     try {
-      this.ensureAnchors(new Date());
+      try {
+        this.ensureAnchors(new Date());
+      } catch (error) {
+        logger.error(`Failed to seed schedule anchors: ${error}`, {
+          label: 'Individual Collection Scheduler',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
       this.reconcileJobs();
       this.initialized = true;
 

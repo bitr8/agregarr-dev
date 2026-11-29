@@ -190,15 +190,15 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
     expect(S.getJobsStatus()[0].due).toEqual(due);
   });
 
-  it('500 legacy schedules: no sync for 5 minutes, one save, spread due times', async () => {
+  it('500 legacy schedules: quiet for 4m59s, one save, nothing due before boot + 5 minutes', async () => {
+    const boot = new Date(Date.UTC(2026, 10, 29, 0, 0, 30, 400));
+    vi.setSystemTime(boot);
+    const hours = [1 / 6, 6, 24, 168];
     for (let i = 0; i < 500; i++) {
-      addConfig(`legacy-${i}`, {
-        enabled: true,
-        intervalHours: i % 2 ? 24 : 168,
-      });
+      addConfig(`legacy-${i}`, { enabled: true, intervalHours: hours[i % 4] });
     }
     await S.initialize();
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await vi.advanceTimersByTimeAsync(4 * 60_000 + 59_000);
 
     expect(started).toEqual([]);
     expect(settings.save).toHaveBeenCalledTimes(1);
@@ -209,8 +209,9 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
         Boolean((c.customSyncSchedule as CustomSyncSchedule).anchorAt)
       )
     ).toBe(true);
-    const dues = new Set(status.map((j) => (j.due as Date).getTime()));
-    expect(dues.size).toBeGreaterThan(300);
+    const dues = status.map((j) => (j.due as Date).getTime());
+    expect(Math.min(...dues)).toBeGreaterThanOrEqual(boot.getTime() + 300_000);
+    expect(new Set(dues).size).toBeGreaterThan(300);
   });
 
   it('a 6m schedule fires once at its due time across hourly wakes', async () => {
@@ -257,7 +258,7 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
       S.getJobsStatus().map((j) => [j.collectionId, j.due?.toISOString()])
     );
     expect(due).toEqual({
-      a: '2026-11-29T12:28:00.000Z',
+      a: '2026-11-29T12:28:34.706Z',
       b: '2026-11-29T13:20:00.000Z',
     });
   });
@@ -276,6 +277,39 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
     S.reconcileJobs();
     expect(S.getJobsStatus()[0].due).toEqual(L(2026, 12, 3, 9, 0));
     expect(started).toEqual([]);
+  });
+
+  it('ensureAnchors turns legacy interval shapes into a preset with an anchor', () => {
+    addConfig('l1', { enabled: true, intervalHours: 6, startNow: true });
+    addConfig('l2', {
+      enabled: true,
+      scheduleType: 'custom',
+      customCron: '',
+      intervalHours: 24,
+      startNow: true,
+    });
+    addConfig('l3', { enabled: true, intervalHours: 5.5, startNow: true });
+    expect(S.ensureAnchors(new Date())).toBe(3);
+    expect(cfg('l1').customSyncSchedule).toMatchObject({
+      scheduleType: 'preset',
+      preset: '6h',
+    });
+    expect(cfg('l2').customSyncSchedule).toMatchObject({
+      scheduleType: 'preset',
+      preset: '1d',
+    });
+    expect(cfg('l3').customSyncSchedule.scheduleType).toBeUndefined();
+    S.reconcileJobs();
+    expect(S.getJobsStatus()).toHaveLength(3);
+  });
+
+  it('initialize still arms jobs when saving the anchors throws', async () => {
+    addConfig('c1', { enabled: true, intervalHours: 24, startNow: true });
+    settings.save.mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+    await S.initialize();
+    expect(S.getJobsStatus().map((j) => j.collectionId)).toEqual(['c1']);
   });
 
   it('custom cron is passed to node-schedule unchanged', () => {
