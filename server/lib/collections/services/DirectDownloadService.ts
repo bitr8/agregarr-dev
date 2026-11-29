@@ -25,6 +25,22 @@ import { missingItemFilterService } from './MissingItemFilterService';
  * This service provides a true *arr-style workflow by sending items directly to
  * Radarr/Sonarr without going through request/approval workflow
  */
+export function resolveSonarrMonitorType(
+  config: Pick<
+    CollectionConfig,
+    'directDownloadSonarrMonitorType' | 'directDownloadSonarrMonitor'
+  >,
+  sonarrSettings?: Pick<SonarrSettings, 'monitorType' | 'monitorByDefault'>
+): SonarrMonitorType {
+  if (config.directDownloadSonarrMonitorType) {
+    return config.directDownloadSonarrMonitorType;
+  }
+  if (sonarrSettings?.monitorByDefault === false) return 'none';
+  if (sonarrSettings?.monitorType) return sonarrSettings.monitorType;
+  if (config.directDownloadSonarrMonitor === false) return 'none';
+  return 'all';
+}
+
 export class DirectDownloadService {
   private tmdbAPI: TheMovieDb;
 
@@ -434,29 +450,8 @@ export class DirectDownloadService {
       config.directDownloadSonarrRootFolder ??
       sonarrSettings.activeDirectory;
 
-    // Use per-collection overrides for monitor type and searchOnAdd, fallback to server defaults
-    // Backwards compatibility: if monitorType is not set, check legacy monitorByDefault boolean
-    const getMonitorType = (): SonarrMonitorType => {
-      // First check collection-level override
-      if (config.directDownloadSonarrMonitorType) {
-        return config.directDownloadSonarrMonitorType;
-      }
-      // Then check server-level setting (sonarrSettings is guaranteed defined at this point)
-      if (sonarrSettings?.monitorType) {
-        return sonarrSettings.monitorType;
-      }
-      // Backwards compatibility: check legacy boolean settings
-      // Collection-level override takes precedence
-      if (config.directDownloadSonarrMonitor === false) {
-        return 'none';
-      }
-      if (sonarrSettings?.monitorByDefault === false) {
-        return 'none';
-      }
-      // Default to 'all'
-      return 'all';
-    };
-    const monitorType = getMonitorType();
+    // Server Monitor by Default off wins over the server monitorType; a collection-level monitorType still overrides
+    const monitorType = resolveSonarrMonitorType(config, sonarrSettings);
     // Derive monitored boolean from monitorType - matches Sonarr UI behavior
     const monitored = monitorType !== 'none';
     const searchNow =
