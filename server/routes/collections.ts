@@ -263,8 +263,14 @@ collectionsRoutes.get('/', (_req, res) => {
     collectionConfigs: configs.map((c) => {
       const out = { ...c } as Record<string, unknown>;
       delete out.nextSyncAt;
-      const next = nextSyncAt(c.customSyncSchedule, now);
-      if (next) out.nextSyncAt = next.toISOString();
+      try {
+        const next = nextSyncAt(c.customSyncSchedule, now);
+        if (next) out.nextSyncAt = next.toISOString();
+      } catch (error) {
+        logger.warn(`Could not compute next sync for ${c.id}: ${error}`, {
+          label: 'Collections API',
+        });
+      }
       return out;
     }),
   });

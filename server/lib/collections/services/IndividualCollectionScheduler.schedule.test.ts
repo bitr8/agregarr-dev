@@ -312,6 +312,49 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
     expect(S.getJobsStatus().map((j) => j.collectionId)).toEqual(['c1']);
   });
 
+  it('one malformed schedule does not stop the others from arming', () => {
+    addConfig('bad', {
+      enabled: true,
+      scheduleType: 'custom',
+      customCron: 123,
+      startNow: true,
+    });
+    addConfig('good', sched());
+    expect(() => S.ensureAnchors(new Date())).not.toThrow();
+    S.reconcileJobs();
+    expect(S.getJobsStatus().map((j) => j.collectionId)).toEqual(['good']);
+  });
+
+  it('a custom schedule with a blank cron arms no job, even with intervalHours', () => {
+    addConfig('c1', {
+      enabled: true,
+      scheduleType: 'custom',
+      customCron: '',
+      intervalHours: 6,
+      startNow: true,
+      anchorAt: '2026-11-29T00:00:00.000Z',
+    });
+    S.reconcileJobs();
+    expect(S.getJobsStatus()).toEqual([]);
+  });
+
+  it('upgrade still canonicalises a legacy custom-with-blank-cron 6h to the 6h preset', () => {
+    addConfig('c1', {
+      enabled: true,
+      scheduleType: 'custom',
+      customCron: '',
+      intervalHours: 6,
+      startNow: true,
+    });
+    expect(S.ensureAnchors(new Date())).toBe(1);
+    expect(cfg('c1').customSyncSchedule).toMatchObject({
+      scheduleType: 'preset',
+      preset: '6h',
+    });
+    S.reconcileJobs();
+    expect(S.getJobsStatus()).toHaveLength(1);
+  });
+
   it('custom cron is passed to node-schedule unchanged', () => {
     const spy = vi.spyOn(schedule, 'scheduleJob');
     addConfig(

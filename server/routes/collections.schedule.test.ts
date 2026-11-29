@@ -73,6 +73,8 @@ const stored = {
   anchorAt: '2025-12-05T09:00',
 };
 
+import { toSpec } from '@server/lib/collections/schedule/syncSchedule';
+
 describe('collection schedule routes', () => {
   let server: Server;
   let base = '';
@@ -216,6 +218,52 @@ describe('collection schedule routes', () => {
       200
     );
     expect(settings.plex.collectionConfigs[0]).not.toHaveProperty('nextSyncAt');
+  });
+
+  it('saving a custom schedule with a blank cron leaves no executable schedule', async () => {
+    settings.plex.collectionConfigs[0].customSyncSchedule = {
+      enabled: true,
+      scheduleType: 'preset',
+      preset: '6h',
+      intervalHours: 6,
+      startNow: true,
+      anchorAt: '2026-11-29T00:00:00.000Z',
+    };
+    const res = await put({
+      customSyncSchedule: {
+        enabled: true,
+        scheduleType: 'custom',
+        customCron: '',
+        startNow: true,
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(toSpec(schedule() as never)).toBeNull();
+  });
+
+  it('GET survives one malformed schedule and still reports the others', async () => {
+    settings.plex.collectionConfigs.push({
+      id: 'bad',
+      name: 'Bad',
+      type: 'trakt',
+      libraryId: '1',
+      customSyncSchedule: {
+        enabled: true,
+        scheduleType: 'custom',
+        customCron: 123,
+        startNow: true,
+      },
+    });
+    const res = await fetch(`${base}/`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()).collectionConfigs as {
+      id: string;
+      nextSyncAt?: string;
+    }[];
+    expect(body.find((c) => c.id === 'c1')?.nextSyncAt).toBe(
+      new Date(2026, 11, 4, 9, 0).toISOString()
+    );
+    expect(body.find((c) => c.id === 'bad')).not.toHaveProperty('nextSyncAt');
   });
 
   describe('linked collections', () => {

@@ -104,29 +104,38 @@ export class IndividualCollectionScheduler {
     const configs = settings.plex.collectionConfigs || [];
     let changed = 0;
     const next = configs.map((c) => {
-      const current = c.customSyncSchedule;
-      const spec = toSpec(current);
-      if (!current || !spec || spec.kind === 'cron') return c;
-      const canonical = canonicaliseLegacy(current);
-      const { schedule: reconciled } = reconcileSchedule(
-        canonical,
-        canonical,
-        now,
-        c.id,
-        'past'
-      );
-      const keys = new Set([
-        ...Object.keys(current),
-        ...Object.keys(reconciled),
-      ]);
-      const same = [...keys].every(
-        (k) =>
-          (current as unknown as Record<string, unknown>)[k] ===
-          (reconciled as unknown as Record<string, unknown>)[k]
-      );
-      if (same) return c;
-      changed++;
-      return { ...c, customSyncSchedule: reconciled };
+      try {
+        const current = c.customSyncSchedule;
+        if (!current?.enabled) return c;
+        const canonical = canonicaliseLegacy(current);
+        const spec = toSpec(canonical);
+        if (!spec || spec.kind === 'cron') return c;
+        const { schedule: reconciled } = reconcileSchedule(
+          canonical,
+          canonical,
+          now,
+          c.id,
+          'past'
+        );
+        const keys = new Set([
+          ...Object.keys(current),
+          ...Object.keys(reconciled),
+        ]);
+        const same = [...keys].every(
+          (k) =>
+            (current as unknown as Record<string, unknown>)[k] ===
+            (reconciled as unknown as Record<string, unknown>)[k]
+        );
+        if (same) return c;
+        changed++;
+        return { ...c, customSyncSchedule: reconciled };
+      } catch (error) {
+        logger.warn(`Could not seed schedule anchor for ${c.id}: ${error}`, {
+          label: 'Individual Collection Scheduler',
+          collectionId: c.id,
+        });
+        return c;
+      }
     });
     if (changed > 0) {
       settings.plex.collectionConfigs = next;
@@ -186,8 +195,15 @@ export class IndividualCollectionScheduler {
     const configs = getSettings().plex.collectionConfigs || [];
     const wanted = new Map<string, DesiredJob>();
     for (const c of configs) {
-      const d = this.desired(c.customSyncSchedule);
-      if (d) wanted.set(c.id, d);
+      try {
+        const d = this.desired(c.customSyncSchedule);
+        if (d) wanted.set(c.id, d);
+      } catch (error) {
+        logger.warn(`Ignoring malformed schedule for ${c.id}: ${error}`, {
+          label: 'Individual Collection Scheduler',
+          collectionId: c.id,
+        });
+      }
     }
 
     for (const id of [...this.jobs.keys()]) {

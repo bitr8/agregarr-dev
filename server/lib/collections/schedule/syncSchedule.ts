@@ -127,31 +127,51 @@ const specFromHours = (hours: number): ScheduleSpec | null => {
   return { kind: 'ms', everyMs: Math.round(hours * HOUR_MS) };
 };
 
+const cronOf = (s: CustomSyncSchedule): string | null =>
+  typeof s.customCron === 'string' && s.customCron.trim() ? s.customCron : null;
+
 export const toSpec = (
   s: CustomSyncSchedule | undefined
 ): ScheduleSpec | null => {
   if (!s?.enabled) return null;
-  if (s.scheduleType === 'custom' && s.customCron?.trim()) {
-    return { kind: 'cron', expr: s.customCron };
+  if (s.scheduleType === 'custom') {
+    const expr = cronOf(s);
+    return expr ? { kind: 'cron', expr } : null;
   }
-  if (s.scheduleType === 'preset' && s.preset && PRESET_SPECS[s.preset]) {
+  if (
+    s.scheduleType === 'preset' &&
+    typeof s.preset === 'string' &&
+    PRESET_SPECS[s.preset]
+  ) {
     return PRESET_SPECS[s.preset];
   }
-  if (s.intervalHours) return specFromHours(s.intervalHours);
+  if (typeof s.intervalHours === 'number')
+    return specFromHours(s.intervalHours);
   return null;
 };
 
-// Legacy intervalHours configs that equal a preset become that preset.
+// Upgrade only: legacy intervalHours configs (including custom with a blank cron) become a preset.
 export const canonicaliseLegacy = (
   s: CustomSyncSchedule
 ): CustomSyncSchedule => {
-  const spec = toSpec(s);
-  if (!spec || spec.kind === 'cron' || !s.intervalHours) return s;
-  if (s.scheduleType === 'preset' && s.preset && PRESET_SPECS[s.preset]) {
+  if (
+    !s.enabled ||
+    typeof s.intervalHours !== 'number' ||
+    !(s.intervalHours > 0)
+  ) {
+    return s;
+  }
+  if (s.scheduleType === 'custom' && cronOf(s)) return s;
+  if (
+    s.scheduleType === 'preset' &&
+    typeof s.preset === 'string' &&
+    PRESET_SPECS[s.preset]
+  ) {
     return s;
   }
   const key = presetKeyForHours(s.intervalHours);
-  return key ? { ...s, scheduleType: 'preset', preset: key } : s;
+  if (key) return { ...s, scheduleType: 'preset', preset: key };
+  return s.scheduleType === 'custom' ? { ...s, scheduleType: 'preset' } : s;
 };
 
 const specEqual = (a: ScheduleSpec | null, b: ScheduleSpec | null): boolean =>
@@ -186,10 +206,12 @@ export const resolveDateAnchor = (
   const dir = mode === 'future' ? 1 : -1;
   for (let n = 0; n < 9; n++) {
     const y = now.getFullYear() + dir * n;
-    if (dd > daysInMonth(y, mm - 1)) continue;
-    const at = new Date(y, mm - 1, dd, t.h, t.mi).getTime();
+    const dim = daysInMonth(y, mm - 1);
+    if (dd > dim && isRealDayMonth(startDate)) continue;
+    const day = Math.min(dd, dim);
+    const at = new Date(y, mm - 1, day, t.h, t.mi).getTime();
     if (mode === 'future' ? at >= now.getTime() : at <= now.getTime()) {
-      return `${pad(y, 4)}-${pad(mm)}-${pad(dd)}T${pad(t.h)}:${pad(t.mi)}`;
+      return `${pad(y, 4)}-${pad(mm)}-${pad(day)}T${pad(t.h)}:${pad(t.mi)}`;
     }
   }
   /* c8 ignore next */
@@ -288,7 +310,10 @@ export const reconcileSchedule = (
   }
 
   const t = parseTime(merged.startTime);
-  if (isRealDayMonth(merged.startDate) && t) {
+  const clampable =
+    dateMode === 'past' &&
+    /^(0[1-9]|[12]\d|3[01])-(0[1-9]|1[0-2])$/.test(merged.startDate ?? '');
+  if ((isRealDayMonth(merged.startDate) || clampable) && t) {
     const [dd, mm] = (merged.startDate as string).split('-');
     const pc = prev?.anchorAt ? anchorCivil(prev.anchorAt) : null;
     const pt = parseTime(prev?.startTime);
@@ -299,7 +324,7 @@ export const reconcileSchedule = (
       pt?.h === t.h &&
       pt?.mi === t.mi &&
       pc !== null &&
-      pc.d === Number(dd) &&
+      pc.d === Math.min(Number(dd), daysInMonth(pc.y, pc.mo)) &&
       pc.mo + 1 === Number(mm) &&
       pc.h === t.h &&
       pc.mi === t.mi;

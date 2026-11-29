@@ -744,7 +744,7 @@ describe('reconcileSchedule mode changes and repairs', () => {
 });
 
 describe('legacy shapes', () => {
-  it('custom type with a blank cron falls back to intervalHours', () => {
+  it('custom type with a blank or non-string cron has no spec, even with intervalHours', () => {
     const s = {
       enabled: true,
       scheduleType: 'custom',
@@ -752,8 +752,15 @@ describe('legacy shapes', () => {
       intervalHours: 6,
       startNow: true,
     } as CustomSyncSchedule;
-    expect(toSpec(s)).toEqual({ kind: 'ms', everyMs: 21_600_000 });
-    expect(toSpec({ ...s, intervalHours: undefined })).toBeNull();
+    expect(toSpec(s)).toBeNull();
+    expect(toSpec({ ...s, customCron: 123 as unknown as string })).toBeNull();
+    expect(
+      toSpec({
+        ...s,
+        scheduleType: 'preset',
+        customCron: 123 as unknown as string,
+      })
+    ).toEqual({ kind: 'ms', everyMs: 21_600_000 });
   });
 
   it('canonicaliseLegacy maps preset-equal intervals and leaves others', () => {
@@ -773,5 +780,60 @@ describe('legacy shapes', () => {
     ).toMatchObject({ scheduleType: 'preset', preset: '1d' });
     const odd = { ...base, intervalHours: 5.5 };
     expect(canonicaliseLegacy(odd)).toBe(odd);
+    expect(
+      canonicaliseLegacy({ ...odd, scheduleType: 'custom', customCron: '' })
+    ).toMatchObject({ scheduleType: 'preset' });
+  });
+});
+
+describe('past-mode date repair (upgrade and import)', () => {
+  const t = L(2026, 11, 29, 10, 0);
+
+  it('an impossible day keeps its clock time, clamped to the month length', () => {
+    const s = sched({
+      preset: '1d',
+      startNow: false,
+      startDate: '31-04',
+      startTime: '07:30',
+      anchorAt: undefined,
+    });
+    const r = reconcileSchedule(s, s, t, 'c1', 'past');
+    expect(r.schedule.startNow).toBe(false);
+    expect(r.schedule.anchorAt).toBe('2026-04-30T07:30');
+    expect(
+      toCivil(
+        nextRunAfter(
+          { kind: 'days', step: 1 },
+          r.schedule.anchorAt as string,
+          t
+        ) as Date
+      )
+    ).toBe('2026-11-30T07:30');
+    const again = reconcileSchedule(r.schedule, r.schedule, t, 'c1', 'past');
+    expect(again.schedule.anchorAt).toBe('2026-04-30T07:30');
+  });
+
+  it('a blank time still repairs to start-now', () => {
+    const s = sched({
+      startNow: false,
+      startDate: '31-04',
+      startTime: '',
+      anchorAt: undefined,
+    });
+    expect(reconcileSchedule(s, s, t, 'c1', 'past').schedule.startNow).toBe(
+      true
+    );
+  });
+
+  it('a save still rejects or repairs the impossible day instead of clamping', () => {
+    const s = sched({
+      startNow: false,
+      startDate: '31-04',
+      startTime: '07:30',
+      anchorAt: undefined,
+    });
+    expect(reconcileSchedule(undefined, s, t, 'c1').schedule.startNow).toBe(
+      true
+    );
   });
 });

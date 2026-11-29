@@ -491,7 +491,8 @@ collectionExportImportRoutes.post(
                   undefined,
                   config.customSyncSchedule,
                   now,
-                  config.id
+                  config.id,
+                  'past'
                 ).schedule,
               }
             : config
