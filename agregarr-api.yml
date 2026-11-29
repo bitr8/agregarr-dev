@@ -598,6 +598,7 @@ components:
             - libraryRecommended
         maxItems:
           type: integer
+          nullable: true
           example: 20
         mediaType:
           type: string
@@ -1231,7 +1232,6 @@ components:
         - subtype
         - template
         - visibilityConfig
-        - maxItems
     CollectionConfigCreate:
       type: object
       description: 'Schema for creating a new collection configuration'
