@@ -2323,6 +2323,7 @@ components:
             - libraryRecommended
         maxItems:
           type: integer
+          nullable: true
           example: 20
         mediaType:
           type: string
@@ -2574,6 +2575,7 @@ components:
             - first
             - latest
             - airing
+            - null
           description: 'Order to grab seasons: first N seasons (default), N latest seasons (including unreleased), or N most recently aired seasons'
           example: 'first'
           nullable: true

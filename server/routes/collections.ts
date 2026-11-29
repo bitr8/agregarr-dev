@@ -21,6 +21,7 @@ import type {
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
+import { clearNulledFields } from '@server/utils/clearNulledFields';
 import { withSupportedTargetUser } from '@server/utils/targetUserSupport';
 import { Router } from 'express';
 
@@ -784,6 +785,8 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         lastSyncWarningAt: configToUpdate.lastSyncWarningAt, // Sync warning timestamp is per-library
         missing: configToUpdate.missing, // Missing status is per-library (can exist in one library but not another)
       });
+
+      updatedConfig = clearNulledFields(updatedConfig, req.body);
 
       if (
         pendingRepositionRank !== undefined &&
