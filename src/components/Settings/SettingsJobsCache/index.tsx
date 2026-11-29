@@ -24,6 +24,7 @@ import type { MessageDescriptor } from 'react-intl';
 import { defineMessages, FormattedRelativeTime, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
 import useSWR from 'swr';
+import { cronPartsToMinutes, minutesToCronParts } from './jobCron';
 
 const messages: { [messageName: string]: MessageDescriptor } = defineMessages({
   jobsandcache: 'Jobs',
@@ -180,9 +181,7 @@ const parseCronToInterval = (
       return match ? parseInt(match[1], 10) : undefined;
     } else if (interval === 'minutes') {
       // Pattern: * */{minutes} ...
-      const minutesPart = parts[1];
-      const match = minutesPart.match(/^\*\/(\d+)$/);
-      return match ? parseInt(match[1], 10) : undefined;
+      return cronPartsToMinutes(parts[1], parts[2]);
     } else if (interval === 'hours') {
       // Pattern: 0 */{hours} ...
       const hoursPart = parts[2];
@@ -388,7 +387,11 @@ const SettingsJobs = () => {
             '*'
           );
         } else if (jobModalState.job?.interval === 'minutes') {
-          jobScheduleCron[1] = `*/${jobModalState.scheduleMinutes}`;
+          const [minutePart, hourPart] = minutesToCronParts(
+            jobModalState.scheduleMinutes
+          );
+          jobScheduleCron[1] = minutePart;
+          jobScheduleCron[2] = hourPart;
         } else if (jobModalState.job?.interval === 'hours') {
           jobScheduleCron[2] = `*/${jobModalState.scheduleHours}`;
         } else {
