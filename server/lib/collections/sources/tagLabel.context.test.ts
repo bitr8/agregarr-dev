@@ -54,7 +54,14 @@ describe('Radarr/Sonarr tag template context', () => {
           m: 'movie'
         ) => Promise<{ tagLabel?: string }>;
       }
-    ).createTemplateContext({ radarrTagId: 7 } as CollectionConfig, 'movie');
+    ).createTemplateContext(
+      {
+        id: 'c1',
+        radarrTagId: 7,
+        template: '{tagLabel} Movies',
+      } as CollectionConfig,
+      'movie'
+    );
     expect(radarr.tagLabel).toBe('keep-4k');
 
     const sonarrSync = new SonarrTagCollectionSync();
@@ -73,7 +80,57 @@ describe('Radarr/Sonarr tag template context', () => {
           m: 'tv'
         ) => Promise<{ tagLabel?: string }>;
       }
-    ).createTemplateContext({ sonarrTagId: 7 } as CollectionConfig, 'tv');
+    ).createTemplateContext(
+      {
+        id: 'c2',
+        sonarrTagId: 7,
+        template: '{tagLabel} Shows',
+      } as CollectionConfig,
+      'tv'
+    );
     expect(sonarr.tagLabel).toBe('keep-4k');
+  });
+
+  it('skips the lookup when the title does not use {tagLabel}', async () => {
+    getTags.mockClear();
+    const sync = new RadarrTagCollectionSync();
+    vi.spyOn(sync as never, 'getRadarrClient');
+    const ctx = await (
+      sync as unknown as {
+        createTemplateContext: (
+          c: CollectionConfig,
+          m: 'movie'
+        ) => Promise<{ tagLabel?: string }>;
+      }
+    ).createTemplateContext(
+      { id: 'c3', radarrTagId: 7, template: 'Plain' } as CollectionConfig,
+      'movie'
+    );
+    expect(ctx.tagLabel).toBeUndefined();
+    expect(getTags).not.toHaveBeenCalled();
+  });
+
+  it('does not throw when the tag lookup fails', async () => {
+    getTags.mockRejectedValue(new Error('down'));
+    const sync = new RadarrTagCollectionSync();
+    (
+      vi.spyOn(sync as never, 'getRadarrClient') as unknown as MockInstance
+    ).mockReturnValue({ getTags } as never);
+    const ctx = await (
+      sync as unknown as {
+        createTemplateContext: (
+          c: CollectionConfig,
+          m: 'movie'
+        ) => Promise<{ tagLabel?: string }>;
+      }
+    ).createTemplateContext(
+      {
+        id: 'c4',
+        radarrTagId: 7,
+        template: '{tagLabel} Movies',
+      } as CollectionConfig,
+      'movie'
+    );
+    expect(ctx.tagLabel).toBeUndefined();
   });
 });
