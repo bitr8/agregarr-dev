@@ -110,7 +110,8 @@ export class IndividualCollectionScheduler {
         current,
         current,
         now,
-        c.id
+        c.id,
+        'past'
       );
       const keys = new Set([
         ...Object.keys(current),

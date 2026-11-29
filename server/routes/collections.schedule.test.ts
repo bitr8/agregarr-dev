@@ -125,6 +125,20 @@ describe('collection schedule routes', () => {
     expect(schedule()).toEqual(stored);
   });
 
+  it('keeps a past anchor when the same visible date is saved again', async () => {
+    const pastStored = {
+      ...stored,
+      anchorAt: '2026-01-01T09:00',
+      startDate: '01-01',
+    };
+    settings.plex.collectionConfigs[0].customSyncSchedule = pastStored;
+    const res = await put({
+      customSyncSchedule: { ...pastStored, anchorAt: undefined },
+    });
+    expect(res.status).toBe(200);
+    expect(schedule()).toEqual(pastStored);
+  });
+
   it('rejects an impossible start date with 400 and does not save', async () => {
     const res = await put({
       customSyncSchedule: { ...stored, startDate: '31-04' },

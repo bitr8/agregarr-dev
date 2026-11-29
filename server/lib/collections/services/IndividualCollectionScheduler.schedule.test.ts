@@ -262,6 +262,22 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
     });
   });
 
+  it('ensureAnchors seeds a dated weekly schedule from the past occurrence', () => {
+    addConfig('w', {
+      enabled: true,
+      scheduleType: 'preset',
+      preset: '1w',
+      startNow: false,
+      startDate: '01-01',
+      startTime: '09:00',
+    });
+    expect(S.ensureAnchors(new Date())).toBe(1);
+    expect(cfg('w').customSyncSchedule.anchorAt).toBe('2026-01-01T09:00');
+    S.reconcileJobs();
+    expect(S.getJobsStatus()[0].due).toEqual(L(2026, 12, 3, 9, 0));
+    expect(started).toEqual([]);
+  });
+
   it('custom cron is passed to node-schedule unchanged', () => {
     const spy = vi.spyOn(schedule, 'scheduleJob');
     addConfig(

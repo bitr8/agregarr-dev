@@ -140,17 +140,21 @@ const specEqual = (a: ScheduleSpec | null, b: ScheduleSpec | null): boolean =>
 
 const civilToDate = (c: Civil): Date => new Date(c.y, c.mo, c.d, c.h, c.mi);
 
-// Next occurrence of DD-MM HH:MM at or after now; 29-02 waits for a leap year.
+// 'future': next occurrence at or after now (saves). 'past': most recent at or before now (upgrade seeding).
 export const resolveDateAnchor = (
   startDate: string,
   startTime: string,
-  now: Date
+  now: Date,
+  mode: 'future' | 'past' = 'future'
 ): string => {
   const [dd, mm] = startDate.split('-').map(Number);
   const t = parseTime(startTime) as { h: number; mi: number };
-  for (let y = now.getFullYear(); y < now.getFullYear() + 9; y++) {
+  const dir = mode === 'future' ? 1 : -1;
+  for (let n = 0; n < 9; n++) {
+    const y = now.getFullYear() + dir * n;
     if (dd > daysInMonth(y, mm - 1)) continue;
-    if (new Date(y, mm - 1, dd, t.h, t.mi).getTime() >= now.getTime()) {
+    const at = new Date(y, mm - 1, dd, t.h, t.mi).getTime();
+    if (mode === 'future' ? at >= now.getTime() : at <= now.getTime()) {
       return `${pad(y, 4)}-${pad(mm)}-${pad(dd)}T${pad(t.h)}:${pad(t.mi)}`;
     }
   }
@@ -217,7 +221,8 @@ export const reconcileSchedule = (
   prev: CustomSyncSchedule | undefined,
   merged: CustomSyncSchedule,
   now: Date,
-  collectionId = ''
+  collectionId = '',
+  dateMode: 'future' | 'past' = 'future'
 ): ReconcileResult => {
   const spec = toSpec(merged);
   if (!merged.enabled || merged.scheduleType === 'custom' || !spec) {
@@ -262,7 +267,8 @@ export const reconcileSchedule = (
           : resolveDateAnchor(
               merged.startDate as string,
               merged.startTime as string,
-              now
+              now,
+              dateMode
             )
       ),
       immediate: false,

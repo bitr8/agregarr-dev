@@ -506,6 +506,72 @@ describe('reconcileSchedule', () => {
   });
 });
 
+describe('upgrade seeding of dated schedules (past mode)', () => {
+  const t = L(2026, 11, 29, 10, 0);
+  const seeded = (over: Partial<CustomSyncSchedule>) => {
+    const s = sched({
+      startNow: false,
+      startDate: '01-01',
+      startTime: '09:00',
+      anchorAt: undefined,
+      ...over,
+    });
+    const r = reconcileSchedule(s, s, t, 'c1', 'past');
+    expect(r.immediate).toBe(false);
+    return r.schedule;
+  };
+  const next = (s: CustomSyncSchedule) =>
+    toCivil(
+      nextRunAfter(toSpec(s) as ScheduleSpec, s.anchorAt as string, t) as Date
+    );
+
+  it('resolves to the most recent occurrence at or before now', () => {
+    expect(resolveDateAnchor('01-01', '09:00', t, 'past')).toBe(
+      '2026-01-01T09:00'
+    );
+    expect(resolveDateAnchor('29-11', '10:00', t, 'past')).toBe(
+      '2026-11-29T10:00'
+    );
+    expect(resolveDateAnchor('29-11', '11:00', t, 'past')).toBe(
+      '2025-11-29T11:00'
+    );
+    expect(resolveDateAnchor('29-02', '09:00', t, 'past')).toBe(
+      '2024-02-29T09:00'
+    );
+  });
+
+  it('weekly 01-01 keeps cycling on its weekday (Thursday)', () => {
+    expect(next(seeded({ preset: '1w' }))).toBe('2026-12-03T09:00');
+  });
+
+  it('yearly 01-01 next fires 01-01-2027', () => {
+    expect(next(seeded({ preset: '1y' }))).toBe('2027-01-01T09:00');
+  });
+
+  it('monthly 31-01 next fires on the last day of November', () => {
+    expect(next(seeded({ preset: '1m', startDate: '31-01' }))).toBe(
+      '2026-11-30T09:00'
+    );
+  });
+
+  it('a save keeps an existing anchor when the visible date is unchanged', () => {
+    const prev = sched({
+      preset: '1w',
+      startNow: false,
+      startDate: '01-01',
+      startTime: '09:00',
+      anchorAt: '2026-01-01T09:00',
+    });
+    const r = reconcileSchedule(
+      prev,
+      { ...prev, anchorAt: undefined },
+      t,
+      'c1'
+    );
+    expect(r.schedule.anchorAt).toBe('2026-01-01T09:00');
+  });
+});
+
 describe('live-box 6h fixtures keep their phase', () => {
   const t = new Date(Date.UTC(2026, 10, 29, 12, 2));
   const fixtureA = {
