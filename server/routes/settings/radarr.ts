@@ -9,6 +9,8 @@ import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { Router } from 'express';
 
+const TEST_TIMEOUT_MS = 10000;
+
 const radarrRoutes = Router();
 
 radarrRoutes.get('/', (_req, res) => {
@@ -51,6 +53,7 @@ radarrRoutes.post<
     const radarr = new RadarrAPI({
       apiKey: req.body.apiKey,
       url: RadarrAPI.buildUrl(req.body, '/api/v3'),
+      timeout: TEST_TIMEOUT_MS,
     });
 
     const urlBase = await radarr
