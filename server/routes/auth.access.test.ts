@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   account: { id: 0, email: '' },
   hasServerAccess: true,
   saved: [] as unknown[],
+  regenerated: 0,
 }));
 
 vi.mock('@server/logger', () => ({
@@ -60,14 +61,23 @@ vi.mock('@server/datasource', () => ({
       return u;
     },
     createQueryBuilder: () => {
+      let byEmail = false;
+      let nullOnly = false;
       const qb = {
-        where: () => qb,
-        orWhere: () => qb,
+        where: (sql: string) => {
+          byEmail = sql.includes('email');
+          return qb;
+        },
+        andWhere: (sql: string) => {
+          nullOnly = sql.includes('IS NULL');
+          return qb;
+        },
         getOne: async () =>
-          state.users.find(
-            (u) =>
-              u.plexId === state.account.id ||
-              u.email === state.account.email.toLowerCase()
+          state.users.find((u) =>
+            byEmail
+              ? u.email === state.account.email.toLowerCase() &&
+                (!nullOnly || !u.plexId)
+              : u.plexId === state.account.id
           ) ?? null,
       };
       return qb;
@@ -85,8 +95,10 @@ vi.mock('@server/entity/User', () => ({
   },
 }));
 
+import { clearAccessCache } from '@server/lib/userAccess';
 import { checkUser, isAuthenticated } from '@server/middleware/auth';
 import authRoutes from './auth';
+import userRoutes from './user';
 
 describe('sign-in access', () => {
   let server: Server;
@@ -97,13 +109,18 @@ describe('sign-in access', () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      (req as unknown as { session: { userId?: number } }).session = {
+      (req as unknown as { session: object }).session = {
         userId: sessionUserId,
+        regenerate(cb: (e?: Error) => void) {
+          state.regenerated += 1;
+          cb();
+        },
       };
       next();
     });
     app.use(checkUser);
     app.use('/auth', authRoutes);
+    app.use('/user', userRoutes);
     app.get('/protected', isAuthenticated(), (_req, res) =>
       res.json({ ok: true })
     );
@@ -138,6 +155,8 @@ describe('sign-in access', () => {
     }));
     state.hasServerAccess = true;
     state.saved = [];
+    state.regenerated = 0;
+    clearAccessCache();
     sessionUserId = undefined;
   });
 
@@ -212,5 +231,54 @@ describe('sign-in access', () => {
       validateStatus: () => true,
     });
     expect(bad.status).toBe(403);
+  });
+
+  it('regenerates the session on successful sign-in only', async () => {
+    expect((await signIn(OWNER)).status).toBe(200);
+    expect(state.regenerated).toBe(1);
+    expect((await signIn(STRANGER)).status).toBe(403);
+    expect(state.regenerated).toBe(1);
+  });
+
+  it('drops an allowed user whose Plex share was revoked, after the cache expires', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      state.main.allowedPlexUserIds = [ALLOWED.plexId];
+      sessionUserId = ALLOWED.id;
+      expect((await axios.get(`${baseURL}/protected`)).status).toBe(200);
+      state.hasServerAccess = false;
+      expect((await axios.get(`${baseURL}/protected`)).status).toBe(200);
+      vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+      const res = await axios.get(`${baseURL}/protected`, {
+        validateStatus: () => true,
+      });
+      expect(res.status).toBe(403);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not let an allowed user take over the owner via email', async () => {
+    state.main.allowedPlexUserIds = [ALLOWED.plexId, 300];
+    sessionUserId = ALLOWED.id;
+    const owner = state.users[0];
+    const edit = await axios.post(
+      `${baseURL}/user/${OWNER.id}/settings/main`,
+      { email: 'x@example.test' },
+      { validateStatus: () => true }
+    );
+    expect(edit.status).toBe(403);
+    owner.email = OWNER.email;
+    sessionUserId = undefined;
+    const login = await signIn({ plexId: 300, email: OWNER.email });
+    expect(login.data.id).not.toBe(OWNER.id);
+    expect(owner.plexId).toBe(OWNER.plexId);
+  });
+
+  it('never rebinds a row that already has a different Plex id', async () => {
+    state.users[0].plexId = 100;
+    state.main.allowedPlexUserIds = [300];
+    await signIn({ plexId: 300, email: OWNER.email });
+    expect(state.users[0].plexId).toBe(100);
   });
 });

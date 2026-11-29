@@ -5,6 +5,7 @@ import { User } from '@server/entity/User';
 import { hydrateJobRuns, startJobs } from '@server/job/schedule';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
+import { checkUser, isAuthenticated } from '@server/middleware/auth';
 import routes from '@server/routes';
 import plexWebhookRoute from '@server/routes/plex-webhook';
 import { sanitizeErrorMessage } from '@server/utils/errorResponse';
@@ -321,6 +322,8 @@ app
     // Direct static file serving for posters
     server.use(
       '/poster-files',
+      checkUser,
+      isAuthenticated(),
       express.static(path.join(process.cwd(), 'config', 'posters'), {
         maxAge: '1y', // Cache for 1 year since filenames are UUIDs
         setHeaders: (res, filePath) => {
@@ -340,6 +343,8 @@ app
     // Direct static file serving for wallpapers
     server.use(
       '/wallpaper-files',
+      checkUser,
+      isAuthenticated(),
       express.static(path.join(process.cwd(), 'config', 'wallpapers'), {
         maxAge: '1y', // Cache for 1 year since filenames are UUIDs
         setHeaders: (res, filePath) => {
@@ -359,6 +364,8 @@ app
     // Direct static file serving for theme music
     server.use(
       '/theme-files',
+      checkUser,
+      isAuthenticated(),
       express.static(path.join(process.cwd(), 'config', 'themes'), {
         maxAge: '1y', // Cache for 1 year since filenames are UUIDs
         setHeaders: (res, filePath) => {
@@ -404,6 +411,8 @@ app
     const customFontsPath = path.join(process.cwd(), 'config', 'fonts');
     server.use(
       '/custom-fonts',
+      checkUser,
+      isAuthenticated(),
       express.static(customFontsPath, {
         setHeaders: (res, path) => {
           if (path.endsWith('.ttf')) {

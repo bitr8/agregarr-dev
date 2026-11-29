@@ -45,10 +45,15 @@ authRoutes.post('/plex', async (req, res, next) => {
     let user = await userRepository
       .createQueryBuilder('user')
       .where('user.plexId = :id', { id: account.id })
-      .orWhere('user.email = :email', {
-        email: account.email.toLowerCase(),
-      })
       .getOne();
+
+    if (!user) {
+      user = await userRepository
+        .createQueryBuilder('user')
+        .where('user.email = :email', { email: account.email.toLowerCase() })
+        .andWhere('user.plexId IS NULL')
+        .getOne();
+    }
 
     if (!user && !(await userRepository.count())) {
       user = new User({
@@ -174,6 +179,9 @@ authRoutes.post('/plex', async (req, res, next) => {
 
     // Set logged in session
     if (req.session) {
+      await new Promise<void>((resolve, reject) =>
+        req.session.regenerate((err) => (err ? reject(err) : resolve()))
+      );
       req.session.userId = user.id;
     }
 
