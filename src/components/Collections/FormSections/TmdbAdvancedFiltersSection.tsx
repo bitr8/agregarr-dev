@@ -1173,7 +1173,7 @@ const TmdbAdvancedFiltersSection = ({
             min={fieldConfig.min}
             max={fieldConfig.max}
             step={fieldConfig.step || 1}
-            value={(filter.value as number) || ''}
+            value={(filter.value as number) ?? ''}
             onChange={(e) =>
               updateFilter(groupId, filter.id, {
                 value: e.target.value ? Number(e.target.value) : '',
