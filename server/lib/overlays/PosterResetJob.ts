@@ -11,7 +11,10 @@ import {
   normalizeOverlayJpegQuality,
   overlayOutputFormat,
 } from './overlayOutputQuality';
-import { getRecognizedPosterOwnershipMarker } from './posterOwnershipMetadata';
+import {
+  getRecognizedPosterOwnershipMarker,
+  hasAgregarrOverlayMarker,
+} from './posterOwnershipMetadata';
 
 interface ResetStatus {
   running: boolean;
@@ -341,6 +344,12 @@ class PosterResetJob {
           tmdbId,
           posterSourceTrail
         );
+
+      if (hasAgregarrOverlayMarker(basePosterResult.posterBuffer)) {
+        throw new Error(
+          'Cannot reset - the stored base poster already contains our overlay. Reset this poster in Plex to its original artwork, then try again.'
+        );
+      }
 
       // Root posters keep Agregarr's historical 2:3 reset dimensions. Child
       // artwork preserves its native geometry (especially 16:9 title cards).
