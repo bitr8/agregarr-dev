@@ -778,8 +778,7 @@ const CollectionFormConfigForm = ({
         !!type &&
         type !== 'multi-source' &&
         type !== 'radarrtag' &&
-        type !== 'sonarrtag' &&
-        type !== 'filtered_hub', // Only required if not a hub, pre-existing, multi-source, tag-based, or recently_added
+        type !== 'sonarrtag', // Only required if not a hub, pre-existing, multi-source, or tag-based
       then: (schema) =>
         schema.required(
           intl.formatMessage(messages.validationCollectionSubtypeRequired)
@@ -3479,8 +3478,6 @@ const CollectionFormConfigForm = ({
                                 ? hasSelectedRadarrTag
                                 : values.type === 'sonarrtag'
                                 ? hasSelectedSonarrTag
-                                : values.type === 'filtered_hub'
-                                ? true // recently_added doesn't require a subtype
                                 : values.subtype) && // Radarr/Sonarr tag collections require a tag instead of subtype
                               // For Trakt time-period subtypes, also require timePeriod to be selected
                               (values.type !== 'trakt' ||
@@ -3581,8 +3578,6 @@ const CollectionFormConfigForm = ({
                           ? hasSelectedRadarrTag
                           : values.type === 'sonarrtag'
                           ? hasSelectedSonarrTag
-                          : values.type === 'filtered_hub'
-                          ? true // recently_added doesn't require a subtype
                           : values.subtype) &&
                         (values.libraryIds?.length > 0 || values.libraryId) &&
                         (values.type !== 'tautulli' || values.customDays) &&
