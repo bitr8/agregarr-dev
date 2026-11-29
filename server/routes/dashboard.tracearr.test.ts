@@ -174,6 +174,17 @@ describe('dashboard statistics provider switch', () => {
     expect(body.activity).toBeNull();
   });
 
+  it('reports Tautulli as disconnected when its stats calls all fail', async () => {
+    mocks.homeStats.mockRejectedValue(new Error('[Tautulli] unreachable'));
+
+    const body = await stats();
+
+    expect(body.tautulli).toEqual({
+      isConnected: false,
+      error: '[Tautulli] unreachable',
+    });
+  });
+
   it('clamps collection stats days to 365 for Tracearr', async () => {
     mocks.settings.tracearr = tracearrOn;
     mocks.tracearrCollections.mockResolvedValue([]);
