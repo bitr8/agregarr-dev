@@ -497,7 +497,7 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
               } else {
                 // TV shows
                 const data = await this.tmdbClient.getDiscoverTv({
-                  network: companyId,
+                  company: companyId,
                   sortBy: 'popularity.desc',
                   page: currentPage,
                 });

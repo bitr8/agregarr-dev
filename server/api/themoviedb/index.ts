@@ -104,6 +104,7 @@ interface DiscoverTvOptions {
   originalLanguage?: string;
   genre?: string;
   network?: number;
+  company?: number;
   keywords?: string;
   sortBy?: SortOptions;
   watchRegion?: string;
@@ -823,6 +824,7 @@ class TheMovieDb extends ExternalAPI {
     originalLanguage,
     genre,
     network,
+    company,
     keywords,
     withRuntimeGte,
     withRuntimeLte,
@@ -871,6 +873,7 @@ class TheMovieDb extends ExternalAPI {
           include_null_first_air_dates: includeEmptyReleaseDate,
           with_genres: genre,
           with_networks: network,
+          with_companies: company,
           with_keywords: keywords,
           'with_runtime.gte': withRuntimeGte,
           'with_runtime.lte': withRuntimeLte,
