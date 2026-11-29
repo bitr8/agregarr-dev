@@ -88,19 +88,6 @@ const PosterUploadSection = ({
   );
   const templates = templatesResponse?.templates;
 
-  // Convert library type to media type for poster generation
-  const getMediaTypeFromLibraryType = (libraryType: string): 'movie' | 'tv' => {
-    switch (libraryType.toLowerCase()) {
-      case 'movie':
-        return 'movie';
-      case 'show':
-      case 'tv':
-        return 'tv';
-      default:
-        return 'movie'; // Default fallback
-    }
-  };
-
   // Get current poster data as Record<string, string>
   const currentPosters = (() => {
     const customPoster = values.customPoster;
@@ -450,16 +437,6 @@ const PosterUploadSection = ({
                       currentPoster={libraryPoster}
                       libraryName={library.name}
                       addToast={addToast}
-                      collectionConfig={{
-                        id: values.id,
-                        name: values.name || 'Collection',
-                        type: values.type,
-                        subtype: values.subtype,
-                        mediaType: getMediaTypeFromLibraryType(library.type),
-                        template: values.template,
-                        customMovieTemplate: values.customMovieTemplate,
-                        customTVTemplate: values.customTVTemplate,
-                      }}
                     />
                   </div>
                 </div>

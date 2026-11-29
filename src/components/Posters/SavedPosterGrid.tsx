@@ -11,6 +11,7 @@ import {
   DocumentDuplicateIcon,
   PencilIcon,
   PhotoIcon,
+  PlusIcon,
   TrashIcon,
 } from '@heroicons/react/24/solid';
 import { useEffect, useState } from 'react';
@@ -20,6 +21,7 @@ const messages = defineMessages({
   cancel: 'Cancel',
   noPosters: 'No saved posters found',
   createFirstPoster: 'Create your first poster to get started',
+  createPoster: 'Create New Poster',
   selectAll: 'Select All',
   deselectAll: 'Deselect All',
   deleteSelected: 'Delete Selected ({count})',
@@ -142,6 +144,12 @@ const SavedPosterGrid: React.FC<SavedPosterGridProps> = ({
   const handleEdit = (poster: SavedPoster) => {
     setSelectedPoster(poster);
     setModalMode('edit-poster');
+    setIsModalOpen(true);
+  };
+
+  const handleCreate = () => {
+    setSelectedPoster(null);
+    setModalMode('create-poster');
     setIsModalOpen(true);
   };
 
@@ -356,17 +364,33 @@ const SavedPosterGrid: React.FC<SavedPosterGridProps> = ({
 
   if (savedPosters.length === 0) {
     return (
-      <div className="py-16 text-center">
-        <div className="mx-auto max-w-sm">
-          <PhotoIcon className="mx-auto h-12 w-12 text-stone-400" />
-          <p className="mt-4 text-lg text-stone-300">
-            {intl.formatMessage(messages.noPosters)}
-          </p>
-          <p className="mt-2 text-stone-400">
-            {intl.formatMessage(messages.createFirstPoster)}
-          </p>
+      <>
+        <div className="py-16 text-center">
+          <div className="mx-auto max-w-sm">
+            <PhotoIcon className="mx-auto h-12 w-12 text-stone-400" />
+            <p className="mt-4 text-lg text-stone-300">
+              {intl.formatMessage(messages.noPosters)}
+            </p>
+            <p className="mt-2 text-stone-400">
+              {intl.formatMessage(messages.createFirstPoster)}
+            </p>
+            <Button
+              buttonType="primary"
+              onClick={handleCreate}
+              className="mt-4 inline-flex items-center space-x-2"
+            >
+              <PlusIcon className="h-4 w-4" />
+              <span>{intl.formatMessage(messages.createPoster)}</span>
+            </Button>
+          </div>
         </div>
-      </div>
+        <PosterEditorModal
+          isOpen={isModalOpen}
+          onClose={() => setIsModalOpen(false)}
+          mode={modalMode}
+          onSave={handleSave}
+        />
+      </>
     );
   }
 

@@ -30,6 +30,7 @@ const messages = defineMessages({
   templatesDescription: 'Design reusable poster templates for your collections',
   savedPostersDescription: 'View and manage your saved collection posters',
   createTemplate: 'Create Template',
+  createPoster: 'Create New Poster',
   import: 'Import',
   importTemplate: 'Import Template',
   importSourceColors: 'Import Source Colors',
@@ -127,6 +128,11 @@ const CollectionsPageView: React.FC = () => {
 
   const handleCreateTemplate = () => {
     setModalMode('create-template');
+    setIsModalOpen(true);
+  };
+
+  const handleCreatePoster = () => {
+    setModalMode('create-poster');
     setIsModalOpen(true);
   };
 
@@ -358,6 +364,17 @@ const CollectionsPageView: React.FC = () => {
             </button>
           ))}
         </div>
+
+        {activeTab === 'saved' && (
+          <Button
+            buttonType="primary"
+            onClick={handleCreatePoster}
+            className="flex items-center space-x-2"
+          >
+            <PlusIcon className="h-4 w-4" />
+            <span>{intl.formatMessage(messages.createPoster)}</span>
+          </Button>
+        )}
 
         {activeTab === 'templates' && (
           <div className="flex space-x-3">
