@@ -25,8 +25,8 @@ const messages = defineMessages({
     'Automatically grab missing items via Radarr/Sonarr or Seerr that are in the source but not available in Plex',
 
   // Universal options
-  processMovies: 'Grab Missing Movies',
-  processTv: 'Grab Missing TV Shows',
+  processMovies: 'Request Missing Movies',
+  processTv: 'Request Missing TV Shows',
   positionLimit: 'Skip item if position in list is greater than',
   positionLimitHelp: '0 = no limit',
   tvSeasonLimit: 'Skip TV shows with more than this many seasons',
