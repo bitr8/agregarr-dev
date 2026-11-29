@@ -1795,7 +1795,7 @@ components:
           nullable: true
         anilistCustomListUrl:
           type: string
-          description: 'Custom AniList list URL (e.g., https://anilist.co/animelist/{listname} or https://anilist.co/user/{username}/animelist/{listname})'
+          description: 'Custom AniList list URL (e.g., https://anilist.co/user/{username}/animelist/{listname} or https://anilist.co/search/anime?genres=Comedy)'
           example: 'https://anilist.co/user/username/animelist/my-list'
           nullable: true
         sortOrder:
@@ -2709,7 +2709,7 @@ components:
           nullable: true
         anilistCustomListUrl:
           type: string
-          description: 'Custom AniList list URL (e.g., https://anilist.co/animelist/{listname} or https://anilist.co/user/{username}/animelist/{listname})'
+          description: 'Custom AniList list URL (e.g., https://anilist.co/user/{username}/animelist/{listname} or https://anilist.co/search/anime?genres=Comedy)'
           example: 'https://anilist.co/user/username/animelist/my-list'
           nullable: true
         sortOrder:

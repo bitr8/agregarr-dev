@@ -141,11 +141,11 @@ export function validateExternalUrl(
         }
         break;
       case 'mdblist':
-        if (!urlObj.pathname.match(/^\/lists\/[^/]+\/[^/?]+\/?$/)) {
+        if (!urlObj.pathname.match(/^\/lists\/(?:\d+|[^/]+\/[^/?]+)\/?$/)) {
           return {
             isValid: false,
             error:
-              'Invalid MDBList list URL format. Expected: https://mdblist.com/lists/username/listname',
+              'Invalid MDBList list URL format. Expected: https://mdblist.com/lists/username/listname or https://mdblist.com/lists/123456',
           };
         }
         break;
@@ -172,20 +172,18 @@ export function validateExternalUrl(
         }
         break;
       case 'anilist': {
-        // Accept a wide range of AniList URL patterns including:
-        // - https://anilist.co/user/:username/animelist/:listname (personal animelists)
-        // - https://anilist.co/list/:listname
-        // - https://anilist.co/search/anime?... (with optional additional path segments like /this-season, /popular)
-        // - single item pages: /anime/:id
+        // Patterns the sync handles:
+        // - https://anilist.co/user/:username/animelist/:listname (custom lists)
+        // - https://anilist.co/search/anime?... (with optional path segment like /this-season, /popular)
         const anilistPattern =
-          /^(?:\/user\/[^/]+\/(?:animelist|list)\/[^/?]+|\/(?:animelist|list)\/[^/?]+|\/search\/anime(?:\/[^/?]+)?|\/anime\/?\d+)(?:\/)?$/;
+          /^(?:\/user\/[^/]+\/(?:animelist|list)\/[^/?]+|\/search\/anime(?:\/[^/?]+)?)(?:\/)?$/;
 
         // Allow the pattern to match either the pathname or a search path with query params
         if (!urlObj.pathname.match(anilistPattern)) {
           return {
             isValid: false,
             error:
-              'Invalid AniList URL format. Expected one of: user animelist, /list/, /search/anime or /anime/:id',
+              'Invalid AniList URL format. Expected one of: https://anilist.co/user/username/animelist/listname or https://anilist.co/search/anime?...',
           };
         }
 
