@@ -75,6 +75,7 @@ import {
 import {
   placeholderInitialValues,
   placeholderSaveValues,
+  placeholderWindowSchemas,
 } from '@app/utils/collections/placeholderForm';
 import type { SortTitleArticleMode } from '@app/utils/collections/sortTitle';
 import {
@@ -241,7 +242,7 @@ const messages = defineMessages({
   validationLetterboxdWatchlistUrlInvalid:
     'Please enter a valid Letterboxd watchlist URL (e.g., https://letterboxd.com/username/watchlist/)',
   validationAnilistUrlInvalid:
-    'Please enter a valid AniList URL (e.g., user lists, search pages, or anime pages)',
+    'Please enter a valid AniList URL (a user animelist or a search page)',
   validationSourceIdRequired: 'Source ID is required',
   validationSourceTypeRequired: 'Source type is required',
   validationSourcePriorityRequired: 'Source priority is required',
@@ -1005,22 +1006,16 @@ const CollectionFormConfigForm = ({
       otherwise: (schema) => schema,
     }),
 
-    placeholderDaysAhead: Yup.number()
-      .transform((value, originalValue) =>
-        originalValue === '' || Number.isNaN(value) ? undefined : value
-      )
-      .min(1, intl.formatMessage(messages.validationComingSoonDaysMin))
-      .max(730, intl.formatMessage(messages.validationComingSoonDaysMax)),
-
-    placeholderReleasedDays: Yup.number()
-      .transform((value, originalValue) =>
-        originalValue === '' || Number.isNaN(value) ? undefined : value
-      )
-      .min(0, intl.formatMessage(messages.validationComingSoonReleasedDaysMin))
-      .max(
-        30,
-        intl.formatMessage(messages.validationComingSoonReleasedDaysMax)
+    ...placeholderWindowSchemas({
+      daysAheadMin: intl.formatMessage(messages.validationComingSoonDaysMin),
+      daysAheadMax: intl.formatMessage(messages.validationComingSoonDaysMax),
+      releasedDaysMin: intl.formatMessage(
+        messages.validationComingSoonReleasedDaysMin
       ),
+      releasedDaysMax: intl.formatMessage(
+        messages.validationComingSoonReleasedDaysMax
+      ),
+    }),
 
     traktCustomListUrl: Yup.string().when(['type', 'subtype'], {
       is: (type: string, subtype: string) =>
@@ -1101,7 +1096,7 @@ const CollectionFormConfigForm = ({
         schema
           .required(intl.formatMessage(messages.validationAnilistUrlRequired))
           .matches(
-            /anilist\.co\/(?:user\/[^/]+\/(?:animelist|list)\/[^/?]+|(?:animelist|list)\/[^/?]+|search\/anime(?:\/[^/?]+)?|anime\/?\d+)/,
+            /anilist\.co\/(?:user\/[^/]+\/(?:animelist|list)\/[^/?]+|search\/anime(?:\/[^/?]+)?)\/?(?:[?#].*)?$/,
             intl.formatMessage(messages.validationAnilistUrlInvalid)
           ),
       otherwise: (schema) => schema,

@@ -400,7 +400,7 @@ const CollectionTypeSection = ({
             value: 'directors',
             label: 'Auto Director Collections',
             description:
-              'Automatically create a smart collection for each top director in this library.',
+              'Automatically create a smart collection for each director in this library who meets the minimum items setting.',
           },
           {
             value: 'actors',

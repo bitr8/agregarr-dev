@@ -1,8 +1,10 @@
 import {
   placeholderInitialValues,
   placeholderSaveValues,
+  placeholderWindowSchemas,
 } from '@app/utils/collections/placeholderForm';
 import { describe, expect, it } from 'vitest';
+import * as Yup from 'yup';
 
 describe('placeholderSaveValues', () => {
   it('saves a released-days window of 0 as 0', () => {
@@ -91,5 +93,38 @@ describe('placeholderInitialValues', () => {
       placeholderDaysAhead: 90,
       placeholderReleasedDays: 14,
     });
+  });
+});
+
+describe('placeholderWindowSchemas', () => {
+  const schemas = placeholderWindowSchemas({
+    daysAheadMin: 'ahead min',
+    daysAheadMax: 'ahead max',
+    releasedDaysMin: 'released min',
+    releasedDaysMax: 'released max',
+  });
+  const shape = Yup.object().shape(schemas);
+
+  it('enforces the limits when placeholders are on', async () => {
+    await expect(
+      shape.validate({ type: 'comingsoon', placeholderDaysAhead: 731 })
+    ).rejects.toThrow('ahead max');
+    await expect(
+      shape.validate({
+        type: 'trakt',
+        createPlaceholdersForMissing: true,
+        placeholderReleasedDays: 31,
+      })
+    ).rejects.toThrow('released max');
+  });
+
+  it('ignores out-of-range values when placeholders are off', async () => {
+    await expect(
+      shape.validate({
+        type: 'trakt',
+        createPlaceholdersForMissing: false,
+        placeholderDaysAhead: 5000,
+      })
+    ).resolves.toBeDefined();
   });
 });

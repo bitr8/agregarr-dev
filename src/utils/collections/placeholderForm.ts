@@ -5,6 +5,7 @@ import {
   resolvePlaceholderDaysAhead,
   resolvePlaceholderReleasedDays,
 } from '@server/constants/placeholders';
+import * as Yup from 'yup';
 
 interface StoredPlaceholderConfig {
   type?: string;
@@ -58,5 +59,38 @@ export function placeholderSaveValues(
           DEFAULT_PLACEHOLDER_DAYS_AHEAD
         )
       : undefined,
+  };
+}
+
+const emptyToUndefined = (value: number, originalValue: unknown) =>
+  originalValue === '' || Number.isNaN(value) ? undefined : value;
+
+export function placeholderWindowSchemas(messages: {
+  daysAheadMin: string;
+  daysAheadMax: string;
+  releasedDaysMin: string;
+  releasedDaysMax: string;
+}) {
+  const active = (type?: string, create?: boolean) =>
+    placeholdersEnabled({ type, createPlaceholdersForMissing: create });
+  return {
+    placeholderDaysAhead: Yup.number()
+      .transform(emptyToUndefined)
+      .when(['type', 'createPlaceholdersForMissing'], {
+        is: active,
+        then: (schema) =>
+          schema.min(1, messages.daysAheadMin).max(730, messages.daysAheadMax),
+        otherwise: (schema) => schema,
+      }),
+    placeholderReleasedDays: Yup.number()
+      .transform(emptyToUndefined)
+      .when(['type', 'createPlaceholdersForMissing'], {
+        is: active,
+        then: (schema) =>
+          schema
+            .min(0, messages.releasedDaysMin)
+            .max(30, messages.releasedDaysMax),
+        otherwise: (schema) => schema,
+      }),
   };
 }
