@@ -61,7 +61,10 @@ dashboardRoutes.get('/stats', isAuthenticated(), async (req, res) => {
           }
         }
 
-        const homeStatsErrors: Error[] = [];
+        if (!tracearrActive) {
+          await tautulli.getInfo();
+        }
+
         // Get collection stats and weekly activity stats
         const [collectionStats, weeklyMovies, weeklyTV] = tracearrActive
           ? await getTracearrDashboardInputs(collectionRatingKeys)
@@ -77,19 +80,9 @@ dashboardRoutes.get('/stats', isAuthenticated(), async (req, res) => {
                 }),
               tautulli
                 .getHomeStats(7, 'plays', 'top_movies', 10)
-                .catch((err) => {
-                  homeStatsErrors.push(err);
-                  return [];
-                }),
-              tautulli.getHomeStats(7, 'plays', 'top_tv', 10).catch((err) => {
-                homeStatsErrors.push(err);
-                return [];
-              }),
+                .catch(() => []),
+              tautulli.getHomeStats(7, 'plays', 'top_tv', 10).catch(() => []),
             ]);
-
-        if (homeStatsErrors.length === 2) {
-          throw homeStatsErrors[0];
-        }
 
         // Calculate weekly plays from server totals
         let moviePlaysCount = 0;

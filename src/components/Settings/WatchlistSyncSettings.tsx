@@ -42,6 +42,7 @@ const messages = defineMessages({
   save: 'Save Changes',
   saving: 'Saving…',
   lastSync: 'Last Sync',
+  lastSyncError: 'Last sync problem',
   noRadarrConfigured: 'No Radarr servers configured',
   noSonarrConfigured: 'No Sonarr servers configured',
   selectServer: 'Select a server...',
@@ -893,6 +894,12 @@ const WatchlistSyncSettings = () => {
               {new Date(settings.lastSyncAt).toLocaleString()}
             </span>
           </Badge>
+        </div>
+      )}
+
+      {settings?.lastSyncError && (
+        <div className="mt-2 text-sm text-yellow-500">
+          {intl.formatMessage(messages.lastSyncError)}: {settings.lastSyncError}
         </div>
       )}
 

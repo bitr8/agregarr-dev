@@ -1954,6 +1954,7 @@
   "components.Settings.hostname": "Hostname or IP Address",
   "components.Settings.is4k": "4K",
   "components.Settings.lastSync": "Last Sync",
+  "components.Settings.lastSyncError": "Last sync problem",
   "components.Settings.letterboxdUseFlareSolverr": "Use Cloudflare Solver for Letterboxd",
   "components.Settings.letterboxdUseFlareSolverrTip": "Route Letterboxd page fetching through your configured solver. Falls back to built-in browser automation if no solver is configured. Only needed if plain HTTP is blocked (common on VPS/VPN IPs). Leave off for fastest fetching.",
   "components.Settings.libraryPlaceholderFolder": "Placeholder Folder for {libraryName}",

@@ -275,19 +275,27 @@ class WatchlistSync {
         }
       }
 
-      logger.info('Watchlist sync completed', {
-        label: 'Watchlist Sync',
-        itemsProcessed: totalItemsProcessed,
-        itemsAdded: totalItemsAdded,
-      });
-
-      // Update last sync timestamp
-      settings.watchlistSync.lastSyncAt = new Date();
-      settings.watchlistSync.lastSyncError = userErrors.length
+      const allFailed = userErrors.length === usersToSync.length;
+      const errorSummary = userErrors.length
         ? `Failed to sync ${userErrors.length} user(s): ${userErrors.join(
             '; '
           )}`
         : undefined;
+
+      if (allFailed) {
+        logger.error('Watchlist sync failed for every user', {
+          label: 'Watchlist Sync',
+          error: errorSummary,
+        });
+      } else {
+        logger.info('Watchlist sync completed', {
+          label: 'Watchlist Sync',
+          itemsProcessed: totalItemsProcessed,
+          itemsAdded: totalItemsAdded,
+        });
+        settings.watchlistSync.lastSyncAt = new Date();
+      }
+      settings.watchlistSync.lastSyncError = errorSummary;
       settings.save();
     } catch (error) {
       logger.error('Watchlist sync failed', {
