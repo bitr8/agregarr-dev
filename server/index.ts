@@ -87,6 +87,22 @@ app
     // Migrate single FlareSolverr URL to the cloudflareSolvers priority list
     settings.migrateFlareSolverrUrlToSolverList();
 
+    try {
+      const existing = await getRepository(User).find({
+        select: { id: true, plexId: true },
+      });
+      settings.migrateSeedAllowedPlexUsers(
+        existing
+          .filter((u) => u.id !== 1 && u.plexId)
+          .map((u) => u.plexId as number)
+      );
+    } catch (e) {
+      logger.error('Could not seed allowed Plex users; will retry on restart', {
+        label: 'Settings Migration',
+        message: e.message,
+      });
+    }
+
     // Seed default source colors and poster template (one-time setup)
     try {
       const { seedSourceColors } = await import(

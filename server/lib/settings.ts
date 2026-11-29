@@ -937,7 +937,6 @@ class Settings {
         csrfProtection: false,
         localLogin: false,
         newPlexLogin: false,
-        allowedPlexUserIds: [],
         trustProxy: false,
         locale: 'en',
         tmdbLanguage: 'en',
@@ -1202,6 +1201,33 @@ class Settings {
     }
 
     delete legacyMain.flareSolverrUrl;
+    this.data.completedMigrations.push(migrationId);
+    this.save();
+  }
+
+  /**
+   * One-time: allow the non-owner Plex users who already exist, so nobody
+   * signed in at upgrade time loses access. Later removals are never re-added.
+   */
+  public migrateSeedAllowedPlexUsers(existingPlexIds: number[]): void {
+    const migrationId = 'seed-allowed-plex-users';
+
+    if (!this.data.completedMigrations) {
+      this.data.completedMigrations = [];
+    }
+
+    if (this.data.completedMigrations.includes(migrationId)) {
+      return;
+    }
+
+    if (!this.data.main.allowedPlexUserIds?.length) {
+      this.data.main.allowedPlexUserIds = Array.from(new Set(existingPlexIds));
+      logger.info('Allowed existing Plex users to keep signing in', {
+        label: 'Settings Migration',
+        count: this.data.main.allowedPlexUserIds.length,
+      });
+    }
+
     this.data.completedMigrations.push(migrationId);
     this.save();
   }
