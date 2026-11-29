@@ -25,7 +25,10 @@ import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
 import { fileRouteLimiter } from '@server/middleware/rateLimit';
 import { isContainedPath } from '@server/utils/fileSystemHelpers';
-import { remapTemplateAssets, userIconUrl } from '@server/utils/templateAssets';
+import {
+  importTemplateAssets,
+  remapTemplateAssets,
+} from '@server/utils/templateAssets';
 import archiver from 'archiver';
 import { randomUUID } from 'crypto';
 import { Router } from 'express';
@@ -295,65 +298,12 @@ router.post('/poster-template', (req, res) => {
         templateData = templateJson.templateData;
         version = templateJson.version;
 
-        for (const entryName of Object.keys(entries)) {
-          if (entryName.startsWith('assets/')) {
-            const entryData = await zip.entryData(entryName);
-            if (entryData.length > MAX_ZIP_ENTRY_BYTES) {
-              throw new Error(`Entry too large after extraction: ${entryName}`);
-            }
-
-            if (entryName.startsWith('assets/icons/')) {
-              const originalFilename = path.basename(entryName);
-              const fileExtension = path
-                .extname(originalFilename)
-                .toLowerCase();
-              const mimeTypeMap: Record<string, string> = {
-                '.svg': 'image/svg+xml',
-                '.png': 'image/png',
-                '.jpg': 'image/jpeg',
-                '.jpeg': 'image/jpeg',
-                '.webp': 'image/webp',
-              };
-              const mimeType = mimeTypeMap[fileExtension] || 'image/png';
-
-              const iconMetadata = await uploadIcon(
-                entryData,
-                mimeType,
-                originalFilename,
-                {
-                  name: path.parse(originalFilename).name,
-                  category: 'imported',
-                  tags: ['imported'],
-                  description: 'Imported with template',
-                }
-              );
-              assetMapping.set(
-                originalFilename,
-                userIconUrl(iconMetadata.filename)
-              );
-              logger.debug(
-                `Imported icon: ${originalFilename} -> ${iconMetadata.id}`
-              );
-            } else if (entryName.startsWith('assets/images/')) {
-              const originalFilename = path.basename(entryName);
-              const newFilename = `${randomUUID()}_${originalFilename}`;
-              const uploadsDir = path.join(process.cwd(), 'config', 'uploads');
-
-              if (!fs.existsSync(uploadsDir)) {
-                fs.mkdirSync(uploadsDir, { recursive: true });
-              }
-
-              await fs.promises.writeFile(
-                path.join(uploadsDir, newFilename),
-                entryData
-              );
-              assetMapping.set(originalFilename, newFilename);
-              logger.debug(
-                `Imported raster image: ${originalFilename} -> ${newFilename}`
-              );
-            }
-          }
-        }
+        const imported = await importTemplateAssets(
+          zip,
+          Object.keys(entries),
+          MAX_ZIP_ENTRY_BYTES
+        );
+        imported.forEach((v, k) => assetMapping.set(k, v));
 
         await zip.close();
       } catch (zipError) {

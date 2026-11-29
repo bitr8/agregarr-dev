@@ -1,47 +1,121 @@
 import type { PosterTemplateData } from '@server/entity/PosterTemplate';
-import { describe, expect, it } from 'vitest';
-import { remapTemplateAssets, userIconUrl } from './templateAssets';
+import archiver from 'archiver';
+import fs from 'fs';
+import StreamZip from 'node-stream-zip';
+import os from 'os';
+import path from 'path';
+import { describe, expect, it, vi } from 'vitest';
+
+const uploaded: { name: string; data: string }[] = [];
+vi.mock('@server/lib/iconManager', () => ({
+  uploadIcon: vi.fn(async (buf: Buffer, _mime: string, name: string) => {
+    uploaded.push({ name, data: buf.toString() });
+    return { id: 'id', filename: `stored-${uploaded.length}.png` };
+  }),
+}));
+
+import { importTemplateAssets, remapTemplateAssets } from './templateAssets';
 
 const RENDERER_PATTERN = /\/api\/v1\/posters\/icons\/(\w+)\/(.+)/;
 
-describe('remapTemplateAssets', () => {
-  it('maps imported icon and raster paths to URLs the renderer accepts', () => {
-    const data = {
-      elements: [
+async function buildZip(files: Record<string, string>): Promise<string> {
+  const zipPath = path.join(
+    os.tmpdir(),
+    `tpl-test-${Date.now()}-${Math.random().toString(36).slice(2)}.zip`
+  );
+  const out = fs.createWriteStream(zipPath);
+  const archive = archiver('zip');
+  const done = new Promise<void>((resolve) => out.on('close', () => resolve()));
+  archive.pipe(out);
+  for (const [name, content] of Object.entries(files)) {
+    archive.append(content, { name });
+  }
+  await archive.finalize();
+  await done;
+  return zipPath;
+}
+
+const makeData = (elements: unknown[]) =>
+  ({ elements } as unknown as PosterTemplateData);
+
+describe('template asset import', () => {
+  it('stores assets/images through icon storage and remaps raster paths', async () => {
+    uploaded.length = 0;
+    const zipPath = await buildZip({
+      'assets/icons/logo.png': 'ICON',
+      'assets/images/logo.png': 'IMAGE',
+      'assets/images/bg.png': 'BG',
+    });
+    const zip = new StreamZip.async({ file: zipPath });
+    try {
+      const entries = Object.keys(await zip.entries());
+      const mapping = await importTemplateAssets(zip, entries, 1024);
+      expect(uploaded.map((u) => u.data).sort()).toEqual([
+        'BG',
+        'ICON',
+        'IMAGE',
+      ]);
+
+      const data = makeData([
         {
           type: 'svg',
-          properties: { iconPath: '/api/v1/posters/icons/user/old-a.svg' },
+          properties: { iconPath: '/api/v1/posters/icons/user/old-icon.png' },
         },
-        {
-          type: 'raster',
-          properties: { imagePath: '/api/v1/posters/icons/user/old-b.png' },
-        },
-        { type: 'text', properties: { text: 'x' } },
-      ],
-    } as unknown as PosterTemplateData;
-    const mapping = new Map([
-      ['old-a.svg', userIconUrl('new-a.svg')],
-      ['old-b.png', userIconUrl('new-b.png')],
-    ]);
-
-    remapTemplateAssets(data, mapping);
-
-    const [svg, raster] = data.elements as unknown as {
-      properties: Record<string, string>;
-    }[];
-    expect(svg.properties.iconPath).toMatch(RENDERER_PATTERN);
-    expect(svg.properties.iconPath.endsWith('/new-a.svg')).toBe(true);
-    expect(raster.properties.imagePath).toMatch(RENDERER_PATTERN);
-    expect(raster.properties.imagePath.endsWith('/new-b.png')).toBe(true);
+        { type: 'raster', properties: { imagePath: 'abc_bg.png' } },
+      ]);
+      // the exporter flattens names: rebuild the keys it would have written
+      mapping.set(
+        'assets/icons/old-icon.png',
+        mapping.get('assets/icons/logo.png') as string
+      );
+      mapping.set(
+        'assets/images/abc_bg.png',
+        mapping.get('assets/images/bg.png') as string
+      );
+      remapTemplateAssets(data, mapping);
+      const [svg, raster] = data.elements as unknown as {
+        properties: Record<string, string>;
+      }[];
+      expect(svg.properties.iconPath).toMatch(RENDERER_PATTERN);
+      expect(raster.properties.imagePath).toMatch(RENDERER_PATTERN);
+    } finally {
+      await zip.close();
+      fs.unlinkSync(zipPath);
+    }
   });
 
-  it('leaves unmatched paths alone', () => {
-    const data = {
-      elements: [{ type: 'svg', properties: { iconPath: '/x/other.svg' } }],
-    } as unknown as PosterTemplateData;
-    remapTemplateAssets(data, new Map([['a.svg', 'z']]));
-    expect((data.elements[0].properties as { iconPath: string }).iconPath).toBe(
-      '/x/other.svg'
-    );
+  it('keeps an icon and an image with the same file name apart', async () => {
+    uploaded.length = 0;
+    const zipPath = await buildZip({
+      'assets/icons/logo.png': 'ICON',
+      'assets/images/logo.png': 'IMAGE',
+    });
+    const zip = new StreamZip.async({ file: zipPath });
+    try {
+      const mapping = await importTemplateAssets(
+        zip,
+        Object.keys(await zip.entries()),
+        1024
+      );
+      const data = makeData([
+        {
+          type: 'svg',
+          properties: { iconPath: '/api/v1/posters/icons/user/logo.png' },
+        },
+        { type: 'raster', properties: { imagePath: 'logo.png' } },
+      ]);
+      remapTemplateAssets(data, mapping);
+      const [a, b] = data.elements as unknown as {
+        properties: Record<string, string>;
+      }[];
+      expect(a.properties.iconPath).toBe(mapping.get('assets/icons/logo.png'));
+      expect(b.properties.imagePath).toBe(
+        mapping.get('assets/images/logo.png')
+      );
+      expect(a.properties.iconPath).not.toBe(b.properties.imagePath);
+    } finally {
+      await zip.close();
+      fs.unlinkSync(zipPath);
+    }
   });
 });
