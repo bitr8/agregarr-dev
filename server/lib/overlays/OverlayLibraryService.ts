@@ -10,6 +10,10 @@ import { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
 import type { IconMapping } from '@server/entity/OverlayTemplate';
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
 import cacheManager from '@server/lib/cache';
+import {
+  hasAgregarrOverlayMarker,
+  OVERLAID_BASE_MESSAGE,
+} from '@server/lib/overlays/posterOwnershipMetadata';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAirDateUpcoming } from '@server/utils/dateHelpers';
@@ -3905,6 +3909,15 @@ class OverlayLibraryService {
       }
 
       const posterBuffer = basePosterResult.posterBuffer;
+
+      if (hasAgregarrOverlayMarker(posterBuffer)) {
+        logger.warn(OVERLAID_BASE_MESSAGE, {
+          label: 'OverlayLibrary',
+          itemTitle: item.title,
+          ratingKey: item.ratingKey,
+        });
+        return { skipped: true };
+      }
 
       // Batch render: collect overlay elements from all matching templates,
       // then composite everything in a single sharp operation.

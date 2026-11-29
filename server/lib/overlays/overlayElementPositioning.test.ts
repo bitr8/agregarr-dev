@@ -177,6 +177,19 @@ describe('overlay element positioning', () => {
     expect(hasAgregarrOverlayMarker(plainWebp)).toBe(false);
   });
 
+  it('does not carry source EXIF such as Orientation into WebP output', async () => {
+    const poster = await sharp({
+      create: { width: 200, height: 300, channels: 3, background: '#123456' },
+    })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    expect((await sharp(poster).metadata()).orientation).toBe(6);
+    const output = await overlayTemplateRenderer.compositeOverlays(poster, []);
+    expect((await sharp(output).metadata()).orientation ?? 1).toBe(1);
+    expect(hasAgregarrOverlayMarker(output)).toBe(true);
+  });
+
   it('keeps a 90-degree rotated element centred on the element box', async () => {
     const overlay = await renderOne(tile(90));
     // 200x100 buffer rotated 90 becomes 100x200; centre stays at (200, 250)

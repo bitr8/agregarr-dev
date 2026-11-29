@@ -1,5 +1,8 @@
 export const AGREGARR_OVERLAY_MARKER = 'overlay applied by Agregarr';
 
+export const OVERLAID_BASE_MESSAGE =
+  'Cannot use the current Plex poster as base - it appears to be our own overlay. Reset this poster in Plex to its original artwork, then try again.';
+
 // Keep this aligned with Posterizarr's metadata scan. Posterizarr calls these
 // values EXIF in its logs, but its own generated JPEGs store the identifying
 // text in a JPEG comment segment.

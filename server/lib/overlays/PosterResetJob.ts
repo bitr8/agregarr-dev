@@ -14,6 +14,7 @@ import {
 import {
   getRecognizedPosterOwnershipMarker,
   hasAgregarrOverlayMarker,
+  OVERLAID_BASE_MESSAGE,
 } from './posterOwnershipMetadata';
 
 interface ResetStatus {
@@ -346,9 +347,7 @@ class PosterResetJob {
         );
 
       if (hasAgregarrOverlayMarker(basePosterResult.posterBuffer)) {
-        throw new Error(
-          'Cannot reset - the stored base poster already contains our overlay. Reset this poster in Plex to its original artwork, then try again.'
-        );
+        throw new Error(OVERLAID_BASE_MESSAGE);
       }
 
       // Root posters keep Agregarr's historical 2:3 reset dimensions. Child

@@ -293,9 +293,13 @@ class OverlayTemplateRendererService {
 
     if (outputFormat === 'webp') {
       return await composite
-        .withExifMerge({
+        .withExif({
           IFD0: { ImageDescription: AGREGARR_OVERLAY_MARKER },
         })
+        // sharp re-emits the source Orientation otherwise; pixels are not rotated here
+
+        // sharp re-emits the source Orientation otherwise; pixels are not rotated here
+        .withMetadata({ orientation: 1 })
         .webp({ quality: 92 })
         .toBuffer();
     }

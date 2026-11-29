@@ -1173,9 +1173,10 @@ class PlexBasePosterManager {
 
       // The marker alone is definitive; the weaker WebP inference still needs ourOverlayPosterUrl to corroborate it.
       if (
-        !isTrackedOriginal &&
-        (hasAgregarrOverlayMarker(posterBuffer) ||
-          (metadata.ourOverlayPosterUrl && isWebpBuffer(posterBuffer)))
+        hasAgregarrOverlayMarker(posterBuffer) ||
+        (!isTrackedOriginal &&
+          metadata.ourOverlayPosterUrl &&
+          isWebpBuffer(posterBuffer))
       ) {
         logger.warn(
           'Unrecognised generated poster on an overlaid item - refusing to adopt it as the base',

@@ -53,6 +53,7 @@ import * as hashing from '@server/utils/metadataHashing';
 import { NO_SEASON_FALLBACK } from './maintainerrCountdown';
 import { overlayLibraryService as service } from './OverlayLibraryService';
 import { overlayTemplateRenderer } from './OverlayTemplateRenderer';
+import { AGREGARR_OVERLAY_MARKER } from './posterOwnershipMetadata';
 
 const renderService = service as unknown as {
   fetchSeasonImdbRatings: (typeof service)['fetchSeasonImdbRatings'];
@@ -150,6 +151,36 @@ describe('overlay render consistency', () => {
       expect(mocks.record.mock.calls[0][2]).toBe(hash.mock.results[0].value);
     }
   );
+
+  it('skips a marked cached base without compositing or uploading', async () => {
+    mocks.settings.overlays.posterizarrIntegrationEnabled = false;
+    const marked = await sharp({
+      create: { width: 16, height: 24, channels: 3, background: '#445566' },
+    })
+      .withExif({ IFD0: { ImageDescription: AGREGARR_OVERLAY_MARKER } })
+      .webp()
+      .toBuffer();
+    mocks.base.mockResolvedValue({
+      posterBuffer: marked,
+      basePosterChanged: false,
+      sourceUrl: '/base',
+      filename: 'base.webp',
+    });
+    const render = vi.spyOn(overlayTemplateRenderer, 'renderOverlayElements');
+    const result = await service['applyOverlaysToItem'](
+      plex as unknown as PlexAPI,
+      item as unknown as PlexLibraryItem,
+      [template],
+      'show',
+      '2',
+      'Shows',
+      undefined,
+      NO_SEASON_FALLBACK
+    );
+    expect(result).toEqual({ skipped: true });
+    expect(render).not.toHaveBeenCalled();
+    expect(plex.uploadPosterFromFile).not.toHaveBeenCalled();
+  });
 
   it.each([false, true])(
     'only overrides Maintainerr season IMDb context with Posterizarr enabled (%s)',

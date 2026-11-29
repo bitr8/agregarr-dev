@@ -165,7 +165,7 @@ describe('poster reset child artwork', () => {
     expect(logger.error).toHaveBeenCalledWith(
       'Failed to reset poster for item',
       expect.objectContaining({
-        error: expect.stringContaining('Reset this poster in Plex'),
+        error: expect.stringContaining('our own overlay'),
       })
     );
   });
