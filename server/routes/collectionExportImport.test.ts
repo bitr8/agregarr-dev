@@ -204,3 +204,33 @@ describe('buildConfigFromImport', () => {
     expect(config.lastSyncedAt).toBeUndefined();
   });
 });
+
+describe('buildConfigFromImport visibility defaults', () => {
+  it('adds a visibilityConfig when the payload has none', () => {
+    const config = buildConfigFromImport(
+      { name: 'Test', type: 'tmdb' },
+      '10050',
+      '2',
+      'TV Shows'
+    );
+    expect(config.visibilityConfig).toEqual({
+      usersHome: false,
+      serverOwnerHome: false,
+      libraryRecommended: false,
+    });
+  });
+
+  it('fills missing keys and keeps the ones supplied', () => {
+    const config = buildConfigFromImport(
+      { name: 'Test', type: 'tmdb', visibilityConfig: { usersHome: true } },
+      '10050',
+      '2',
+      'TV Shows'
+    );
+    expect(config.visibilityConfig).toEqual({
+      usersHome: true,
+      serverOwnerHome: false,
+      libraryRecommended: false,
+    });
+  });
+});

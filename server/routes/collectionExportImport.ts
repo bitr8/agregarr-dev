@@ -309,6 +309,13 @@ export function buildConfigFromImport(
     );
   }
 
+  config.visibilityConfig = {
+    usersHome: false,
+    serverOwnerHome: false,
+    libraryRecommended: false,
+    ...(config.visibilityConfig as object | undefined),
+  };
+
   config.id = id;
   config.libraryId = libraryId;
   config.libraryName = libraryName;

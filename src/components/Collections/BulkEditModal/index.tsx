@@ -300,18 +300,18 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
           break;
         case 'usersHome':
           comparison =
-            (a.visibilityConfig.usersHome ? 1 : 0) -
-            (b.visibilityConfig.usersHome ? 1 : 0);
+            (a.visibilityConfig?.usersHome ? 1 : 0) -
+            (b.visibilityConfig?.usersHome ? 1 : 0);
           break;
         case 'serverOwnerHome':
           comparison =
-            (a.visibilityConfig.serverOwnerHome ? 1 : 0) -
-            (b.visibilityConfig.serverOwnerHome ? 1 : 0);
+            (a.visibilityConfig?.serverOwnerHome ? 1 : 0) -
+            (b.visibilityConfig?.serverOwnerHome ? 1 : 0);
           break;
         case 'libraryRecommended':
           comparison =
-            (a.visibilityConfig.libraryRecommended ? 1 : 0) -
-            (b.visibilityConfig.libraryRecommended ? 1 : 0);
+            (a.visibilityConfig?.libraryRecommended ? 1 : 0) -
+            (b.visibilityConfig?.libraryRecommended ? 1 : 0);
           break;
         case 'maxItems':
           comparison = (a.maxItems || 0) - (b.maxItems || 0);
@@ -1162,7 +1162,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                       >
                         <CheckIcon
                           className={`mx-auto h-4 w-4 ${
-                            collection.visibilityConfig.usersHome
+                            collection.visibilityConfig?.usersHome
                               ? 'text-green-500'
                               : 'text-gray-600'
                           }`}
@@ -1177,7 +1177,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                       >
                         <CheckIcon
                           className={`mx-auto h-4 w-4 ${
-                            collection.visibilityConfig.serverOwnerHome
+                            collection.visibilityConfig?.serverOwnerHome
                               ? 'text-green-500'
                               : 'text-gray-600'
                           }`}
@@ -1195,7 +1195,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                       >
                         <CheckIcon
                           className={`mx-auto h-4 w-4 ${
-                            collection.visibilityConfig.libraryRecommended
+                            collection.visibilityConfig?.libraryRecommended
                               ? 'text-green-500'
                               : 'text-gray-600'
                           }`}
