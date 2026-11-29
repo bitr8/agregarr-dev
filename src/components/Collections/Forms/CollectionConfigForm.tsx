@@ -1192,10 +1192,10 @@ const CollectionFormConfigForm = ({
               (value) => isRealDayMonth(value)
             ),
         otherwise: (schema) =>
-          schema.matches(
-            /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/,
-            'Invalid date format (DD-MM)'
-          ),
+          schema.matches(/^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/, {
+            message: 'Invalid date format (DD-MM)',
+            excludeEmptyString: true,
+          }),
       }),
       startTime: Yup.string().when(['enabled', 'scheduleType', 'startNow'], {
         is: (enabled?: boolean, scheduleType?: string, startNow?: boolean) =>
@@ -1208,10 +1208,10 @@ const CollectionFormConfigForm = ({
               'Invalid time format (HH:MM)'
             ),
         otherwise: (schema) =>
-          schema.matches(
-            /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/,
-            'Invalid time format (HH:MM)'
-          ),
+          schema.matches(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/, {
+            message: 'Invalid time format (HH:MM)',
+            excludeEmptyString: true,
+          }),
       }),
       firstSyncAt: Yup.string(),
     }),
@@ -2383,6 +2383,7 @@ const CollectionFormConfigForm = ({
           combineMode:
             (config as CollectionFormConfig).combineMode ??
             ('list_order' as MultiSourceCombineMode),
+          nextSyncAt: (config as CollectionFormConfig).nextSyncAt,
           customSyncSchedule: (config as CollectionFormConfig)
             .customSyncSchedule ?? {
             enabled: false,

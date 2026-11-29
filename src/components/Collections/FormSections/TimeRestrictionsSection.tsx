@@ -3,8 +3,12 @@ import type {
   CustomSyncSchedule,
 } from '@app/types/collections';
 import { SYNC_SCHEDULE_PRESETS } from '@app/types/collections';
+import {
+  formatSyncDate,
+  getSyncRunInfo,
+} from '@app/utils/collections/syncScheduleValidation';
 import { getTimeRestrictionErrors } from '@app/utils/collections/timeRestrictionValidation';
-import { ErrorMessage, Field } from 'formik';
+import { ErrorMessage, Field, useFormikContext } from 'formik';
 import { defineMessages, useIntl } from 'react-intl';
 import VisibilitySection from './VisibilitySection';
 
@@ -42,6 +46,8 @@ const messages = defineMessages({
     'Uncheck to set a specific date/time for the sync cycle to be based off (e.g. "Best Movies This Year" collection that should be updated on January 1st). You can still use Manual Sync to populate the collection before the scheduled time.',
   customSyncStartDate: 'Start date',
   customSyncStartTime: 'Start time',
+  customSyncFirstSync: 'First sync: {when}',
+  customSyncNextSync: 'Next sync: {when}',
   customSyncLeapNote:
     'On 29-02 the schedule runs on 28-02 in years without a leap day.',
   to: 'to',
@@ -108,6 +114,7 @@ const TimeRestrictionsSection = ({
   isPreExisting = false,
 }: TimeRestrictionsSectionProps) => {
   const intl = useIntl();
+  const { initialValues } = useFormikContext<CollectionFormConfig>();
 
   const timeRestriction: TimeRestriction = values.timeRestriction
     ? {
@@ -510,6 +517,27 @@ const TimeRestrictionsSection = ({
                         <p className="text-xs text-gray-400">
                           {intl.formatMessage(messages.customSyncStartNowHelp)}
                         </p>
+
+                        {(() => {
+                          const info = getSyncRunInfo(
+                            values.customSyncSchedule as CustomSyncSchedule,
+                            initialValues.customSyncSchedule as
+                              | CustomSyncSchedule
+                              | undefined,
+                            initialValues.nextSyncAt as string | undefined,
+                            new Date()
+                          );
+                          return info ? (
+                            <p className="text-sm text-gray-300">
+                              {intl.formatMessage(
+                                info.kind === 'next'
+                                  ? messages.customSyncNextSync
+                                  : messages.customSyncFirstSync,
+                                { when: formatSyncDate(info.date) }
+                              )}
+                            </p>
+                          ) : null;
+                        })()}
 
                         {!(values.customSyncSchedule as CustomSyncSchedule)
                           ?.startNow && (

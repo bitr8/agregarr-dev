@@ -728,6 +728,7 @@ export interface CollectionConfigCreateRequest {
   readonly sources?: readonly CollectionSourceConfig[];
   readonly combineMode?: MultiSourceCombineMode;
   readonly customSyncSchedule?: CustomSyncSchedule;
+  readonly nextSyncAt?: string; // Read-only, computed by the server
 }
 
 /**
