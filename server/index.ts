@@ -5,7 +5,7 @@ import { User } from '@server/entity/User';
 import { hydrateJobRuns, startJobs } from '@server/job/schedule';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
-import { checkUser, isAuthenticated } from '@server/middleware/auth';
+import { authedStatic } from '@server/middleware/authedStatic';
 import routes from '@server/routes';
 import plexWebhookRoute from '@server/routes/plex-webhook';
 import { sanitizeErrorMessage } from '@server/utils/errorResponse';
@@ -276,25 +276,23 @@ app
 
     // Set up sessions
     const sessionRespository = getRepository(Session);
-    server.use(
-      '/api',
-      session({
-        name: 'agregarr.sid', // Unique cookie name to prevent conflicts with Overseerr
-        secret: settings.clientId,
-        resave: false,
-        saveUninitialized: false,
-        cookie: {
-          maxAge: 1000 * 60 * 60 * 24 * 30,
-          httpOnly: true,
-          sameSite: settings.main.csrfProtection ? 'strict' : 'lax',
-          secure: 'auto',
-        },
-        store: new TypeormStore({
-          cleanupLimit: 2,
-          ttl: 60 * 60 * 24 * 30,
-        }).connect(sessionRespository) as Store,
-      })
-    );
+    const sessionMiddleware = session({
+      name: 'agregarr.sid', // Unique cookie name to prevent conflicts with Overseerr
+      secret: settings.clientId,
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        maxAge: 1000 * 60 * 60 * 24 * 30,
+        httpOnly: true,
+        sameSite: settings.main.csrfProtection ? 'strict' : 'lax',
+        secure: 'auto',
+      },
+      store: new TypeormStore({
+        cleanupLimit: 2,
+        ttl: 60 * 60 * 24 * 30,
+      }).connect(sessionRespository) as Store,
+    });
+    server.use('/api', sessionMiddleware);
     const apiDocs = YAML.load(API_SPEC_PATH);
     server.use('/api-docs', swaggerUi.serve, swaggerUi.setup(apiDocs));
     server.use(
@@ -322,70 +320,76 @@ app
     // Direct static file serving for posters
     server.use(
       '/poster-files',
-      checkUser,
-      isAuthenticated(),
-      express.static(path.join(process.cwd(), 'config', 'posters'), {
-        maxAge: '1y', // Cache for 1 year since filenames are UUIDs
-        setHeaders: (res, filePath) => {
-          // Set appropriate content type based on file extension
-          const ext = path.extname(filePath).toLowerCase();
-          if (ext === '.jpg' || ext === '.jpeg') {
-            res.setHeader('Content-Type', 'image/jpeg');
-          } else if (ext === '.png') {
-            res.setHeader('Content-Type', 'image/png');
-          } else if (ext === '.webp') {
-            res.setHeader('Content-Type', 'image/webp');
-          }
-        },
-      })
+      ...authedStatic(
+        sessionMiddleware,
+        path.join(process.cwd(), 'config', 'posters'),
+        {
+          maxAgeSeconds: 60 * 60 * 24 * 365,
+          setHeaders: (res, filePath) => {
+            // Set appropriate content type based on file extension
+            const ext = path.extname(filePath).toLowerCase();
+            if (ext === '.jpg' || ext === '.jpeg') {
+              res.setHeader('Content-Type', 'image/jpeg');
+            } else if (ext === '.png') {
+              res.setHeader('Content-Type', 'image/png');
+            } else if (ext === '.webp') {
+              res.setHeader('Content-Type', 'image/webp');
+            }
+          },
+        }
+      )
     );
 
     // Direct static file serving for wallpapers
     server.use(
       '/wallpaper-files',
-      checkUser,
-      isAuthenticated(),
-      express.static(path.join(process.cwd(), 'config', 'wallpapers'), {
-        maxAge: '1y', // Cache for 1 year since filenames are UUIDs
-        setHeaders: (res, filePath) => {
-          // Set appropriate content type based on file extension
-          const ext = path.extname(filePath).toLowerCase();
-          if (ext === '.jpg' || ext === '.jpeg') {
-            res.setHeader('Content-Type', 'image/jpeg');
-          } else if (ext === '.png') {
-            res.setHeader('Content-Type', 'image/png');
-          } else if (ext === '.webp') {
-            res.setHeader('Content-Type', 'image/webp');
-          }
-        },
-      })
+      ...authedStatic(
+        sessionMiddleware,
+        path.join(process.cwd(), 'config', 'wallpapers'),
+        {
+          maxAgeSeconds: 60 * 60 * 24 * 365,
+          setHeaders: (res, filePath) => {
+            // Set appropriate content type based on file extension
+            const ext = path.extname(filePath).toLowerCase();
+            if (ext === '.jpg' || ext === '.jpeg') {
+              res.setHeader('Content-Type', 'image/jpeg');
+            } else if (ext === '.png') {
+              res.setHeader('Content-Type', 'image/png');
+            } else if (ext === '.webp') {
+              res.setHeader('Content-Type', 'image/webp');
+            }
+          },
+        }
+      )
     );
 
     // Direct static file serving for theme music
     server.use(
       '/theme-files',
-      checkUser,
-      isAuthenticated(),
-      express.static(path.join(process.cwd(), 'config', 'themes'), {
-        maxAge: '1y', // Cache for 1 year since filenames are UUIDs
-        setHeaders: (res, filePath) => {
-          // Set appropriate content type based on file extension
-          const ext = path.extname(filePath).toLowerCase();
-          if (ext === '.mp3') {
-            res.setHeader('Content-Type', 'audio/mpeg');
-          } else if (ext === '.wav') {
-            res.setHeader('Content-Type', 'audio/wav');
-          } else if (ext === '.flac') {
-            res.setHeader('Content-Type', 'audio/flac');
-          } else if (ext === '.ogg') {
-            res.setHeader('Content-Type', 'audio/ogg');
-          } else if (ext === '.aac') {
-            res.setHeader('Content-Type', 'audio/aac');
-          } else if (ext === '.m4a') {
-            res.setHeader('Content-Type', 'audio/x-m4a');
-          }
-        },
-      })
+      ...authedStatic(
+        sessionMiddleware,
+        path.join(process.cwd(), 'config', 'themes'),
+        {
+          maxAgeSeconds: 60 * 60 * 24 * 365,
+          setHeaders: (res, filePath) => {
+            // Set appropriate content type based on file extension
+            const ext = path.extname(filePath).toLowerCase();
+            if (ext === '.mp3') {
+              res.setHeader('Content-Type', 'audio/mpeg');
+            } else if (ext === '.wav') {
+              res.setHeader('Content-Type', 'audio/wav');
+            } else if (ext === '.flac') {
+              res.setHeader('Content-Type', 'audio/flac');
+            } else if (ext === '.ogg') {
+              res.setHeader('Content-Type', 'audio/ogg');
+            } else if (ext === '.aac') {
+              res.setHeader('Content-Type', 'audio/aac');
+            } else if (ext === '.m4a') {
+              res.setHeader('Content-Type', 'audio/x-m4a');
+            }
+          },
+        }
+      )
     );
 
     // Serve fonts as web fonts
@@ -411,9 +415,7 @@ app
     const customFontsPath = path.join(process.cwd(), 'config', 'fonts');
     server.use(
       '/custom-fonts',
-      checkUser,
-      isAuthenticated(),
-      express.static(customFontsPath, {
+      ...authedStatic(sessionMiddleware, customFontsPath, {
         setHeaders: (res, path) => {
           if (path.endsWith('.ttf')) {
             res.setHeader('Content-Type', 'font/ttf');
