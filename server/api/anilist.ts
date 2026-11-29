@@ -1,4 +1,5 @@
 // @server/api/anilist.ts
+import logger from '@server/logger';
 const ANILIST_API_URL = 'https://graphql.anilist.co';
 
 // ---- Types ----
@@ -411,15 +412,23 @@ export async function getUserCustomLists(
     for (const list of data.MediaListCollection.lists || []) {
       const existing = merged.get(list.name);
       if (existing) {
+        const seen = new Set(existing.entries.map((e) => e.media?.id));
         existing.entries = [
-          ...(existing.entries ?? []),
-          ...(list.entries ?? []),
+          ...existing.entries,
+          ...(list.entries ?? []).filter((e) => !seen.has(e.media?.id)),
         ];
       } else {
         merged.set(list.name, { ...list });
       }
     }
     if (!data.MediaListCollection.hasNextChunk) break;
+    if (chunk === maxChunks) {
+      logger.warn('AniList lists truncated at the chunk limit', {
+        label: 'AniList',
+        userName,
+        maxChunks,
+      });
+    }
   }
   return [...merged.values()];
 }

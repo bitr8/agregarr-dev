@@ -7,7 +7,12 @@ vi.mock('@server/logger', () => ({
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
-const chunkResponse = (names: string[], count: number, hasNext: boolean) => ({
+const chunkResponse = (
+  names: string[],
+  count: number,
+  hasNext: boolean,
+  offset = 0
+) => ({
   ok: true,
   status: 200,
   json: async () => ({
@@ -17,7 +22,7 @@ const chunkResponse = (names: string[], count: number, hasNext: boolean) => ({
         lists: names.map((name) => ({
           name,
           entries: Array.from({ length: count }, (_, i) => ({
-            media: { id: i },
+            media: { id: offset + i },
           })),
         })),
       },
@@ -26,17 +31,17 @@ const chunkResponse = (names: string[], count: number, hasNext: boolean) => ({
 });
 
 describe('getUserCustomLists', () => {
-  it('follows chunks and merges entries of the same list', async () => {
+  it('follows chunks and merges entries of the same list without duplicates', async () => {
     mockFetch
       .mockResolvedValueOnce(chunkResponse(['Favs'], 500, true))
-      .mockResolvedValueOnce(chunkResponse(['Favs'], 120, false));
+      .mockResolvedValueOnce(chunkResponse(['Favs'], 120, false, 450));
 
     const { getUserCustomLists } = await import('./anilist');
     const lists = await getUserCustomLists('someone');
 
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(lists).toHaveLength(1);
-    expect(lists[0].entries).toHaveLength(620);
+    expect(lists[0].entries).toHaveLength(570);
     const second = JSON.parse(mockFetch.mock.calls[1][1].body);
     expect(second.variables.chunk).toBe(2);
   });
