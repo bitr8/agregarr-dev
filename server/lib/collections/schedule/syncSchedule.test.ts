@@ -1,0 +1,530 @@
+import type { CustomSyncSchedule } from '@server/lib/settings';
+import { SYNC_SCHEDULE_PRESETS } from '@server/lib/settings';
+import { describe, expect, it } from 'vitest';
+import {
+  isRealDayMonth,
+  nextRunAfter,
+  parseTime,
+  reconcileSchedule,
+  resolveDateAnchor,
+  spreadAnchor,
+  toCivil,
+  toSpec,
+  validateScheduleInput,
+  type ScheduleSpec,
+} from './syncSchedule';
+
+process.env.TZ = process.env.SCHEDULE_TEST_TZ ?? 'Australia/Sydney';
+
+const L = (y: number, m: number, d: number, h = 0, mi = 0) =>
+  new Date(y, m - 1, d, h, mi);
+const dayNum = (d: Date) =>
+  Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000;
+
+const sched = (over: Partial<CustomSyncSchedule> = {}): CustomSyncSchedule => ({
+  enabled: true,
+  scheduleType: 'preset',
+  preset: '1d',
+  startNow: true,
+  ...over,
+});
+
+const run = (
+  spec: ScheduleSpec,
+  anchor: string,
+  from: Date,
+  n: number
+): Date[] => {
+  const out: Date[] = [];
+  let t = from;
+  for (let i = 0; i < n; i++) {
+    const r = nextRunAfter(spec, anchor, t) as Date;
+    out.push(r);
+    t = r;
+  }
+  return out;
+};
+
+describe('timezone sentinel', () => {
+  it('runs in a DST-observing zone (spring-forward gap maps to 03:30)', () => {
+    expect(new Date(2026, 9, 4, 2, 30).getHours()).toBe(3);
+  });
+});
+
+describe('toSpec', () => {
+  it('maps all 17 presets', () => {
+    expect(SYNC_SCHEDULE_PRESETS).toHaveLength(17);
+    const expected: Record<string, ScheduleSpec> = {
+      '10m': { kind: 'ms', everyMs: 600_000 },
+      '15m': { kind: 'ms', everyMs: 900_000 },
+      '30m': { kind: 'ms', everyMs: 1_800_000 },
+      '1h': { kind: 'ms', everyMs: 3_600_000 },
+      '2h': { kind: 'ms', everyMs: 7_200_000 },
+      '3h': { kind: 'ms', everyMs: 10_800_000 },
+      '6h': { kind: 'ms', everyMs: 21_600_000 },
+      '12h': { kind: 'ms', everyMs: 43_200_000 },
+      '1d': { kind: 'days', step: 1 },
+      '2d': { kind: 'days', step: 2 },
+      '3d': { kind: 'days', step: 3 },
+      '1w': { kind: 'days', step: 7 },
+      '2w': { kind: 'days', step: 14 },
+      '1m': { kind: 'months', step: 1 },
+      '3m': { kind: 'months', step: 3 },
+      '6m': { kind: 'months', step: 6 },
+      '1y': { kind: 'months', step: 12 },
+    };
+    for (const p of SYNC_SCHEDULE_PRESETS) {
+      expect(toSpec(sched({ preset: p.key }))).toEqual(expected[p.key]);
+    }
+  });
+
+  it('maps legacy intervalHours to the matching preset, else ms', () => {
+    const legacy = (h: number) =>
+      toSpec({ enabled: true, intervalHours: h } as CustomSyncSchedule);
+    expect(legacy(24)).toEqual({ kind: 'days', step: 1 });
+    expect(legacy(168)).toEqual({ kind: 'days', step: 7 });
+    expect(legacy(720)).toEqual({ kind: 'months', step: 1 });
+    expect(legacy(5.5)).toEqual({ kind: 'ms', everyMs: 19_800_000 });
+  });
+
+  it('passes custom cron through unchanged and ignores disabled', () => {
+    expect(
+      toSpec(sched({ scheduleType: 'custom', customCron: '0 9 * * MON' }))
+    ).toEqual({ kind: 'cron', expr: '0 9 * * MON' });
+    expect(toSpec(sched({ enabled: false }))).toBeNull();
+    expect(toSpec(sched({ scheduleType: 'custom' }))).toBeNull();
+  });
+});
+
+describe('date validation', () => {
+  it('accepts real days and 29-02, rejects 31-04 and 30-02', () => {
+    expect(isRealDayMonth('29-02')).toBe(true);
+    expect(isRealDayMonth('31-01')).toBe(true);
+    expect(isRealDayMonth('31-04')).toBe(false);
+    expect(isRealDayMonth('30-02')).toBe(false);
+    expect(isRealDayMonth('')).toBe(false);
+    expect(isRealDayMonth(undefined)).toBe(false);
+    expect(parseTime('09:00')).toEqual({ h: 9, mi: 0 });
+    expect(parseTime('24:00')).toBeNull();
+    expect(parseTime('')).toBeNull();
+  });
+
+  it('validateScheduleInput only flags enabled preset date mode', () => {
+    expect(
+      validateScheduleInput(
+        sched({ startNow: false, startDate: '31-04', startTime: '09:00' })
+      )
+    ).toMatch(/date/);
+    expect(
+      validateScheduleInput(
+        sched({ startNow: false, startDate: '01-01', startTime: '' })
+      )
+    ).toMatch(/time/);
+    expect(
+      validateScheduleInput(
+        sched({ startNow: false, startDate: '29-02', startTime: '09:00' })
+      )
+    ).toBeNull();
+    expect(validateScheduleInput(sched({ startDate: '31-04' }))).toBeNull();
+    expect(
+      validateScheduleInput(sched({ enabled: false, startNow: false }))
+    ).toBeNull();
+  });
+});
+
+describe('resolveDateAnchor (always future)', () => {
+  const now = L(2026, 11, 29, 10, 0);
+  it('01-01 typed in November is next January', () => {
+    expect(resolveDateAnchor('01-01', '09:00', now)).toBe('2027-01-01T09:00');
+  });
+  it('today with an earlier time goes to next year, later time stays today', () => {
+    expect(resolveDateAnchor('29-11', '09:00', now)).toBe('2027-11-29T09:00');
+    expect(resolveDateAnchor('29-11', '11:00', now)).toBe('2026-11-29T11:00');
+  });
+  it('exactly now counts as at-or-after', () => {
+    expect(resolveDateAnchor('29-11', '10:00', now)).toBe('2026-11-29T10:00');
+  });
+  it('29-02 waits for the next leap year', () => {
+    expect(resolveDateAnchor('29-02', '09:00', now)).toBe('2028-02-29T09:00');
+    expect(resolveDateAnchor('29-02', '09:00', L(2028, 3, 1))).toBe(
+      '2032-02-29T09:00'
+    );
+  });
+});
+
+describe('nextRunAfter', () => {
+  const before = (anchor: string) =>
+    new Date(new Date(anchor + ':00').getTime() - 1);
+
+  it.each([
+    ['2d', { kind: 'days', step: 2 }, '2026-12-29T09:00'],
+    ['3d', { kind: 'days', step: 3 }, '2026-12-28T09:00'],
+    ['2w', { kind: 'days', step: 14 }, '2026-12-17T09:00'],
+  ] as [string, ScheduleSpec & { kind: 'days' }, string][])(
+    '%s runs exactly every N days over a year rollover',
+    (_n, spec, anchor) => {
+      const a = L(
+        +anchor.slice(0, 4),
+        +anchor.slice(5, 7),
+        +anchor.slice(8, 10)
+      );
+      const runs = run(spec, anchor, before(anchor), 10);
+      runs.forEach((r, k) => {
+        expect(dayNum(r)).toBe(dayNum(a) + k * spec.step);
+        expect([r.getHours(), r.getMinutes()]).toEqual([9, 0]);
+      });
+      expect(runs[0].getFullYear()).toBe(2026);
+      expect(runs[9].getFullYear()).toBe(2027);
+    }
+  );
+
+  it('2d literal sequence', () => {
+    const days = run(
+      { kind: 'days', step: 2 },
+      '2026-12-29T09:00',
+      L(2026, 12, 1),
+      5
+    ).map((d) => toCivil(d).slice(0, 10));
+    expect(days).toEqual([
+      '2026-12-29',
+      '2026-12-31',
+      '2027-01-02',
+      '2027-01-04',
+      '2027-01-06',
+    ]);
+  });
+
+  it('1w from a Thursday stays on Thursday', () => {
+    const runs = run(
+      { kind: 'days', step: 7 },
+      '2026-12-03T09:00',
+      L(2026, 12, 1),
+      8
+    );
+    expect(runs.map((r) => r.getDay())).toEqual(Array(8).fill(4));
+  });
+
+  it('1m from the 31st clamps to short months and returns to the 31st', () => {
+    const runs = run(
+      { kind: 'months', step: 1 },
+      '2026-01-31T09:00',
+      L(2026, 1, 1),
+      12
+    );
+    expect(runs.map((r) => r.getDate())).toEqual([
+      31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+    ]);
+    expect(runs.map((r) => r.getMonth())).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    ]);
+  });
+
+  it('3m and 6m land on calendar months', () => {
+    const q = run(
+      { kind: 'months', step: 3 },
+      '2026-11-30T09:00',
+      L(2026, 1, 1),
+      4
+    );
+    expect(q.map((r) => toCivil(r).slice(0, 10))).toEqual([
+      '2026-11-30',
+      '2027-02-28',
+      '2027-05-30',
+      '2027-08-30',
+    ]);
+    const h = run(
+      { kind: 'months', step: 6 },
+      '2026-08-31T09:00',
+      L(2026, 1, 1),
+      3
+    );
+    expect(h.map((r) => toCivil(r).slice(0, 10))).toEqual([
+      '2026-08-31',
+      '2027-02-28',
+      '2027-08-31',
+    ]);
+  });
+
+  it('1y from 29-02 uses 28-02 in non-leap years and returns on leap years', () => {
+    const runs = run(
+      { kind: 'months', step: 12 },
+      '2028-02-29T09:00',
+      L(2028, 1, 1),
+      8
+    );
+    expect(runs.map((r) => toCivil(r).slice(0, 10))).toEqual([
+      '2028-02-29',
+      '2029-02-28',
+      '2030-02-28',
+      '2031-02-28',
+      '2032-02-29',
+      '2033-02-28',
+      '2034-02-28',
+      '2035-02-28',
+    ]);
+  });
+
+  it('1d 09:00 keeps wall-clock time across both DST transitions', () => {
+    const spec: ScheduleSpec = { kind: 'days', step: 1 };
+    const runs = run(spec, '2026-03-01T09:00', L(2026, 2, 1), 260);
+    expect(runs.every((r) => r.getHours() === 9 && r.getMinutes() === 0)).toBe(
+      true
+    );
+    const gap = (a: string, b: string) =>
+      (runs.find((r) => toCivil(r).startsWith(b))!.getTime() -
+        runs.find((r) => toCivil(r).startsWith(a))!.getTime()) /
+      3_600_000;
+    expect(gap('2026-04-04', '2026-04-05')).toBe(25);
+    expect(gap('2026-10-03', '2026-10-04')).toBe(23);
+  });
+
+  it('1d 02:30 runs at 03:30 on spring-forward day, then back to 02:30', () => {
+    const spec: ScheduleSpec = { kind: 'days', step: 1 };
+    const a = '2026-09-01T02:30';
+    const d1 = nextRunAfter(spec, a, L(2026, 10, 3, 3, 0)) as Date;
+    expect([d1.getDate(), d1.getHours(), d1.getMinutes()]).toEqual([4, 3, 30]);
+    const d2 = nextRunAfter(spec, a, d1) as Date;
+    expect([d2.getDate(), d2.getHours(), d2.getMinutes()]).toEqual([5, 2, 30]);
+  });
+
+  it('is strictly after t, including when t equals an occurrence', () => {
+    const spec: ScheduleSpec = { kind: 'days', step: 2 };
+    const occ = L(2026, 12, 31, 9, 0);
+    expect(nextRunAfter(spec, '2026-12-29T09:00', occ)).toEqual(
+      L(2027, 1, 2, 9, 0)
+    );
+    const ms: ScheduleSpec = { kind: 'ms', everyMs: 3_600_000 };
+    expect(
+      nextRunAfter(ms, '2026-12-29T09:00', L(2026, 12, 29, 10, 0))
+    ).toEqual(L(2026, 12, 29, 11, 0));
+  });
+
+  it('a future anchor is a lower bound', () => {
+    const anchor = '2027-06-01T09:00';
+    for (const spec of [
+      { kind: 'ms', everyMs: 600_000 },
+      { kind: 'days', step: 1 },
+      { kind: 'months', step: 1 },
+    ] as ScheduleSpec[]) {
+      expect(nextRunAfter(spec, anchor, L(2026, 11, 29))).toEqual(
+        L(2027, 6, 1, 9, 0)
+      );
+    }
+  });
+
+  it('ms cycles are counted from the anchor, not from now', () => {
+    const spec: ScheduleSpec = { kind: 'ms', everyMs: 6 * 3_600_000 };
+    expect(
+      nextRunAfter(spec, '2026-11-01T03:10', L(2026, 11, 29, 10, 0))
+    ).toEqual(L(2026, 11, 29, 15, 10));
+  });
+
+  it('jumps directly for very old anchors', () => {
+    const r = nextRunAfter(
+      { kind: 'days', step: 1 },
+      '2000-01-01T09:00',
+      L(2026, 11, 29, 10, 0)
+    );
+    expect(r).toEqual(L(2026, 11, 30, 9, 0));
+  });
+
+  it('cron has no next run here', () => {
+    expect(
+      nextRunAfter(
+        { kind: 'cron', expr: '* * * * *' },
+        '2026-01-01T00:00',
+        new Date()
+      )
+    ).toBeNull();
+  });
+});
+
+describe('reconcileSchedule', () => {
+  const now = L(2026, 11, 29, 10, 0);
+  const nowCivil = '2026-11-29T10:00';
+  const dated = (over: Partial<CustomSyncSchedule> = {}) =>
+    sched({ startNow: false, startDate: '01-01', startTime: '09:00', ...over });
+
+  it('identical schedules are untouched (startNow and date mode)', () => {
+    const a = sched({
+      anchorAt: '2026-11-01T03:00',
+      firstSyncAt: '2026-11-01T03:00:00.000Z',
+    });
+    expect(reconcileSchedule(a, { ...a }, now)).toEqual({
+      schedule: a,
+      immediate: false,
+    });
+    const b = dated({ anchorAt: '2027-01-01T09:00' });
+    expect(reconcileSchedule(b, { ...b }, now)).toEqual({
+      schedule: b,
+      immediate: false,
+    });
+  });
+
+  it('create with start-now anchors at now and runs immediately', () => {
+    const r = reconcileSchedule(undefined, sched(), now);
+    expect(r.schedule.anchorAt).toBe(nowCivil);
+    expect(r.schedule.firstSyncAt).toBe(now.toISOString());
+    expect(r.immediate).toBe(true);
+  });
+
+  it('create in date mode resolves a future anchor, no immediate', () => {
+    const r = reconcileSchedule(undefined, dated(), now);
+    expect(r.schedule.anchorAt).toBe('2027-01-01T09:00');
+    expect(r.immediate).toBe(false);
+  });
+
+  it('preset change in start-now mode restarts the cycle from now without an immediate sync', () => {
+    const prev = sched({ preset: '1d', anchorAt: '2026-11-01T03:00' });
+    const r = reconcileSchedule(prev, sched({ preset: '1w' }), now);
+    expect(r.schedule.anchorAt).toBe(nowCivil);
+    expect(r.immediate).toBe(false);
+  });
+
+  it('preset change in date mode keeps the anchor', () => {
+    const prev = dated({ preset: '1d', anchorAt: '2027-01-01T09:00' });
+    const r = reconcileSchedule(prev, dated({ preset: '1w' }), now);
+    expect(r.schedule.anchorAt).toBe('2027-01-01T09:00');
+    expect(r.immediate).toBe(false);
+  });
+
+  it('start-now false to true restarts and syncs immediately', () => {
+    const prev = dated({ anchorAt: '2027-01-01T09:00' });
+    const r = reconcileSchedule(prev, sched(), now);
+    expect(r.schedule.anchorAt).toBe(nowCivil);
+    expect(r.immediate).toBe(true);
+  });
+
+  it('start-now true to false resolves the typed date, no immediate', () => {
+    const prev = sched({ anchorAt: '2026-11-01T03:00' });
+    const r = reconcileSchedule(prev, dated({ startDate: '05-12' }), now);
+    expect(r.schedule.anchorAt).toBe('2026-12-05T09:00');
+    expect(r.immediate).toBe(false);
+  });
+
+  it('date and time edits re-resolve the anchor', () => {
+    const prev = dated({ anchorAt: '2027-01-01T09:00' });
+    expect(
+      reconcileSchedule(prev, dated({ startDate: '15-03' }), now).schedule
+        .anchorAt
+    ).toBe('2027-03-15T09:00');
+    expect(
+      reconcileSchedule(prev, dated({ startTime: '21:30' }), now).schedule
+        .anchorAt
+    ).toBe('2027-01-01T21:30');
+  });
+
+  it('disable keeps the anchor; re-enable start-now restarts, re-enable dated keeps it', () => {
+    const on = sched({ anchorAt: '2026-11-01T03:00' });
+    const off = reconcileSchedule(on, { ...on, enabled: false }, now);
+    expect(off).toEqual({
+      schedule: { ...on, enabled: false },
+      immediate: false,
+    });
+    const back = reconcileSchedule(off.schedule, sched(), now);
+    expect(back.schedule.anchorAt).toBe(nowCivil);
+    expect(back.immediate).toBe(true);
+
+    const d = dated({ anchorAt: '2027-01-01T09:00' });
+    const dOff = reconcileSchedule(d, { ...d, enabled: false }, now).schedule;
+    const dBack = reconcileSchedule(dOff, dated(), now);
+    expect(dBack.schedule.anchorAt).toBe('2027-01-01T09:00');
+    expect(dBack.immediate).toBe(false);
+  });
+
+  it('visible date wins over a stale firstSyncAt', () => {
+    const r = reconcileSchedule(
+      undefined,
+      dated({ startDate: '05-12', firstSyncAt: '2026-02-02T02:00:00.000Z' }),
+      now
+    );
+    expect(r.schedule.anchorAt).toBe('2026-12-05T09:00');
+  });
+
+  it('blank date mode becomes start-now, seeded from firstSyncAt', () => {
+    const first = L(2026, 10, 1, 7, 15);
+    const r = reconcileSchedule(
+      undefined,
+      sched({
+        startNow: false,
+        startDate: '',
+        startTime: '',
+        firstSyncAt: first.toISOString(),
+      }),
+      now,
+      'c1'
+    );
+    expect(r.schedule.startNow).toBe(true);
+    expect(r.schedule.anchorAt).toBe('2026-10-01T07:15');
+    expect(r.immediate).toBe(false);
+  });
+
+  it('legacy 31-04 is treated as invalid and repaired without a herd', () => {
+    const r = reconcileSchedule(
+      undefined,
+      sched({ startNow: false, startDate: '31-04', startTime: '09:00' }),
+      now,
+      'c1'
+    );
+    expect(r.schedule.startNow).toBe(true);
+    expect(r.immediate).toBe(false);
+    expect(r.schedule.anchorAt).toBe(
+      spreadAnchor({ kind: 'days', step: 1 }, 'c1', now)
+    );
+  });
+
+  it('legacy intervalHours-only keeps the phase of firstSyncAt', () => {
+    const first = L(2026, 11, 20, 4, 5);
+    const legacy = {
+      enabled: true,
+      intervalHours: 6,
+      firstSyncAt: first.toISOString(),
+    } as CustomSyncSchedule;
+    const r = reconcileSchedule(legacy, legacy, now, 'c1');
+    expect(r.schedule.anchorAt).toBe('2026-11-20T04:05');
+    expect(r.immediate).toBe(false);
+  });
+
+  it('start-now with no anchor and no firstSyncAt is spread, never immediate', () => {
+    const s = sched();
+    const r = reconcileSchedule(s, s, now, 'abc');
+    expect(r.schedule.anchorAt).toBe(
+      spreadAnchor({ kind: 'days', step: 1 }, 'abc', now)
+    );
+    expect(r.immediate).toBe(false);
+  });
+
+  it('custom cron keeps any anchor and never goes immediate', () => {
+    const prev = sched({ anchorAt: '2026-11-01T03:00' });
+    const cron = sched({
+      scheduleType: 'custom',
+      customCron: '0 9 * * MON',
+      preset: '',
+    });
+    const r = reconcileSchedule(prev, cron, now);
+    expect(r.schedule).toEqual({ ...cron, anchorAt: '2026-11-01T03:00' });
+    expect(r.immediate).toBe(false);
+  });
+});
+
+describe('spreadAnchor', () => {
+  it('is deterministic and bounded by min(interval, 24h)', () => {
+    const now = L(2026, 11, 29, 10, 0);
+    const day: ScheduleSpec = { kind: 'days', step: 7 };
+    const hits = new Set<string>();
+    for (let i = 0; i < 500; i++) {
+      const a = spreadAnchor(day, `id-${i}`, now);
+      expect(a).toBe(spreadAnchor(day, `id-${i}`, now));
+      expect(a.slice(0, 10)).toBe('2026-11-29');
+      hits.add(a);
+    }
+    expect(hits.size).toBeGreaterThan(300);
+    const six: ScheduleSpec = { kind: 'ms', everyMs: 6 * 3_600_000 };
+    const mins = new Set<number>();
+    for (let i = 0; i < 100; i++) {
+      const a = spreadAnchor(six, `id-${i}`, now);
+      mins.add(+a.slice(11, 13) * 60 + +a.slice(14, 16));
+    }
+    expect(Math.max(...mins)).toBeLessThan(360);
+  });
+});

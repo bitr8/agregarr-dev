@@ -2663,6 +2663,7 @@ export interface CustomSyncSchedule {
   readonly startDate?: string; // Start date in DD-MM format (e.g., "01-01" for January 1st)
   readonly startTime?: string; // Start time in HH:MM format (e.g., "09:00")
   firstSyncAt?: string; // ISO timestamp of when this schedule was first created (for persistence across restarts) - mutable for system updates
+  anchorAt?: string; // Local civil time (YYYY-MM-DDTHH:mm) the cycle is counted from; written by the server only
 }
 
 export type MultiSourceType =
