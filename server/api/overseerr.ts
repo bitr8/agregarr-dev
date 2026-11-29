@@ -890,10 +890,7 @@ class OverseerrAPI {
           userId,
         }
       );
-      return {
-        results: [],
-        total: 0,
-      };
+      throw new Error(`[Overseerr] Failed to get watchlist: ${error.message}`);
     }
   }
 }
