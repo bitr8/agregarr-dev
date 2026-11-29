@@ -63,4 +63,20 @@ describe('TMDB TV company URL', () => {
     expect(arg).toMatchObject({ company: 3268 });
     expect(arg).not.toHaveProperty('network');
   });
+
+  it('still routes /network/ URLs through with_networks', async () => {
+    await new TmdbCollectionSync().fetchSourceData({
+      id: 'cfg-2',
+      name: 'Network',
+      type: 'tmdb',
+      subtype: 'custom',
+      libraryId: '5',
+      isActive: true,
+      tmdbCustomCollectionUrl: 'https://www.themoviedb.org/network/213-netflix',
+    } as unknown as CollectionConfig);
+
+    const arg = discoverTv.mock.calls[0][0];
+    expect(arg).toMatchObject({ network: 213 });
+    expect(arg).not.toHaveProperty('company');
+  });
 });
