@@ -12,7 +12,11 @@ import {
 
 const settings = vi.hoisted(() => ({
   plex: {
-    libraries: [{ key: '1', name: 'Movies', type: 'movie' }],
+    libraries: [
+      { key: '1', name: 'Movies', type: 'movie' },
+      { key: '2', name: 'Kids', type: 'movie' },
+      { key: '3', name: 'More', type: 'movie' },
+    ],
     collectionConfigs: [] as Record<string, unknown>[],
     hubConfigs: [],
     preExistingCollectionConfigs: [],
@@ -66,7 +70,7 @@ const stored = {
   startDate: '05-12',
   startTime: '09:00',
   firstSyncAt: '2026-01-01T00:00:00.000Z',
-  anchorAt: '2026-12-05T09:00',
+  anchorAt: '2025-12-05T09:00',
 };
 
 describe('collection schedule routes', () => {
@@ -83,9 +87,14 @@ describe('collection schedule routes', () => {
     });
     base = `http://localhost:${(server.address() as { port: number }).port}`;
   }, 60_000);
-  afterAll(() => server?.close());
+  afterAll(() => {
+    vi.useRealTimers();
+    server?.close();
+  });
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 29, 10, 0));
     vi.clearAllMocks();
     settings.plex.collectionConfigs = [
       {
@@ -153,9 +162,9 @@ describe('collection schedule routes', () => {
       customSyncSchedule: { ...stored, startDate: '29-02' },
     });
     expect(res.status).toBe(200);
-    expect(
-      (schedule() as { anchorAt: string }).anchorAt.endsWith('-02-29T09:00')
-    ).toBe(true);
+    expect((schedule() as { anchorAt: string }).anchorAt).toBe(
+      '2028-02-29T09:00'
+    );
   });
 
   it('switching to start-now anchors at now and syncs the collection once', async () => {
@@ -166,7 +175,7 @@ describe('collection schedule routes', () => {
     expect(res.status).toBe(200);
     const s = schedule() as { anchorAt: string; firstSyncAt: string };
     expect(new Date(s.firstSyncAt).getTime()).toBeGreaterThanOrEqual(before);
-    expect(s.anchorAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    expect(s.anchorAt).toBe('2026-11-29T10:00');
     expect(scheduler.syncNowOnce).toHaveBeenCalledTimes(1);
     expect(scheduler.syncNowOnce).toHaveBeenCalledWith('c1');
     expect(scheduler.reconcileJobs).toHaveBeenCalled();
@@ -190,9 +199,128 @@ describe('collection schedule routes', () => {
       },
     });
     expect(res.status).toBe(200);
-    expect((schedule() as { anchorAt: string }).anchorAt).not.toBe(
-      '2026-01-01T00:00'
+    expect((schedule() as { anchorAt: string }).anchorAt).toBe(
+      '2026-11-29T10:00'
     );
     expect(scheduler.syncNowOnce).not.toHaveBeenCalled();
+  });
+
+  it('merges a partial schedule onto the stored one before validating', async () => {
+    const res = await put({ customSyncSchedule: { enabled: false } });
+    expect(res.status).toBe(200);
+    expect(schedule()).toEqual({ ...stored, enabled: false });
+  });
+
+  it('strips nextSyncAt from the body before persisting', async () => {
+    expect((await put({ nextSyncAt: '2030-01-01T00:00:00Z' })).status).toBe(
+      200
+    );
+    expect(settings.plex.collectionConfigs[0]).not.toHaveProperty('nextSyncAt');
+  });
+
+  describe('linked collections', () => {
+    const off = {
+      enabled: false,
+      scheduleType: 'preset',
+      preset: '1d',
+      startNow: true,
+    };
+    const member = (id: string, libraryId: string) => ({
+      id,
+      name: `Trending ${id}`,
+      type: 'trakt',
+      subtype: 'trending',
+      libraryId,
+      libraryName: `Lib ${libraryId}`,
+      template: 'Trending',
+      isLinked: true,
+      linkId: 7,
+      customSyncSchedule: { ...off },
+    });
+
+    beforeEach(() => {
+      settings.plex.collectionConfigs = [member('c1', '1'), member('c2', '2')];
+    });
+
+    it('an invalid date leaves every config untouched and adds nothing', async () => {
+      const before = JSON.parse(
+        JSON.stringify(settings.plex.collectionConfigs)
+      );
+      const res = await put({
+        libraryIds: ['1', '3'],
+        customSyncSchedule: {
+          enabled: true,
+          scheduleType: 'preset',
+          preset: '1w',
+          startNow: false,
+          startDate: '31-04',
+          startTime: '09:00',
+        },
+      });
+      expect(res.status).toBe(400);
+      expect(settings.plex.collectionConfigs).toEqual(before);
+      expect(settings.save).not.toHaveBeenCalled();
+    });
+
+    it('only the new member syncs when siblings already run the same schedule', async () => {
+      const running = {
+        enabled: true,
+        scheduleType: 'preset',
+        preset: '6h',
+        startNow: true,
+        firstSyncAt: '2026-11-01T00:00:00.000Z',
+        anchorAt: '2026-11-01T00:00:00.000Z',
+      };
+      for (const c of settings.plex.collectionConfigs) {
+        c.customSyncSchedule = { ...running };
+      }
+      const res = await put({
+        libraryIds: ['1', '2', '3'],
+        customSyncSchedule: { ...running, anchorAt: 'bogus' },
+      });
+      expect(res.status).toBe(200);
+      const all = settings.plex.collectionConfigs as {
+        id: string;
+        libraryId: string;
+        customSyncSchedule: { anchorAt: string };
+      }[];
+      expect(all.map((c) => c.customSyncSchedule.anchorAt)).toEqual(
+        Array(3).fill('2026-11-01T00:00:00.000Z')
+      );
+      const added = all.find((c) => c.libraryId === '3') as (typeof all)[0];
+      expect(scheduler.syncNowOnce.mock.calls.map((c) => c[0])).toEqual([
+        added.id,
+      ]);
+    });
+
+    it('a new linked library gets its own anchor and an immediate sync', async () => {
+      const res = await put({
+        libraryIds: ['1', '2', '3'],
+        customSyncSchedule: {
+          enabled: true,
+          scheduleType: 'preset',
+          preset: '6h',
+          startNow: true,
+          anchorAt: 'bogus',
+          firstSyncAt: '1999-01-01T00:00:00.000Z',
+        },
+      });
+      expect(res.status).toBe(200);
+      const all = settings.plex.collectionConfigs as {
+        id: string;
+        libraryId: string;
+        customSyncSchedule: { anchorAt: string; firstSyncAt: string };
+      }[];
+      expect(all).toHaveLength(3);
+      const added = all.find((c) => c.libraryId === '3') as (typeof all)[0];
+      const expectedAnchor = new Date(2026, 10, 29, 10, 0).toISOString();
+      for (const c of all) {
+        expect(c.customSyncSchedule.anchorAt).toBe(expectedAnchor);
+        expect(c.customSyncSchedule.firstSyncAt).toBe(expectedAnchor);
+      }
+      const called = scheduler.syncNowOnce.mock.calls.map((c) => c[0]).sort();
+      expect(called).toEqual(all.map((c) => c.id).sort());
+      expect(called).toContain(added.id);
+    });
   });
 });

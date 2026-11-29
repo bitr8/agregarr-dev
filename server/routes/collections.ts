@@ -9,6 +9,7 @@ import type { PlexCollection } from '@server/lib/collections/core/types';
 import {
   nextSyncAt,
   reconcileSchedule,
+  toSpec,
   validateScheduleInput,
 } from '@server/lib/collections/schedule/syncSchedule';
 import { libraryCacheService } from '@server/lib/collections/services/LibraryCacheService';
@@ -215,15 +216,20 @@ const bodySchedule = (value: unknown): CustomSyncSchedule | undefined =>
     : undefined;
 
 const mergeSubmittedSchedule = (
-  submitted: CustomSyncSchedule,
-  prev: CustomSyncSchedule | undefined
+  prev: CustomSyncSchedule | undefined,
+  submitted: CustomSyncSchedule
 ): CustomSyncSchedule => {
-  const clean = { ...submitted };
+  const clean = { ...submitted } as CustomSyncSchedule & {
+    nextSyncAt?: string;
+  };
   delete clean.anchorAt;
   delete clean.firstSyncAt;
-  if (prev?.firstSyncAt) clean.firstSyncAt = prev.firstSyncAt;
-  return clean;
+  delete clean.nextSyncAt;
+  return { ...prev, ...clean };
 };
+
+const startsNow = (s: CustomSyncSchedule | undefined): boolean =>
+  !!s?.enabled && s.startNow === true && toSpec(s)?.kind !== 'cron';
 
 const reconcileScheduler = async (): Promise<void> => {
   try {
@@ -255,8 +261,11 @@ collectionsRoutes.get('/', (_req, res) => {
   const now = new Date();
   return res.status(200).json({
     collectionConfigs: configs.map((c) => {
+      const out = { ...c } as Record<string, unknown>;
+      delete out.nextSyncAt;
       const next = nextSyncAt(c.customSyncSchedule, now);
-      return next ? { ...c, nextSyncAt: next.toISOString() } : c;
+      if (next) out.nextSyncAt = next.toISOString();
+      return out;
     }),
   });
 });
@@ -268,6 +277,7 @@ collectionsRoutes.get('/', (_req, res) => {
 collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
   try {
     const { id } = req.params;
+    delete req.body.nextSyncAt;
     const settings = getSettings();
 
     // Find the existing collection config
@@ -368,6 +378,23 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
     } else {
       configsToUpdate.push(existingConfig);
     }
+
+    const submittedSchedule = bodySchedule(req.body.customSyncSchedule);
+    if (submittedSchedule) {
+      for (const member of configsToUpdate) {
+        const scheduleError = validateScheduleInput(
+          mergeSubmittedSchedule(member.customSyncSchedule, submittedSchedule)
+        );
+        if (scheduleError) {
+          return res.status(400).json({
+            error: 'Invalid sync schedule',
+            message: scheduleError,
+          });
+        }
+      }
+    }
+    const immediateIds: string[] = [];
+    const newMemberIds = new Set<string>();
 
     // Get libraries for template processing
     const libraries = settings.plex.libraries || [];
@@ -525,6 +552,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
           linkId: existingConfig.linkId,
           isActive: false, // Will be computed by sync service
           collectionRatingKey: undefined, // New collection doesn't exist in Plex yet
+          customSyncSchedule: existingConfig.customSyncSchedule, // Never trust the body's runtime fields
           sortOrderHome: existingConfig.sortOrderHome,
           sortOrderLibrary: existingConfig.sortOrderLibrary,
         });
@@ -532,6 +560,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         // Add to configs array
         configs.push(newConfig);
         configsToUpdate.push(newConfig);
+        newMemberIds.add(newConfigId);
 
         logger.info('Created new config for added library', {
           label: 'Collections API',
@@ -574,16 +603,6 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         }
       }
     }
-
-    const submittedSchedule = bodySchedule(req.body.customSyncSchedule);
-    const scheduleError = validateScheduleInput(submittedSchedule);
-    if (scheduleError) {
-      return res.status(400).json({
-        error: 'Invalid sync schedule',
-        message: scheduleError,
-      });
-    }
-    const immediateIds: string[] = [];
 
     // Fetch pre-existing configs once (used inside the loop for duplicate checks)
     const preExistingService = new PreExistingCollectionConfigService();
@@ -850,18 +869,23 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         updatedConfig = { ...updatedConfig, everLibraryPromoted: true };
       }
 
+      const isNewMember = newMemberIds.has(configToUpdate.id);
+      const prevSchedule = isNewMember
+        ? existingConfig.customSyncSchedule
+        : configToUpdate.customSyncSchedule;
       if (submittedSchedule) {
         const { schedule, immediate } = reconcileSchedule(
-          configToUpdate.customSyncSchedule,
-          mergeSubmittedSchedule(
-            submittedSchedule,
-            configToUpdate.customSyncSchedule
-          ),
+          prevSchedule,
+          mergeSubmittedSchedule(prevSchedule, submittedSchedule),
           new Date(),
           configToUpdate.id
         );
         updatedConfig = { ...updatedConfig, customSyncSchedule: schedule };
-        if (immediate) immediateIds.push(configToUpdate.id);
+        if (immediate || (isNewMember && startsNow(schedule))) {
+          immediateIds.push(configToUpdate.id);
+        }
+      } else if (isNewMember && startsNow(prevSchedule)) {
+        immediateIds.push(configToUpdate.id);
       }
 
       // Update the config in place
@@ -1689,8 +1713,11 @@ collectionsRoutes.post('/create', isAuthenticated(), async (req, res) => {
     // Get libraries for proper media type detection
     const libraries = settings.plex.libraries || [];
     const existingConfigs = settings.plex.collectionConfigs || [];
+    delete req.body.nextSyncAt;
     const submittedSchedule = bodySchedule(req.body.customSyncSchedule);
-    const scheduleError = validateScheduleInput(submittedSchedule);
+    const scheduleError = validateScheduleInput(
+      submittedSchedule && mergeSubmittedSchedule(undefined, submittedSchedule)
+    );
     if (scheduleError) {
       return res.status(400).json({
         error: 'Invalid sync schedule',
@@ -1844,7 +1871,7 @@ collectionsRoutes.post('/create', isAuthenticated(), async (req, res) => {
       if (submittedSchedule) {
         const { schedule, immediate } = reconcileSchedule(
           undefined,
-          mergeSubmittedSchedule(submittedSchedule, undefined),
+          mergeSubmittedSchedule(undefined, submittedSchedule),
           new Date(),
           newConfig.id
         );
