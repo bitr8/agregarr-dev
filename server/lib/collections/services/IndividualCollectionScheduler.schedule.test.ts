@@ -234,7 +234,7 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
     expect(Math.max(...delays)).toBeLessThanOrEqual(HOUR);
   });
 
-  it('ensureAnchors keeps the phase of the live 6h schedules', () => {
+  it('ensureAnchors keeps the phase of existing 6h schedules', () => {
     vi.setSystemTime(new Date(Date.UTC(2026, 10, 29, 12, 2)));
     addConfig('a', {
       enabled: true,

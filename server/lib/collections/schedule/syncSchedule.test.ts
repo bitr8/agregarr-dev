@@ -573,7 +573,7 @@ describe('upgrade seeding of dated schedules (past mode)', () => {
   });
 });
 
-describe('live-box 6h fixtures keep their phase', () => {
+describe('existing 6h start-now schedules keep their phase', () => {
   const t = new Date(Date.UTC(2026, 10, 29, 12, 2));
   const fixtureA = {
     enabled: true,
