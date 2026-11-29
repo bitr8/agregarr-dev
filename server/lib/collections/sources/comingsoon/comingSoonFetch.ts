@@ -65,7 +65,7 @@ async function isMovieUpcoming(movie: {
 
 /**
  * Fetch monitored but unreleased movies from Radarr
- * Filters by configurable release window during fetch (default: 360 days)
+ * Filters by configurable release window during fetch (default: 90 days)
  */
 export async function fetchMonitoredMovies(
   config: CollectionConfig
@@ -267,7 +267,7 @@ export async function fetchMonitoredMovies(
  * Fetch monitored but unreleased TV shows from Sonarr
  * Check S01E01 air date and file status for new series
  * Check next monitored season premiere for returning shows (regardless of file status)
- * Filters by configurable release window during fetch (default: 360 days)
+ * Filters by configurable release window during fetch (default: 90 days)
  */
 export async function fetchMonitoredShows(
   config: CollectionConfig
@@ -423,7 +423,7 @@ export async function fetchMonitoredShows(
             continue;
           }
 
-          // Check if air date is within 360-day window (using timezone-aware comparison)
+          // Check if air date is within configured release window (using timezone-aware comparison)
           const { isDateWithinDays } = await import(
             '@server/utils/dateHelpers'
           );

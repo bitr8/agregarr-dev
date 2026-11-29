@@ -842,7 +842,7 @@ const MultiSourceConfigSection = ({
             description:
               'Build your own filter based on https://developer.themoviedb.org/reference/discover-movies and https://developer.themoviedb.org/reference/discover-tv-shows',
           },
-          { value: 'custom', label: 'Custom Collection' },
+          { value: 'custom', label: 'Custom Collection/List' },
           {
             value: 'random',
             label: 'Random Lists',
@@ -966,6 +966,16 @@ const MultiSourceConfigSection = ({
             value: 'special',
             label: 'Top Anime Specials',
             description: 'Highest-rated anime specials',
+          },
+          {
+            value: 'bypopularity',
+            label: 'Most Popular Anime',
+            description: 'Most popular anime by member count',
+          },
+          {
+            value: 'favorite',
+            label: 'Most Favorited Anime',
+            description: 'Most favorited anime by users',
           },
         ];
       case 'radarrtag':

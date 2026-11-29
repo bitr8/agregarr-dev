@@ -142,7 +142,7 @@ export class ComingSoonCollectionSync extends BaseCollectionSync<'comingsoon'> {
       }
 
       // Map to standardized format
-      // Note: sourceData is already filtered by 360-day window during fetch
+      // Note: sourceData is already filtered by configured release window during fetch
       const mappedResult = await this.mapSourceDataToItems(
         sourceData,
         config,

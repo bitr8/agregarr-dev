@@ -176,7 +176,7 @@ const messages = defineMessages({
   overseerrUserCollectionsDescription:
     "Creates a collection for each Seerr user based off their Seerr requests, and uses labels and restrictions to ensure only the requesting user can see their requests. Because server owners can't have restrictions, all collections will be visible to them.",
   autoFranchiseDescription:
-    'Automatically discovers and creates a collection for each movie franchise in your library (e.g., Die Hard 1, 2, 3 → "Die Hard Collection"). Only franchises with 2+ movies in your library will be created.',
+    'Automatically discovers and creates a collection for each movie franchise in your library (e.g., Die Hard 1, 2, 3 → "Die Hard Collection"). Only franchises that meet the minimum items setting will be created.',
   franchiseTemplateNote:
     "<strong>Note:</strong> Your title template must include <code>'{franchiseName}'</code> (e.g., \"<code>'{franchiseName}'</code>\" or \"Movies from the <code>'{franchiseName}'</code>\").",
   actorDirectorDescription:
@@ -209,7 +209,7 @@ const messages = defineMessages({
   validationCustomDaysMax: 'Number of days cannot exceed 365',
   validationComingSoonDaysMin: 'Days ahead must be at least 1',
   validationComingSoonDaysMax: 'Days ahead cannot exceed 730',
-  validationComingSoonReleasedDaysMin: 'Days after release must be at least 1',
+  validationComingSoonReleasedDaysMin: 'Days after release cannot be negative',
   validationComingSoonReleasedDaysMax: 'Days after release cannot exceed 30',
   validationTraktUrlRequired: 'Trakt list URL is required',
   validationTmdbUrlRequired:
@@ -1005,29 +1005,22 @@ const CollectionFormConfigForm = ({
       otherwise: (schema) => schema,
     }),
 
-    comingSoonDays: Yup.number().when('type', {
-      is: 'comingsoon',
-      then: (schema) =>
-        schema
-          .min(1, intl.formatMessage(messages.validationComingSoonDaysMin))
-          .max(730, intl.formatMessage(messages.validationComingSoonDaysMax)),
-      otherwise: (schema) => schema,
-    }),
+    placeholderDaysAhead: Yup.number()
+      .transform((value, originalValue) =>
+        originalValue === '' || Number.isNaN(value) ? undefined : value
+      )
+      .min(1, intl.formatMessage(messages.validationComingSoonDaysMin))
+      .max(730, intl.formatMessage(messages.validationComingSoonDaysMax)),
 
-    comingSoonReleasedDays: Yup.number().when('type', {
-      is: 'comingsoon',
-      then: (schema) =>
-        schema
-          .min(
-            1,
-            intl.formatMessage(messages.validationComingSoonReleasedDaysMin)
-          )
-          .max(
-            30,
-            intl.formatMessage(messages.validationComingSoonReleasedDaysMax)
-          ),
-      otherwise: (schema) => schema,
-    }),
+    placeholderReleasedDays: Yup.number()
+      .transform((value, originalValue) =>
+        originalValue === '' || Number.isNaN(value) ? undefined : value
+      )
+      .min(0, intl.formatMessage(messages.validationComingSoonReleasedDaysMin))
+      .max(
+        30,
+        intl.formatMessage(messages.validationComingSoonReleasedDaysMax)
+      ),
 
     traktCustomListUrl: Yup.string().when(['type', 'subtype'], {
       is: (type: string, subtype: string) =>
@@ -5015,7 +5008,7 @@ const CollectionFormConfigForm = ({
                                                 id="placeholderReleasedDays"
                                                 name="placeholderReleasedDays"
                                                 min="0"
-                                                placeholder="7"
+                                                placeholder="14"
                                                 disabled={
                                                   typedValues.includeAllReleasedItems !==
                                                   false

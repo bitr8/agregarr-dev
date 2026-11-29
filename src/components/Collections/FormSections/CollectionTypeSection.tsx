@@ -406,7 +406,7 @@ const CollectionTypeSection = ({
             value: 'actors',
             label: 'Auto Actor Collections',
             description:
-              'Automatically create smart collections for the top 5 actors in this library.',
+              'Automatically create smart collections for each actor in this library who meets the minimum items setting.',
           },
           {
             value: 'label',
@@ -581,7 +581,7 @@ const CollectionTypeSection = ({
           },
           {
             value: 'recently_released_episodes',
-            label: 'Recently Added Episodes',
+            label: 'Recently Added Episodes (Shows)',
             description:
               'Shows with recently added episodes, without placeholders (TV libraries only)',
           },
