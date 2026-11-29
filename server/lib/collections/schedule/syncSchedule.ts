@@ -13,6 +13,7 @@ export interface ReconcileResult {
 
 const MIN_MS = 60_000;
 const HOUR_MS = 60 * MIN_MS;
+const SPREAD_FLOOR_MIN = 5;
 
 const PRESET_SPECS: Record<string, ScheduleSpec> = {
   '10m': { kind: 'ms', everyMs: 10 * MIN_MS },
@@ -181,7 +182,7 @@ export const spreadAnchor = (
   const span = Math.min(specMinutes(spec), 24 * 60);
   const offset = hashId(collectionId) % span;
   return toCivil(
-    new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, offset)
+    new Date(now.getTime() + (SPREAD_FLOOR_MIN + offset) * MIN_MS)
   );
 };
 

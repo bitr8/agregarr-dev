@@ -508,23 +508,33 @@ describe('reconcileSchedule', () => {
 });
 
 describe('spreadAnchor', () => {
-  it('is deterministic and bounded by min(interval, 24h)', () => {
-    const now = L(2026, 11, 29, 10, 0);
+  const now = L(2026, 11, 29, 10, 0);
+  const minutesFromNow = (a: string) => {
+    const [d, t] = a.split('T');
+    const [y, m, dd] = d.split('-').map(Number);
+    const [h, mi] = t.split(':').map(Number);
+    return (new Date(y, m - 1, dd, h, mi).getTime() - now.getTime()) / 60_000;
+  };
+
+  it('is deterministic and lands 5 minutes to 24 hours ahead', () => {
     const day: ScheduleSpec = { kind: 'days', step: 7 };
     const hits = new Set<string>();
     for (let i = 0; i < 500; i++) {
       const a = spreadAnchor(day, `id-${i}`, now);
       expect(a).toBe(spreadAnchor(day, `id-${i}`, now));
-      expect(a.slice(0, 10)).toBe('2026-11-29');
+      expect(minutesFromNow(a)).toBeGreaterThanOrEqual(5);
+      expect(minutesFromNow(a)).toBeLessThan(5 + 24 * 60);
       hits.add(a);
     }
     expect(hits.size).toBeGreaterThan(300);
+  });
+
+  it('is bounded by a short interval', () => {
     const six: ScheduleSpec = { kind: 'ms', everyMs: 6 * 3_600_000 };
-    const mins = new Set<number>();
     for (let i = 0; i < 100; i++) {
-      const a = spreadAnchor(six, `id-${i}`, now);
-      mins.add(+a.slice(11, 13) * 60 + +a.slice(14, 16));
+      const m = minutesFromNow(spreadAnchor(six, `id-${i}`, now));
+      expect(m).toBeGreaterThanOrEqual(5);
+      expect(m).toBeLessThan(5 + 360);
     }
-    expect(Math.max(...mins)).toBeLessThan(360);
   });
 });
