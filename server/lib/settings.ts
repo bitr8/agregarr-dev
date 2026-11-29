@@ -2648,13 +2648,9 @@ export const SYNC_SCHEDULE_PRESETS = [
 ] as const;
 
 export const rewriteMinuteStepCron = (cron: string): string | undefined => {
-  const parts = cron.trim().split(/\s+/);
-  if (parts.length !== 6 || parts[0] !== '0') return undefined;
-  const step = parts[1].match(/^\*\/(\d+)$/);
-  if (!step) return undefined;
-  const minutes = parseInt(step[1], 10);
-  if (minutes < 60 || minutes % 60 !== 0 || minutes / 60 > 23) return undefined;
-  return ['0', '0', `*/${minutes / 60}`, ...parts.slice(3)].join(' ');
+  const match = cron.trim().match(/^0 \*\/(120|180|240|300|360) \* \* \* \*$/);
+  if (!match) return undefined;
+  return `0 0 */${parseInt(match[1], 10) / 60} * * *`;
 };
 
 export interface CustomSyncSchedule {

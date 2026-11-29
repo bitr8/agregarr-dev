@@ -28,6 +28,20 @@ describe('rewriteMinuteStepCron', () => {
     expect(rewriteMinuteStepCron('0 */360 * * * *')).toBe('0 0 */6 * * *');
   });
 
+  it('leaves custom crons with any restricted field untouched', () => {
+    for (const cron of [
+      '0 */120 9-17 * * MON-FRI',
+      '0 */120 9 * * *',
+      '0 */120 * 1 * *',
+      '0 */120 * * 5 *',
+      '0 */120 * * * 1',
+      '30 */120 * * * *',
+      '0 */180 * * * 1-5',
+    ]) {
+      expect(rewriteMinuteStepCron(cron)).toBeUndefined();
+    }
+  });
+
   it('leaves valid and non-matching expressions alone', () => {
     expect(rewriteMinuteStepCron('0 */30 * * * *')).toBeUndefined();
     expect(rewriteMinuteStepCron('0 0 */6 * * *')).toBeUndefined();
