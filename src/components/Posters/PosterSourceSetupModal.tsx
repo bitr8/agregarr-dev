@@ -10,10 +10,10 @@ import { getPlexContinueAction } from './posterSetupGuard';
 const messages = defineMessages({
   title: 'Overlay Output Settings',
   description:
-    'Select the source to use as the base artwork and the JPEG quality used when Agregarr uploads overlays.',
+    'Select the source to use as the base artwork and the JPEG quality used for overlays when Posterizarr Integration is on.',
   outputQuality: 'Output JPEG Quality',
   outputQualityDescription:
-    'Applies to movie and show posters, season posters, and episode artwork. Higher values preserve fine text and colour detail but create larger files. It preserves the source dimensions rather than upscaling low-resolution artwork.',
+    'Only used while Posterizarr Integration is on; otherwise overlays are uploaded as WebP at a fixed quality and this slider has no effect. Applies to movie and show posters, season posters, and episode artwork. Higher values preserve fine text and colour detail but create larger files. It preserves the source dimensions rather than upscaling low-resolution artwork.',
   posterizarrIntegration: 'Posterizarr Integration',
   posterizarrIntegrationDescription:
     'Allow authenticated Posterizarr callbacks to start targeted collection and overlay processing. Keep this off unless Posterizarr is configured to call this Agregarr instance.',

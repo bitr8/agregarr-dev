@@ -34,7 +34,7 @@ const messages = defineMessages({
   nextOnOrAfterDay:
     'Changes on the first sync on or after {date}. That should be about {time}.',
   nextMonthlyDone:
-    "Already changed this month. Agregarr picks next month's day on the 1st.",
+    "Already changed this month. Agregarr picks next month's day on the first sync of the new month.",
   nextNoSchedule: 'Changes the next time a sync runs after {date}.',
   nextDisabled:
     'Turned off. Its collections are back on their own Home settings.',

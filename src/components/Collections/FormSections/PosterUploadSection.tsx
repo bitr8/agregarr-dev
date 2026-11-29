@@ -11,7 +11,8 @@ import PosterSelectionPopover from './PosterSelectionPopover';
 const messages = defineMessages({
   posterUploadHelpMulti:
     'Upload custom poster images for each selected library. Posters will be applied to Plex collections during the next sync.',
-  posterRemoveConfirm: 'Poster will be removed on next collection sync',
+  posterRemoveConfirm:
+    'Poster removed from this collection. A poster already applied in Plex stays until you change it there.',
   posterUploadSuccessWithSyncNote:
     'Poster uploaded successfully. Will be applied on next collection sync.',
   autoPoster: 'Auto-generate Collection posters',

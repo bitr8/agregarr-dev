@@ -75,7 +75,7 @@ const messages: { [messageName: string]: MessageDescriptor } = defineMessages({
   'plex-collections-quick-syncDescription':
     'Adds newly downloaded items to collections they were missing from, and removes their placeholders.',
   'plex-randomize-home-orderDescription':
-    'Shuffles the home screen order of collections and hubs set to randomize.',
+    'Shuffles the home screen order of collections and hubs set to randomize. A full collections sync also does this at the end of each run.',
   'overlay-applicationDescription':
     'Full pass: re-checks every item in overlay-enabled libraries, skipping unchanged ones.',
   'overlay-quick-syncDescription':

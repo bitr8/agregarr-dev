@@ -2407,7 +2407,7 @@ const CollectionSettings = ({
                 : 'bg-gray-600 text-gray-300 hover:bg-gray-500'
             }`}
           >
-            {hideInactiveCollections ? 'Show All' : 'Show Active only'}
+            {hideInactiveCollections ? 'Show All' : 'Hide Unpromoted Inactive'}
 
             {/* Helper text for inactive collection added */}
             {showInactiveHelp && hideInactiveCollections && (
