@@ -87,7 +87,7 @@ const CollectionPickerModal: React.FC<CollectionPickerModalProps> = ({
     setSourceSelections((prev) => {
       const next = { ...prev };
       filtered.forEach((i) => {
-        if (i.sources?.length && next[i.id]?.size === 0) {
+        if (i.sources?.length) {
           next[i.id] = new Set(i.sources.map((s) => s.id));
         }
       });
