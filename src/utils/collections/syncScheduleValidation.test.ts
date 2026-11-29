@@ -35,48 +35,70 @@ describe('isRealDayMonth', () => {
 });
 
 describe('getSyncRunInfo', () => {
+  const fmt = (i: ReturnType<typeof getSyncRunInfo>) =>
+    i ? `${i.kind} ${formatSyncDate(i.date)}` : null;
+
   it('shows the first sync of an unsaved dated edit, with its year', () => {
-    const info = getSyncRunInfo(sched(), undefined, undefined, now);
-    expect(info?.kind).toBe('first');
-    expect(formatSyncDate((info as { date: Date }).date)).toBe(
-      '25/11/2027 09:00'
+    expect(fmt(getSyncRunInfo(sched(), undefined, now))).toBe(
+      'first 25/11/2027 09:00'
     );
   });
 
-  it('shows the saved next sync while the visible fields are unchanged', () => {
-    const saved = sched();
-    const iso = new Date(2026, 11, 2, 9, 0).toISOString();
-    const info = getSyncRunInfo(saved, saved, iso, now);
-    expect(info?.kind).toBe('next');
-    expect(formatSyncDate((info as { date: Date }).date)).toBe(
-      '02/12/2026 09:00'
-    );
-    const edited = getSyncRunInfo(
-      sched({ startDate: '05-12' }),
-      saved,
-      iso,
-      now
-    );
-    expect(edited?.kind).toBe('first');
-    expect(formatSyncDate((edited as { date: Date }).date)).toBe(
-      '05/12/2026 09:00'
+  it('matches the server when a dated 2d schedule is switched to 1w on the same date', () => {
+    const saved = sched({
+      preset: '2d',
+      startDate: '15-11',
+      startTime: '03:00',
+      anchorAt: '2026-11-15T03:00',
+    });
+    expect(
+      fmt(
+        getSyncRunInfo(
+          { ...saved, preset: '1w', anchorAt: undefined },
+          saved,
+          now
+        )
+      )
+    ).toBe('first 06/12/2026 03:00');
+  });
+
+  it('matches the server when a disabled dated schedule is re-enabled with the same date', () => {
+    const saved = sched({
+      enabled: false,
+      preset: '1w',
+      startDate: '15-11',
+      startTime: '03:00',
+      anchorAt: '2026-11-15T03:00',
+    });
+    expect(fmt(getSyncRunInfo({ ...saved, enabled: true }, saved, now))).toBe(
+      'first 06/12/2026 03:00'
     );
   });
 
-  it('shows nothing for cron, invalid dates and unsaved start-now', () => {
+  it('reports an unchanged saved schedule as the next sync', () => {
+    const saved = sched({
+      startDate: '15-11',
+      startTime: '03:00',
+      anchorAt: '2026-11-15T03:00',
+    });
+    expect(fmt(getSyncRunInfo(saved, saved, now))).toBe(
+      'next 06/12/2026 03:00'
+    );
+  });
+
+  it('shows nothing for cron, invalid dates and an unsaved start-now', () => {
     expect(
       getSyncRunInfo(
         sched({ scheduleType: 'custom', customCron: '0 9 * * *' }),
-        undefined,
         undefined,
         now
       )
     ).toBeNull();
     expect(
-      getSyncRunInfo(sched({ startDate: '31-04' }), undefined, undefined, now)
+      getSyncRunInfo(sched({ startDate: '31-04' }), undefined, now)
     ).toBeNull();
     expect(
-      getSyncRunInfo(sched({ startNow: true }), undefined, undefined, now)
+      getSyncRunInfo(sched({ startNow: true }), undefined, now)
     ).toBeNull();
   });
 });

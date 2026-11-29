@@ -2383,7 +2383,6 @@ const CollectionFormConfigForm = ({
           combineMode:
             (config as CollectionFormConfig).combineMode ??
             ('list_order' as MultiSourceCombineMode),
-          nextSyncAt: (config as CollectionFormConfig).nextSyncAt,
           customSyncSchedule: (config as CollectionFormConfig)
             .customSyncSchedule ?? {
             enabled: false,

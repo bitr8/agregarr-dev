@@ -524,7 +524,6 @@ const TimeRestrictionsSection = ({
                             initialValues.customSyncSchedule as
                               | CustomSyncSchedule
                               | undefined,
-                            initialValues.nextSyncAt as string | undefined,
                             new Date()
                           );
                           return info ? (
