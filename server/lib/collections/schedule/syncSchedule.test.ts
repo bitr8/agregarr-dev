@@ -2,6 +2,7 @@ import type { CustomSyncSchedule } from '@server/lib/settings';
 import { SYNC_SCHEDULE_PRESETS } from '@server/lib/settings';
 import { describe, expect, it } from 'vitest';
 import {
+  canonicaliseLegacy,
   isRealDayMonth,
   nextRunAfter,
   parseTime,
@@ -480,7 +481,7 @@ describe('reconcileSchedule', () => {
       firstSyncAt: first.toISOString(),
     } as CustomSyncSchedule;
     const r = reconcileSchedule(legacy, legacy, now, 'c1');
-    expect(r.schedule.anchorAt).toBe('2026-11-20T04:05');
+    expect(r.schedule.anchorAt).toBe(first.toISOString());
     expect(r.immediate).toBe(false);
   });
 
@@ -599,13 +600,38 @@ describe('live-box 6h fixtures keep their phase', () => {
     return nextRunAfter(spec, schedule.anchorAt as string, after) as Date;
   };
 
-  it('A: next runs are :28 past 00/06/12/18 UTC (seconds truncated to :28:00)', () => {
-    const n1 = nextOf(fixtureA, t);
-    expect(n1.toISOString()).toBe('2026-11-29T12:28:00.000Z');
+  it('A: keeps the exact :28:34.706 instant, from either side of :28:34', () => {
     const spec = toSpec(fixtureA) as ScheduleSpec;
     const { schedule } = reconcileSchedule(fixtureA, fixtureA, t, 'live');
-    const n2 = nextRunAfter(spec, schedule.anchorAt as string, n1) as Date;
-    expect(n2.toISOString()).toBe('2026-11-29T18:28:00.000Z');
+    expect(schedule.anchorAt).toBe('2026-08-10T12:28:34.706Z');
+    const from = (iso: string) =>
+      (
+        nextRunAfter(spec, schedule.anchorAt as string, new Date(iso)) as Date
+      ).toISOString();
+    expect(from('2026-11-29T12:02:00Z')).toBe('2026-11-29T12:28:34.706Z');
+    expect(from('2026-11-29T12:28:10Z')).toBe('2026-11-29T12:28:34.706Z');
+    expect(from('2026-11-29T12:28:35Z')).toBe('2026-11-29T18:28:34.706Z');
+  });
+
+  it('keeps the second occurrence of the ambiguous autumn hour', () => {
+    const s = {
+      enabled: true,
+      scheduleType: 'preset',
+      preset: '6h',
+      startNow: true,
+      firstSyncAt: '2026-04-04T16:30:00Z',
+    } as CustomSyncSchedule;
+    const t0 = new Date('2026-04-04T17:00:00Z');
+    const { schedule } = reconcileSchedule(s, s, t0, 'live');
+    expect(
+      (
+        nextRunAfter(
+          toSpec(s) as ScheduleSpec,
+          schedule.anchorAt as string,
+          t0
+        ) as Date
+      ).toISOString()
+    ).toBe('2026-04-04T22:30:00.000Z');
   });
 
   it('B: empty customCron is a preset; next run is 13:20 UTC', () => {
@@ -617,6 +643,8 @@ describe('live-box 6h fixtures keep their phase', () => {
 describe('spreadAnchor', () => {
   const now = L(2026, 11, 29, 10, 0);
   const minutesFromNow = (a: string) => {
+    if (a.endsWith('Z'))
+      return (new Date(a).getTime() - now.getTime()) / 60_000;
     const [d, t] = a.split('T');
     const [y, m, dd] = d.split('-').map(Number);
     const [h, mi] = t.split(':').map(Number);
@@ -643,5 +671,107 @@ describe('spreadAnchor', () => {
       expect(m).toBeGreaterThanOrEqual(5);
       expect(m).toBeLessThan(5 + 360);
     }
+  });
+});
+
+describe('spread quiet period', () => {
+  const ten: ScheduleSpec = { kind: 'ms', everyMs: 600_000 };
+  const day: ScheduleSpec = { kind: 'days', step: 1 };
+
+  it('first run is at least 5 minutes after a mid-minute boot, for every id', () => {
+    const boot = new Date(Date.UTC(2026, 10, 29, 0, 0, 59, 500));
+    for (const spec of [ten, day]) {
+      for (let i = 0; i < 200; i++) {
+        const a = spreadAnchor(spec, `legacy-${i}`, boot);
+        const due = nextRunAfter(spec, a, boot) as Date;
+        expect(due.getTime()).toBeGreaterThanOrEqual(boot.getTime() + 300_000);
+      }
+    }
+  });
+
+  it('holds across the autumn ambiguous hour', () => {
+    const boot = new Date('2026-04-04T15:55:00Z');
+    for (let i = 0; i < 200; i++) {
+      const a = spreadAnchor(ten, `legacy-${i}`, boot);
+      const due = nextRunAfter(ten, a, boot) as Date;
+      expect(due.getTime()).toBeGreaterThanOrEqual(boot.getTime() + 300_000);
+    }
+  });
+});
+
+describe('reconcileSchedule mode changes and repairs', () => {
+  const now = L(2026, 11, 29, 10, 0);
+
+  it('start-now to a dated schedule resolves a new future anchor', () => {
+    const prev = sched({ preset: '1d', anchorAt: '2026-11-28T09:00' });
+    const r = reconcileSchedule(
+      prev,
+      sched({ startNow: false, startDate: '28-11', startTime: '09:00' }),
+      now
+    );
+    expect(r.schedule.anchorAt).toBe('2027-11-28T09:00');
+    expect(r.immediate).toBe(false);
+  });
+
+  it('a dated schedule with a changed time does not keep the old anchor', () => {
+    const prev = sched({
+      startNow: false,
+      startDate: '05-12',
+      startTime: '09:00',
+      anchorAt: '2026-12-05T09:00',
+    });
+    const r = reconcileSchedule(prev, { ...prev, startTime: '10:00' }, now);
+    expect(r.schedule.anchorAt).toBe('2026-12-05T10:00');
+  });
+
+  it('blank date repair removes the blank date and time fields', () => {
+    const r = reconcileSchedule(
+      undefined,
+      sched({ startNow: false, startDate: '', startTime: '' }),
+      now,
+      'c1'
+    );
+    expect(r.schedule).not.toHaveProperty('startDate');
+    expect(r.schedule).not.toHaveProperty('startTime');
+    expect(r.schedule.startNow).toBe(true);
+  });
+
+  it('start-now anchors an elapsed-time schedule at the exact instant', () => {
+    const exact = new Date(Date.UTC(2026, 10, 29, 0, 0, 7, 321));
+    const r = reconcileSchedule(undefined, sched({ preset: '6h' }), exact);
+    expect(r.schedule.anchorAt).toBe('2026-11-29T00:00:07.321Z');
+  });
+});
+
+describe('legacy shapes', () => {
+  it('custom type with a blank cron falls back to intervalHours', () => {
+    const s = {
+      enabled: true,
+      scheduleType: 'custom',
+      customCron: '  ',
+      intervalHours: 6,
+      startNow: true,
+    } as CustomSyncSchedule;
+    expect(toSpec(s)).toEqual({ kind: 'ms', everyMs: 21_600_000 });
+    expect(toSpec({ ...s, intervalHours: undefined })).toBeNull();
+  });
+
+  it('canonicaliseLegacy maps preset-equal intervals and leaves others', () => {
+    const base = { enabled: true, startNow: true } as CustomSyncSchedule;
+    expect(canonicaliseLegacy({ ...base, intervalHours: 6 })).toMatchObject({
+      scheduleType: 'preset',
+      preset: '6h',
+      intervalHours: 6,
+    });
+    expect(
+      canonicaliseLegacy({
+        ...base,
+        scheduleType: 'custom',
+        customCron: '',
+        intervalHours: 24,
+      })
+    ).toMatchObject({ scheduleType: 'preset', preset: '1d' });
+    const odd = { ...base, intervalHours: 5.5 };
+    expect(canonicaliseLegacy(odd)).toBe(odd);
   });
 });

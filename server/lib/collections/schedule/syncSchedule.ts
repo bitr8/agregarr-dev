@@ -113,11 +113,17 @@ export const parseTime = (
   return { h, mi };
 };
 
+const presetKeyForHours = (hours: number): string | null => {
+  for (const [key, h] of Object.entries(PRESET_HOURS)) {
+    if (Math.abs(h - hours) < 1e-9) return key;
+  }
+  return null;
+};
+
 const specFromHours = (hours: number): ScheduleSpec | null => {
   if (!(hours > 0)) return null;
-  for (const [key, h] of Object.entries(PRESET_HOURS)) {
-    if (Math.abs(h - hours) < 1e-9) return PRESET_SPECS[key];
-  }
+  const key = presetKeyForHours(hours);
+  if (key) return PRESET_SPECS[key];
   return { kind: 'ms', everyMs: Math.round(hours * HOUR_MS) };
 };
 
@@ -125,8 +131,8 @@ export const toSpec = (
   s: CustomSyncSchedule | undefined
 ): ScheduleSpec | null => {
   if (!s?.enabled) return null;
-  if (s.scheduleType === 'custom') {
-    return s.customCron ? { kind: 'cron', expr: s.customCron } : null;
+  if (s.scheduleType === 'custom' && s.customCron?.trim()) {
+    return { kind: 'cron', expr: s.customCron };
   }
   if (s.scheduleType === 'preset' && s.preset && PRESET_SPECS[s.preset]) {
     return PRESET_SPECS[s.preset];
@@ -135,10 +141,38 @@ export const toSpec = (
   return null;
 };
 
+// Legacy intervalHours configs that equal a preset become that preset.
+export const canonicaliseLegacy = (
+  s: CustomSyncSchedule
+): CustomSyncSchedule => {
+  const spec = toSpec(s);
+  if (!spec || spec.kind === 'cron' || !s.intervalHours) return s;
+  if (s.scheduleType === 'preset' && s.preset && PRESET_SPECS[s.preset]) {
+    return s;
+  }
+  const key = presetKeyForHours(s.intervalHours);
+  return key ? { ...s, scheduleType: 'preset', preset: key } : s;
+};
+
 const specEqual = (a: ScheduleSpec | null, b: ScheduleSpec | null): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
 const civilToDate = (c: Civil): Date => new Date(c.y, c.mo, c.d, c.h, c.mi);
+
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+const anchorInstant = (a: string): Date | null => {
+  if (ISO_RE.test(a)) return new Date(a);
+  const c = parseCivil(a);
+  return c ? civilToDate(c) : null;
+};
+
+const anchorCivil = (a: string): Civil | null =>
+  ISO_RE.test(a) ? parseCivil(toCivil(new Date(a))) : parseCivil(a);
+
+// Elapsed-time cycles keep the exact instant; calendar cycles use local civil minutes.
+const anchorFor = (spec: ScheduleSpec | null, d: Date): string =>
+  spec?.kind === 'ms' ? d.toISOString() : toCivil(d);
 
 // 'future': next occurrence at or after now (saves). 'past': most recent at or before now (upgrade seeding).
 export const resolveDateAnchor = (
@@ -185,15 +219,20 @@ export const spreadAnchor = (
 ): string => {
   const span = Math.min(specMinutes(spec), 24 * 60);
   const offset = hashId(collectionId) % span;
-  return toCivil(
-    new Date(now.getTime() + (SPREAD_FLOOR_MIN + offset) * MIN_MS)
+  const target = now.getTime() + (SPREAD_FLOOR_MIN + offset) * MIN_MS;
+  return anchorFor(
+    spec,
+    new Date(spec?.kind === 'ms' ? target : Math.ceil(target / MIN_MS) * MIN_MS)
   );
 };
 
-const validCivilFromIso = (iso: string | undefined): string | null => {
+const anchorFromIso = (
+  spec: ScheduleSpec | null,
+  iso: string | undefined
+): string | null => {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : toCivil(d);
+  return Number.isNaN(d.getTime()) ? null : anchorFor(spec, d);
 };
 
 export const validateScheduleInput = (
@@ -225,7 +264,7 @@ export const reconcileSchedule = (
   dateMode: 'future' | 'past' = 'future'
 ): ReconcileResult => {
   const spec = toSpec(merged);
-  if (!merged.enabled || merged.scheduleType === 'custom' || !spec) {
+  if (!merged.enabled || !spec || spec.kind === 'cron') {
     return { schedule: withAnchor(merged, prev?.anchorAt), immediate: false };
   }
 
@@ -236,24 +275,29 @@ export const reconcileSchedule = (
       return {
         schedule: withAnchor(
           { ...merged, firstSyncAt: now.toISOString() },
-          toCivil(now)
+          anchorFor(spec, now)
         ),
         immediate: entering,
       };
     }
     const seeded =
       prev?.anchorAt ??
-      validCivilFromIso(merged.firstSyncAt) ??
+      anchorFromIso(spec, merged.firstSyncAt) ??
       spreadAnchor(spec, collectionId, now);
     return { schedule: withAnchor(merged, seeded), immediate: false };
   }
 
   const t = parseTime(merged.startTime);
   if (isRealDayMonth(merged.startDate) && t) {
-    const prevAnchor = prev?.anchorAt;
     const [dd, mm] = (merged.startDate as string).split('-');
-    const pc = prevAnchor ? parseCivil(prevAnchor) : null;
+    const pc = prev?.anchorAt ? anchorCivil(prev.anchorAt) : null;
+    const pt = parseTime(prev?.startTime);
     const keep =
+      !!prev &&
+      prev.startNow !== true &&
+      prev.startDate === merged.startDate &&
+      pt?.h === t.h &&
+      pt?.mi === t.mi &&
       pc !== null &&
       pc.d === Number(dd) &&
       pc.mo + 1 === Number(mm) &&
@@ -263,7 +307,7 @@ export const reconcileSchedule = (
       schedule: withAnchor(
         merged,
         keep
-          ? prevAnchor
+          ? prev?.anchorAt
           : resolveDateAnchor(
               merged.startDate as string,
               merged.startTime as string,
@@ -276,13 +320,15 @@ export const reconcileSchedule = (
   }
 
   const anchor =
-    validCivilFromIso(merged.firstSyncAt) ??
+    anchorFromIso(spec, merged.firstSyncAt) ??
     prev?.anchorAt ??
     spreadAnchor(spec, collectionId, now);
-  return {
-    schedule: withAnchor({ ...merged, startNow: true }, anchor),
-    immediate: false,
-  };
+  const repaired = Object.fromEntries(
+    Object.entries({ ...merged, startNow: true }).filter(
+      ([k]) => k !== 'startDate' && k !== 'startTime'
+    )
+  ) as unknown as CustomSyncSchedule;
+  return { schedule: withAnchor(repaired, anchor), immediate: false };
 };
 
 export const nextRunAfter = (
@@ -291,16 +337,19 @@ export const nextRunAfter = (
   t: Date | number
 ): Date | null => {
   if (spec.kind === 'cron') return null;
-  const c = parseCivil(anchorAt);
-  if (!c) return null;
   const tm = typeof t === 'number' ? t : t.getTime();
-  const a0 = civilToDate(c);
 
   if (spec.kind === 'ms') {
+    const a0 = anchorInstant(anchorAt);
+    if (!a0) return null;
     if (a0.getTime() > tm) return a0;
     const k = Math.floor((tm - a0.getTime()) / spec.everyMs) + 1;
     return new Date(a0.getTime() + k * spec.everyMs);
   }
+
+  const c = anchorCivil(anchorAt);
+  if (!c) return null;
+  const a0 = civilToDate(c);
 
   const occ =
     spec.kind === 'days'
