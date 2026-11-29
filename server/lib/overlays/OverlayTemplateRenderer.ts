@@ -292,7 +292,12 @@ class OverlayTemplateRendererService {
     }
 
     if (outputFormat === 'webp') {
-      return await composite.webp({ quality: 92 }).toBuffer();
+      return await composite
+        .withExifMerge({
+          IFD0: { ImageDescription: AGREGARR_OVERLAY_MARKER },
+        })
+        .webp({ quality: 92 })
+        .toBuffer();
     }
 
     // Posterizarr writes its marker as a JPEG comment, not EXIF, and Sharp does

@@ -3723,7 +3723,7 @@ class OverlayLibraryService {
       const renderOptions =
         outputFormat === 'jpeg'
           ? { format: 'jpeg', jpegQuality, chromaSubsampling: '4:4:4' }
-          : undefined;
+          : { format: 'webp', marker: 1 };
       const templateIds = matchingTemplates.map((t) => t.id).sort();
       const overlayInputHash = calculateOverlayInputHash({
         templateIds,

@@ -140,7 +140,7 @@ describe('overlay render consistency', () => {
       expect(hash.mock.calls[0][0].renderOptions).toEqual(
         enabled
           ? { format: 'jpeg', jpegQuality: 80, chromaSubsampling: '4:4:4' }
-          : undefined
+          : { format: 'webp', marker: 1 }
       );
       const [filename, buffer] = mocks.writeFile.mock.calls[0];
       expect(filename).toMatch(enabled ? /\.jpg$/ : /\.webp$/);

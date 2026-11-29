@@ -14,6 +14,7 @@ import { overlayTemplateRenderer } from './OverlayTemplateRenderer';
 import {
   AGREGARR_OVERLAY_MARKER,
   getRecognizedPosterOwnershipMarker,
+  hasAgregarrOverlayMarker,
 } from './posterOwnershipMetadata';
 import { createSampleOverlayContext } from './sampleOverlayContext';
 
@@ -157,12 +158,13 @@ describe('overlay element positioning', () => {
     expect(overlay.top).toBe(200);
   });
 
-  it('encodes WebP with no ownership marker when Posterizarr is off', async () => {
+  it('embeds the Agregarr marker in WebP output when Posterizarr is off', async () => {
     const poster = await sharp({
       create: { width: 200, height: 300, channels: 3, background: '#123456' },
     })
       .png()
       .toBuffer();
+    const plainWebp = await sharp(poster).webp().toBuffer();
     const output = await overlayTemplateRenderer.compositeOverlays(poster, [
       await renderOne(
         tile(undefined, { x: 10, y: 10, width: 50, height: 50 }),
@@ -171,7 +173,8 @@ describe('overlay element positioning', () => {
       ),
     ]);
     expect(output.subarray(0, 4).toString()).toBe('RIFF');
-    expect(output.toString('latin1')).not.toContain(AGREGARR_OVERLAY_MARKER);
+    expect(hasAgregarrOverlayMarker(output)).toBe(true);
+    expect(hasAgregarrOverlayMarker(plainWebp)).toBe(false);
   });
 
   it('keeps a 90-degree rotated element centred on the element box', async () => {
