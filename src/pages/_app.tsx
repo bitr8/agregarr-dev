@@ -178,7 +178,7 @@ CoreApp.getInitialProps = async (initialProps) => {
     enablePushRegistration: false,
     locale: 'en',
     emailEnabled: false,
-    newPlexLogin: true,
+    newPlexLogin: false,
   };
 
   if (ctx.res) {

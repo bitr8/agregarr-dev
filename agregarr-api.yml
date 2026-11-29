@@ -359,7 +359,13 @@ components:
           example: true
         newPlexLogin:
           type: boolean
-          example: true
+          example: false
+          description: Deprecated; no longer used. Sign-in is limited to the server owner and allowedPlexUserIds.
+        allowedPlexUserIds:
+          type: array
+          items:
+            type: integer
+          description: Plex user IDs, besides the server owner, allowed to sign in.
         placeholderMovieRootFolders:
           type: object
           additionalProperties:

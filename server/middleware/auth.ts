@@ -1,6 +1,7 @@
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
 import { getSettings } from '@server/lib/settings';
+import { isUserAllowed } from '@server/lib/userAccess';
 import type { NextFunction, Request, Response } from 'express';
 
 type Middleware = (req: Request, res: Response, next: NextFunction) => void;
@@ -28,12 +29,12 @@ export const checkUser: Middleware = async (req, _res, next) => {
     });
   }
 
-  if (user) {
+  if (user && isUserAllowed(user)) {
     req.user = user;
   }
 
-  req.locale = user?.settings?.locale
-    ? user.settings.locale
+  req.locale = req.user?.settings?.locale
+    ? req.user.settings.locale
     : settings.main.locale;
 
   next();

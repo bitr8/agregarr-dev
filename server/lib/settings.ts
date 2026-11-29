@@ -713,6 +713,7 @@ export interface MainSettings {
   csrfProtection: boolean;
   localLogin: boolean;
   newPlexLogin: boolean;
+  allowedPlexUserIds?: number[]; // Plex IDs of non-owner users allowed to sign in
   trustProxy: boolean;
   locale: string;
   tmdbLanguage?: string; // Language for TMDB API calls (poster metadata, etc.) - defaults to 'en'
@@ -935,7 +936,8 @@ class Settings {
         applicationUrl: '',
         csrfProtection: false,
         localLogin: false,
-        newPlexLogin: true,
+        newPlexLogin: false,
+        allowedPlexUserIds: [],
         trustProxy: false,
         locale: 'en',
         tmdbLanguage: 'en',

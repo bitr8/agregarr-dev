@@ -103,8 +103,17 @@ settingsRoutes.post('/main', (req, res, next) => {
     cloudflareSolvers: rawSolvers,
     placeholderMovieRootFolders: rawMovieRoots,
     placeholderTVRootFolders: rawTVRoots,
+    allowedPlexUserIds: rawAllowedIds,
     ...mainBody
   } = req.body;
+
+  if (
+    rawAllowedIds !== undefined &&
+    (!Array.isArray(rawAllowedIds) ||
+      !rawAllowedIds.every((id) => Number.isInteger(id) && id > 0))
+  ) {
+    return next({ status: 400, message: 'Invalid allowed user list.' });
+  }
 
   const solvers =
     rawSolvers !== undefined ? normalizeCloudflareSolvers(rawSolvers) : null;
@@ -156,6 +165,10 @@ settingsRoutes.post('/main', (req, res, next) => {
   const tvRoots = replaceRoots(rawTVRoots);
   if (movieRoots) settings.main.placeholderMovieRootFolders = movieRoots;
   if (tvRoots) settings.main.placeholderTVRootFolders = tvRoots;
+
+  if (rawAllowedIds !== undefined) {
+    settings.main.allowedPlexUserIds = [...new Set<number>(rawAllowedIds)];
+  }
 
   settings.main = merge(settings.main, mainBody);
   settings.save();
@@ -1155,7 +1168,8 @@ settingsRoutes.get('/plex/users', isAuthenticated(), async (req, res, next) => {
     ).filter((user) => user.email);
 
     if (returnAll) {
-      const allUsers = sortBy(plexUsers, 'username');
+      const allUsers: ((typeof plexUsers)[number] & { owner?: boolean })[] =
+        sortBy(plexUsers, 'username');
       if (admin.plexId) {
         allUsers.unshift({
           id: String(admin.plexId),
@@ -1165,6 +1179,7 @@ settingsRoutes.get('/plex/users', isAuthenticated(), async (req, res, next) => {
           username: admin.plexUsername || admin.email || '',
           email: admin.email || '',
           thumb: admin.avatar || '',
+          owner: true,
         });
       }
       return res.status(200).json(allUsers);
