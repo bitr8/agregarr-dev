@@ -275,7 +275,8 @@ async function getSonarrEpisodes(
  * Required for Sonarr lookups since Sonarr uses TVDB IDs
  */
 export async function getTvdbIdFromTmdb(
-  tmdbId: number
+  tmdbId: number,
+  fetch?: { failed: boolean }
 ): Promise<number | undefined> {
   try {
     const tmdbClient = new TheMovieDb();
@@ -283,6 +284,7 @@ export async function getTvdbIdFromTmdb(
 
     return showDetails.external_ids?.tvdb_id;
   } catch (error) {
+    if (fetch) fetch.failed = true;
     logger.debug('Failed to get TVDB ID from TMDB', {
       label: 'OverlayContextBuilder',
       tmdbId,
@@ -1934,6 +1936,8 @@ export async function checkMonitoringStatus(
   sonarrTags?: string[];
   radarrDigitalRelease?: string;
   radarrPhysicalRelease?: string;
+  sonarrMonitoredSeasons?: number[];
+  sonarrLookupFailed?: boolean;
 }> {
   try {
     const settings = getSettings();
@@ -2016,7 +2020,8 @@ export async function checkMonitoringStatus(
       settings.sonarr.length > 0
     ) {
       // Check Sonarr for TV shows - prefer TVDB ID, fallback to title match
-      const tvdbId = await getTvdbIdFromTmdb(tmdbId);
+      const tvdbFetch = { failed: false };
+      const tvdbId = await getTvdbIdFromTmdb(tmdbId, tvdbFetch);
 
       // Get title from TMDB for fallback matching
       let tmdbTitle: string | undefined;
@@ -2030,6 +2035,7 @@ export async function checkMonitoringStatus(
         }
       }
 
+      let sonarrLookupFailed = tvdbFetch.failed;
       for (const sonarrSettings of settings.sonarr) {
         if (!sonarrSettings.hostname) {
           continue;
@@ -2111,6 +2117,8 @@ export async function checkMonitoringStatus(
               hasFile,
               missingEpisodeCount: calculateMissingEpisodeCount(series.seasons),
               sonarrTags: tagNames.length > 0 ? tagNames : undefined,
+              sonarrMonitoredSeasons: monitoredSeasonNumbers(series, tvdbId),
+              ...(sonarrLookupFailed ? { sonarrLookupFailed } : {}),
             };
           }
         } catch (error) {
@@ -2119,11 +2127,14 @@ export async function checkMonitoringStatus(
             hostname: sonarrSettings.hostname,
             error: error instanceof Error ? error.message : String(error),
           });
+          sonarrLookupFailed = true;
           continue;
         }
       }
 
-      return { inSonarr: false, isMonitored: false };
+      return sonarrLookupFailed
+        ? { inSonarr: false, isMonitored: false, sonarrLookupFailed }
+        : { inSonarr: false, isMonitored: false };
     }
 
     return {};
@@ -2134,6 +2145,19 @@ export async function checkMonitoringStatus(
       tmdbId,
       error: error instanceof Error ? error.message : String(error),
     });
-    return {};
+    return mediaType === 'show' ? { sonarrLookupFailed: true } : {};
   }
+}
+
+// Only a TVDB-id match is trusted to scope quality badges; a title match can
+// be a remake. An unmonitored series counts as having no monitored season.
+function monitoredSeasonNumbers(
+  series: SonarrSeries,
+  tvdbId: number | undefined
+): number[] | undefined {
+  if (!tvdbId || series.tvdbId !== tvdbId) return undefined;
+  if (!series.monitored) return [];
+  return (series.seasons ?? [])
+    .filter((season) => season.seasonNumber > 0 && season.monitored)
+    .map((season) => season.seasonNumber);
 }

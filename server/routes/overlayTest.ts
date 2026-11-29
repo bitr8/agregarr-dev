@@ -417,16 +417,29 @@ overlayTestRouter.post('/', async (req, res) => {
     // Check monitoring status if TMDB ID available
     let monitoringContext: Partial<OverlayRenderContext> = {};
     let radarrDates: RadarrReleaseDates = {};
+    let sonarrMonitoredSeasons: number[] | undefined;
     if (tmdbId) {
-      const { radarrDigitalRelease, radarrPhysicalRelease, ...status } =
-        await checkMonitoringStatus(
-          tmdbId,
-          actualMediaType,
-          undefined,
-          undefined
-        );
+      const {
+        radarrDigitalRelease,
+        radarrPhysicalRelease,
+        sonarrMonitoredSeasons: monitoredSeasons,
+        sonarrLookupFailed,
+        ...status
+      } = await checkMonitoringStatus(
+        tmdbId,
+        actualMediaType,
+        undefined,
+        undefined
+      );
       monitoringContext = status;
       radarrDates = { radarrDigitalRelease, radarrPhysicalRelease };
+      sonarrMonitoredSeasons = monitoredSeasons;
+      if (sonarrLookupFailed && config.qualityMonitoredSeasonsOnly) {
+        logger.debug(
+          'Sonarr lookup failed; quality values cover every season',
+          { label: 'OverlayTest', ratingKey }
+        );
+      }
     }
 
     // Merge contexts
@@ -502,13 +515,17 @@ overlayTestRouter.post('/', async (req, res) => {
     const aggregatedMap =
       config.enableEpisodeScanning &&
       (item.type === 'show' || item.type === 'season')
-        ? await overlayLibraryService.getAggregatedMediaFromCache(libraryId)
+        ? await overlayLibraryService.getAggregatedMediaFromCache(
+            libraryId,
+            config.qualityMonitoredSeasonsOnly
+          )
         : undefined;
     const episodeAggregation = buildEpisodeAggregationContext(
       item.type,
       ratingKey,
       baseContext,
-      aggregatedMap
+      aggregatedMap,
+      config.qualityMonitoredSeasonsOnly ? sonarrMonitoredSeasons : undefined
     );
 
     const context: OverlayRenderContext = {

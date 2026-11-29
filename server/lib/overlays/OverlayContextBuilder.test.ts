@@ -19,9 +19,14 @@ vi.mock('@server/api/servarr/radarr', () => ({
   },
 }));
 
+const mockGetTvShow = vi.fn(() =>
+  Promise.resolve<{ name?: string; external_ids: { tvdb_id?: number } }>({
+    external_ids: { tvdb_id: 999 },
+  })
+);
 vi.mock('@server/api/themoviedb', () => ({
   default: class {
-    getTvShow = () => Promise.resolve({ external_ids: { tvdb_id: 999 } });
+    getTvShow = mockGetTvShow;
   },
 }));
 
@@ -145,6 +150,118 @@ describe('checkMonitoringStatus', () => {
 
     expect(result.missingEpisodeCount).toBe(0);
     expect(result.isMonitored).toBe(true);
+  });
+
+  it('lists the monitored regular seasons of a Sonarr series', async () => {
+    mockGetSettings.mockReturnValue({
+      sonarr: [{ hostname: 'h', port: 8989, useSsl: false, apiKey: 'k' }],
+    });
+    mockGetSeries.mockResolvedValueOnce([
+      {
+        tvdbId: 999,
+        monitored: true,
+        tags: [],
+        seasons: [
+          { seasonNumber: 0, monitored: true },
+          { seasonNumber: 1, monitored: false },
+          { seasonNumber: 2, monitored: true },
+          { seasonNumber: 3, monitored: true },
+        ],
+      },
+    ]);
+
+    const result = await checkMonitoringStatus(1, 'show');
+
+    expect(result.sonarrMonitoredSeasons).toEqual([2, 3]);
+  });
+
+  it('reports no monitored season for an unmonitored series', async () => {
+    mockGetSettings.mockReturnValue({
+      sonarr: [{ hostname: 'h', port: 8989, useSsl: false, apiKey: 'k' }],
+    });
+    mockGetSeries.mockResolvedValueOnce([
+      {
+        tvdbId: 999,
+        monitored: false,
+        tags: [],
+        seasons: [{ seasonNumber: 1, monitored: true }],
+      },
+    ]);
+
+    const result = await checkMonitoringStatus(1, 'show');
+
+    expect(result.sonarrMonitoredSeasons).toEqual([]);
+  });
+
+  it('does not scope seasons from a title-only match', async () => {
+    mockGetSettings.mockReturnValue({
+      sonarr: [{ hostname: 'h', port: 8989, useSsl: false, apiKey: 'k' }],
+    });
+    mockGetTvShow.mockResolvedValue({ name: 'Remake', external_ids: {} });
+    mockGetSeries.mockResolvedValueOnce([
+      {
+        tvdbId: 123,
+        title: 'Remake',
+        monitored: true,
+        tags: [],
+        seasons: [{ seasonNumber: 1, monitored: true }],
+      },
+    ]);
+
+    const result = await checkMonitoringStatus(1, 'show');
+    mockGetTvShow.mockResolvedValue({ external_ids: { tvdb_id: 999 } });
+
+    expect(result.inSonarr).toBe(true);
+    expect(result.sonarrMonitoredSeasons).toBeUndefined();
+    expect(result.sonarrLookupFailed).toBeUndefined();
+  });
+
+  it('keeps an earlier Sonarr failure when a later instance matches', async () => {
+    mockGetSettings.mockReturnValue({
+      sonarr: [
+        { hostname: 'a', port: 8989, useSsl: false, apiKey: 'k' },
+        { hostname: 'b', port: 8989, useSsl: false, apiKey: 'k' },
+      ],
+    });
+    mockGetSeries.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    mockGetSeries.mockResolvedValueOnce([
+      {
+        tvdbId: 999,
+        monitored: true,
+        tags: [],
+        seasons: [{ seasonNumber: 1, monitored: true }],
+      },
+    ]);
+
+    const result = await checkMonitoringStatus(1, 'show');
+
+    expect(result.inSonarr).toBe(true);
+    expect(result.sonarrLookupFailed).toBe(true);
+  });
+
+  it('flags a TMDB failure while resolving the TVDB id', async () => {
+    mockGetSettings.mockReturnValue({
+      sonarr: [{ hostname: 'h', port: 8989, useSsl: false, apiKey: 'k' }],
+    });
+    mockGetTvShow.mockRejectedValue(new Error('ETIMEDOUT'));
+    mockGetSeries.mockResolvedValueOnce([]);
+
+    const result = await checkMonitoringStatus(1, 'show');
+    mockGetTvShow.mockResolvedValue({ external_ids: { tvdb_id: 999 } });
+
+    expect(result.sonarrLookupFailed).toBe(true);
+  });
+
+  it('flags a Sonarr failure instead of reporting the show missing', async () => {
+    mockGetSettings.mockReturnValue({
+      sonarr: [{ hostname: 'h', port: 8989, useSsl: false, apiKey: 'k' }],
+    });
+    mockGetSeries.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+
+    const result = await checkMonitoringStatus(1, 'show');
+
+    expect(result.inSonarr).toBe(false);
+    expect(result.sonarrLookupFailed).toBe(true);
   });
 
   it('returns the Radarr digital and physical dates for a movie', async () => {

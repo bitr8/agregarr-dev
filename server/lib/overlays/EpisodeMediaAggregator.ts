@@ -169,7 +169,8 @@ function multiVersionCount(episodes: EpisodeMediaInfo[]): number | undefined {
 
 export class EpisodeMediaAggregator {
   aggregateByShow(
-    episodes: EpisodeMediaInfo[]
+    episodes: EpisodeMediaInfo[],
+    retainShowEpisodes = false
   ): Map<string, AggregatedMediaInfo> {
     const byShow = new Map<string, EpisodeMediaInfo[]>();
 
@@ -191,6 +192,9 @@ export class EpisodeMediaAggregator {
       const agg = this.aggregate(epsToAggregate);
       agg.episodeMultiVersionCount =
         nonSpecials.length > 0 ? multiVersionCount(nonSpecials) : undefined;
+      if (retainShowEpisodes && nonSpecials.length > 0) {
+        agg.showEpisodes = nonSpecials;
+      }
       result.set(showKey, agg);
     }
 
@@ -210,10 +214,11 @@ export class EpisodeMediaAggregator {
 
   // Show and season rating keys never collide, so one map serves both targets.
   aggregateByShowAndSeason(
-    episodes: EpisodeMediaInfo[]
+    episodes: EpisodeMediaInfo[],
+    retainShowEpisodes = false
   ): Map<string, AggregatedMediaInfo> {
     return new Map([
-      ...this.aggregateByShow(episodes),
+      ...this.aggregateByShow(episodes, retainShowEpisodes),
       ...this.aggregateBySeason(episodes),
     ]);
   }
@@ -241,6 +246,24 @@ export class EpisodeMediaAggregator {
       result.set(seasonKey, agg);
     }
     return result;
+  }
+
+  // Undefined when no episode sits in a monitored season, so the caller keeps
+  // the whole-series rollup rather than drawing an empty one.
+  scopeToSeasons(
+    showAgg: AggregatedMediaInfo,
+    seasonNumbers: number[]
+  ): AggregatedMediaInfo | undefined {
+    if (!showAgg.showEpisodes) return undefined;
+    const wanted = new Set(seasonNumbers);
+    const scoped = showAgg.showEpisodes.filter((ep) =>
+      wanted.has(ep.seasonNumber)
+    );
+    if (scoped.length === 0) return undefined;
+    const agg = this.aggregate(scoped);
+    agg.episodeMultiVersionCount = multiVersionCount(scoped);
+    agg.lastEpisodeAddedAt = showAgg.lastEpisodeAddedAt;
+    return agg;
   }
 
   private aggregate(episodes: EpisodeMediaInfo[]): AggregatedMediaInfo {

@@ -62,6 +62,10 @@ export interface AggregatedMediaInfo {
   episodeMultiVersionCount?: number;
 
   lastEpisodeAddedAt?: number; // unix seconds, from the latest lightweight scan
+
+  // Show entries only: the non-special episodes behind this rollup, kept so
+  // the rollup can be re-scoped to Sonarr-monitored seasons per item.
+  showEpisodes?: EpisodeMediaInfo[];
 }
 
 export interface EpisodeMediaScanner {

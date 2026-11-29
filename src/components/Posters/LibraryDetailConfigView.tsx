@@ -214,6 +214,7 @@ interface LibraryConfig {
   quickSyncTargets?: OverlayArtworkTarget[];
   tmdbLanguage?: string;
   enableEpisodeScanning?: boolean;
+  qualityMonitoredSeasonsOnly?: boolean;
   enableMaintainerrSeasonOverlays?: boolean;
   requireAllSeasonsLeaving?: boolean;
   useLatestSeasonDate?: boolean;
@@ -396,6 +397,8 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
     undefined
   );
   const [enableEpisodeScanning, setEnableEpisodeScanning] = useState(false);
+  const [qualityMonitoredSeasonsOnly, setQualityMonitoredSeasonsOnly] =
+    useState(false);
   const [enableMaintainerrSeasonOverlays, setEnableMaintainerrSeasonOverlays] =
     useState(false);
   const [requireAllSeasonsLeaving, setRequireAllSeasonsLeaving] =
@@ -467,6 +470,9 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
     );
     if (configData?.enableEpisodeScanning !== undefined) {
       setEnableEpisodeScanning(configData.enableEpisodeScanning);
+    }
+    if (configData?.qualityMonitoredSeasonsOnly !== undefined) {
+      setQualityMonitoredSeasonsOnly(configData.qualityMonitoredSeasonsOnly);
     }
     if (configData?.enableMaintainerrSeasonOverlays !== undefined) {
       setEnableMaintainerrSeasonOverlays(
@@ -730,6 +736,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
             quickSyncTargets,
             tmdbLanguage: tmdbLanguage || undefined,
             enableEpisodeScanning,
+            qualityMonitoredSeasonsOnly,
             enableMaintainerrSeasonOverlays,
             requireAllSeasonsLeaving,
             useLatestSeasonDate,
@@ -970,6 +977,35 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
                   </p>
                 </div>
               </div>
+              {enableEpisodeScanning && (
+                <div className="mt-3 flex items-center gap-3 pl-12">
+                  <label
+                    className="relative inline-flex cursor-pointer items-center"
+                    aria-label="Only count seasons Sonarr monitors"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={qualityMonitoredSeasonsOnly}
+                      onChange={(e) =>
+                        setQualityMonitoredSeasonsOnly(e.target.checked)
+                      }
+                      className="peer sr-only"
+                    />
+                    <div className="peer h-5 w-9 rounded-full bg-stone-600 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all after:content-[''] peer-checked:bg-indigo-500 peer-checked:after:translate-x-full" />
+                  </label>
+                  <div>
+                    <span className="text-sm font-medium text-white">
+                      Only count seasons Sonarr monitors
+                    </span>
+                    <p className="text-xs text-stone-400">
+                      Show poster quality values and episode counts leave out
+                      unmonitored seasons. Season posters always count their own
+                      episodes. Shows not in Sonarr, or with no monitored
+                      season, use every season.
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

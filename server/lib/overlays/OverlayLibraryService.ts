@@ -303,7 +303,11 @@ class OverlayLibraryService {
   // never outlive the underlying cache's own 7-day freshness window.
   private aggregatedMediaCacheMemo = new Map<
     string,
-    { at: number; aggregated: Map<string, AggregatedMediaInfo> | undefined }
+    {
+      at: number;
+      retainShowEpisodes: boolean;
+      aggregated: Map<string, AggregatedMediaInfo> | undefined;
+    }
   >();
 
   // Short enough to always be fresher than the 7-day episode cache TTL, long
@@ -2220,7 +2224,8 @@ class OverlayLibraryService {
             showPosterTemplates.map((template) =>
               template.getApplicationCondition()
             )
-          )
+          ),
+          !!config.qualityMonitoredSeasonsOnly
         );
       }
 
@@ -2263,7 +2268,9 @@ class OverlayLibraryService {
             undefined,
             undefined,
             false,
-            collectionMembership
+            collectionMembership,
+            !!config.enableEpisodeScanning &&
+              !!config.qualityMonitoredSeasonsOnly
           );
 
           this.updateProgress(libraryId, (p) => {
@@ -3062,7 +3069,10 @@ class OverlayLibraryService {
         const aggregatedMedia =
           config.enableEpisodeScanning && mediaType === 'show'
             ? this.aggregatedMediaByLibrary.get(libraryId) ??
-              (await this.getAggregatedMediaFromCache(libraryId))
+              (await this.getAggregatedMediaFromCache(
+                libraryId,
+                !!config.qualityMonitoredSeasonsOnly
+              ))
             : undefined;
 
         // Process each item
@@ -3225,7 +3235,9 @@ class OverlayLibraryService {
                 undefined,
                 contextFallbacks,
                 restoreMissingEpisodeRating,
-                collectionMembership
+                collectionMembership,
+                !!config.enableEpisodeScanning &&
+                  !!config.qualityMonitoredSeasonsOnly
               );
               if (result.skipped) {
                 reportOutcome('skipped', outcomeItem);
@@ -3339,7 +3351,8 @@ class OverlayLibraryService {
     requireOverlayMatch?: boolean,
     contextFallbacks?: Partial<OverlayRenderContext>,
     restoreTrackedBaseForEmptyTemplates = false,
-    collectionMembership?: Map<string, string[]>
+    collectionMembership?: Map<string, string[]>,
+    qualityMonitoredSeasonsOnly = false
   ): Promise<OverlayApplyResult> {
     try {
       // CRITICAL: Derive actual media type from item.type, not library config
@@ -3560,16 +3573,40 @@ class OverlayLibraryService {
       // Check monitoring status for ALL items with TMDB ID
       let monitoringContext: Partial<OverlayRenderContext> = {};
       let radarrDates: RadarrReleaseDates = {};
+      let sonarrMonitoredSeasons: number[] | undefined;
       if (tmdbId) {
-        const { radarrDigitalRelease, radarrPhysicalRelease, ...status } =
-          await checkMonitoringStatus(
-            tmdbId,
-            actualMediaType,
-            this.radarrMoviesCache,
-            this.sonarrSeriesCache
-          );
+        const {
+          radarrDigitalRelease,
+          radarrPhysicalRelease,
+          sonarrMonitoredSeasons: monitoredSeasons,
+          sonarrLookupFailed,
+          ...status
+        } = await checkMonitoringStatus(
+          tmdbId,
+          actualMediaType,
+          this.radarrMoviesCache,
+          this.sonarrSeriesCache
+        );
         monitoringContext = status;
         radarrDates = { radarrDigitalRelease, radarrPhysicalRelease };
+        sonarrMonitoredSeasons = monitoredSeasons;
+        // Rendering the whole-series rollup instead would flip the badge
+        // until Sonarr is back.
+        if (
+          qualityMonitoredSeasonsOnly &&
+          item.type === 'show' &&
+          sonarrLookupFailed
+        ) {
+          logger.info(
+            'Skipping overlay application - Sonarr lookup for monitored seasons failed',
+            {
+              label: 'OverlayLibrary',
+              itemTitle: item.title,
+              ratingKey: item.ratingKey,
+            }
+          );
+          return { skipped: true };
+        }
       }
 
       // Merge contexts: base → release dates → monitoring → explicit overrides
@@ -3602,7 +3639,8 @@ class OverlayLibraryService {
         item.type,
         item.ratingKey,
         baseContext,
-        aggregatedMediaOverride ?? this.aggregatedMediaByLibrary.get(libraryId)
+        aggregatedMediaOverride ?? this.aggregatedMediaByLibrary.get(libraryId),
+        qualityMonitoredSeasonsOnly ? sonarrMonitoredSeasons : undefined
       );
 
       // Collection membership for condition evaluation
@@ -4591,7 +4629,8 @@ class OverlayLibraryService {
     plexApi: PlexAPI,
     libraryId: string,
     requiredContextFields: Set<string>,
-    showPosterContextFields: Set<string>
+    showPosterContextFields: Set<string>,
+    retainShowEpisodes = false
   ): Promise<void> {
     const { PlexEpisodeMediaScanner, resolveFetchedEpisodeDetail } =
       await import('./PlexEpisodeMediaScanner');
@@ -4803,7 +4842,10 @@ class OverlayLibraryService {
     await cacheService.cleanExpired(serverId, libraryId);
 
     const aggregator = new EpisodeMediaAggregator();
-    const aggregated = aggregator.aggregateByShowAndSeason(episodes);
+    const aggregated = aggregator.aggregateByShowAndSeason(
+      episodes,
+      retainShowEpisodes
+    );
 
     this.aggregatedMediaByLibrary.set(libraryId, aggregated);
     // Fresh authoritative data written; drop the collection-path memo so it
@@ -4841,11 +4883,13 @@ class OverlayLibraryService {
    *   which case items fall back to base context exactly as before.
    */
   async getAggregatedMediaFromCache(
-    libraryId: string
+    libraryId: string,
+    retainShowEpisodes = false
   ): Promise<Map<string, AggregatedMediaInfo> | undefined> {
     const memo = this.aggregatedMediaCacheMemo.get(libraryId);
     if (
       memo &&
+      memo.retainShowEpisodes === retainShowEpisodes &&
       Date.now() - memo.at < OverlayLibraryService.AGGREGATION_MEMO_TTL_MS
     ) {
       return memo.aggregated;
@@ -4868,10 +4912,14 @@ class OverlayLibraryService {
     const aggregated =
       episodes.length === 0
         ? undefined
-        : new EpisodeMediaAggregator().aggregateByShowAndSeason(episodes);
+        : new EpisodeMediaAggregator().aggregateByShowAndSeason(
+            episodes,
+            retainShowEpisodes
+          );
 
     this.aggregatedMediaCacheMemo.set(libraryId, {
       at: Date.now(),
+      retainShowEpisodes,
       aggregated,
     });
 
