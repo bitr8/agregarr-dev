@@ -105,7 +105,7 @@ interface OverseerrRequestPayload {
   mediaId: number;
   mediaType: 'movie' | 'tv';
   is4k: boolean;
-  serverId: number;
+  serverId?: number;
   tags: string[];
   tvdbId?: number;
   seasons?: number[] | 'all';
@@ -118,6 +118,8 @@ interface OverseerrRequestPayload {
  * API client for communicating with external Overseerr instances
  * Used by our standalone collections app to interact with users' Overseerr installations
  */
+const MAX_WATCHLIST_PAGES = 100;
+
 class OverseerrAPI {
   private axios: AxiosInstance;
   private baseUrl: string;
@@ -419,9 +421,12 @@ class OverseerrAPI {
       mediaId: requestData.mediaId,
       mediaType: requestData.mediaType,
       is4k: requestData.is4k || false,
-      serverId: requestData.serverId || 0,
       tags: requestData.tags || [],
     };
+
+    if (requestData.serverId != null) {
+      payload.serverId = requestData.serverId;
+    }
 
     // Don't include userId in payload when using X-API-User header for impersonation
 
@@ -877,11 +882,35 @@ class OverseerrAPI {
     total: number;
   }> {
     try {
-      const response = await this.axios.get(`/user/${userId}/watchlist`);
-      return {
-        results: response.data.results || [],
-        total: response.data.totalResults || 0,
-      };
+      const results: OverseerrWatchlistItem[] = [];
+      let total = 0;
+      let page = 1;
+      let totalPages = 1;
+
+      while (page <= totalPages) {
+        if (page > MAX_WATCHLIST_PAGES) {
+          logger.warn('Watchlist page cap reached, remaining pages skipped', {
+            label: 'OverseerrAPI',
+            userId,
+            totalPages,
+          });
+          break;
+        }
+        const response = await this.axios.get(`/user/${userId}/watchlist`, {
+          params: { page },
+        });
+        const pageResults: OverseerrWatchlistItem[] =
+          response.data.results || [];
+        if (pageResults.length === 0) {
+          break;
+        }
+        results.push(...pageResults);
+        total = response.data.totalResults || total;
+        totalPages = response.data.totalPages || 1;
+        page++;
+      }
+
+      return { results, total };
     } catch (error) {
       logger.error(
         `Failed to get user watchlist from Overseerr: ${error.message}`,
