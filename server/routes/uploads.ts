@@ -25,6 +25,7 @@ import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
 import { fileRouteLimiter } from '@server/middleware/rateLimit';
 import { isContainedPath } from '@server/utils/fileSystemHelpers';
+import { remapTemplateAssets, userIconUrl } from '@server/utils/templateAssets';
 import archiver from 'archiver';
 import { randomUUID } from 'crypto';
 import { Router } from 'express';
@@ -326,7 +327,10 @@ router.post('/poster-template', (req, res) => {
                   description: 'Imported with template',
                 }
               );
-              assetMapping.set(originalFilename, iconMetadata.id);
+              assetMapping.set(
+                originalFilename,
+                userIconUrl(iconMetadata.filename)
+              );
               logger.debug(
                 `Imported icon: ${originalFilename} -> ${iconMetadata.id}`
               );
@@ -379,25 +383,7 @@ router.post('/poster-template', (req, res) => {
       }
 
       if (assetMapping.size > 0) {
-        templateData.elements?.forEach((element) => {
-          if (element.type === 'svg') {
-            const svgProps = element.properties as { iconPath?: string };
-            if (svgProps.iconPath) {
-              const newPath = assetMapping.get(
-                path.basename(svgProps.iconPath)
-              );
-              if (newPath) svgProps.iconPath = newPath;
-            }
-          } else if (element.type === 'raster') {
-            const rasterProps = element.properties as { imagePath?: string };
-            if (rasterProps.imagePath) {
-              const newPath = assetMapping.get(
-                path.basename(rasterProps.imagePath)
-              );
-              if (newPath) rasterProps.imagePath = newPath;
-            }
-          }
-        });
+        remapTemplateAssets(templateData, assetMapping);
       }
 
       const sanitizedData = sanitizeTemplateData(templateData);
