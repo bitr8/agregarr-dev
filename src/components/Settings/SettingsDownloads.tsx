@@ -101,7 +101,7 @@ const messages = defineMessages({
   noLibrariesFound: 'No libraries found. Configure your Plex connection first.',
   skipYoutubeTrailerDownloads: 'Skip YouTube Trailer Downloads',
   skipYoutubeTrailerDownloadsDescription:
-    'Use only the hardcoded placeholder video instead of downloading trailers from YouTube or TMDB. This dramatically speeds up placeholder creation, but placeholders will use a generic video instead of actual trailers.',
+    'Use only the hardcoded placeholder video instead of downloading YouTube trailers, including the ones TMDB lists. This dramatically speeds up placeholder creation, but placeholders will use a generic video instead of actual trailers.',
   preferTmdbTrailers: 'Prefer TMDB Trailers',
   preferTmdbTrailersDescription:
     'Resolve trailers from TMDB video metadata before falling back to YouTube search. More accurate — uses the authoritative trailer linked to the title rather than a search guess.',

@@ -163,9 +163,9 @@ const messages = defineMessages({
   letterboxdUseFlareSolverrTip:
     'Route Letterboxd page fetching through your configured solver. Falls back to built-in browser automation if no solver is configured. Only needed if plain HTTP is blocked (common on VPS/VPN IPs). Leave off for fastest fetching.',
   flixpatrolSolverRequired: 'FlixPatrol / Networks Top 10',
-  flixpatrolSolverRequiredLabel: 'Cloudflare Solver recommended',
+  flixpatrolSolverRequiredLabel: 'Cloudflare Solver required',
   flixpatrolSolverRequiredTip:
-    'FlixPatrol sits behind Cloudflare. Without a solver Agregarr falls back to its built-in browser, which cannot reliably get through, so configure one below.',
+    'FlixPatrol sits behind Cloudflare and always requires a Cloudflare solver. Configure one below.',
   cloudflareSolvers: 'Cloudflare Solvers',
   cloudflareSolversTip:
     'FlareSolverr, Byparr, or Trawl instances, tried in order until one succeeds. Drag to set priority.',
