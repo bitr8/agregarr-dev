@@ -49,9 +49,9 @@ const messages = defineMessages({
   maxItems: 'Max Items',
   randomizeHomeOrder: 'Randomize Home Order',
   sortOrder: 'Sort Order',
-  downloadMode: 'Download Mode',
-  searchMissingMovies: 'Search Missing Movies',
-  searchMissingTV: 'Search Missing TV',
+  downloadMode: 'Download Method',
+  searchMissingMovies: 'Grab Missing Movies',
+  searchMissingTV: 'Grab Missing TV Shows',
   autoApproveMovies: 'Auto Approve Movies',
   autoApproveTV: 'Auto Approve TV',
   maxSeasonsToRequest: 'Max Seasons to Request',
@@ -62,7 +62,7 @@ const messages = defineMessages({
   minimumImdbRating: 'Minimum IMDb Rating',
   minimumRottenTomatoesRating: 'Minimum RT Rating',
   minimumRottenTomatoesAudienceRating: 'Minimum RT Audience Rating',
-  showUnwatchedOnly: 'Unwatched Only',
+  showUnwatchedOnly: 'Create Smart Collection',
   createPlaceholders: 'Create Placeholders',
   editValues: 'Edit Selected',
   noCollections: 'No collections available',
@@ -138,6 +138,24 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
   onSave,
 }) => {
   const intl = useIntl();
+
+  const sortOrderLabel = (value?: CollectionSortOrder) => {
+    switch (value) {
+      case undefined:
+      case 'default':
+        return intl.formatMessage(messages.defaultSort);
+      case 'reverse':
+        return intl.formatMessage(messages.reverseSort);
+      case 'random':
+        return intl.formatMessage(messages.randomSort);
+      case 'imdb_rating_desc':
+        return 'IMDb ↓';
+      case 'imdb_rating_asc':
+        return 'IMDb ↑';
+      default:
+        return value;
+    }
+  };
   const { addToast } = useToasts();
   const { map: rotationMap, revalidate: revalidateRotation } =
     useRotationMembership();
@@ -1242,7 +1260,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
                             : 'text-gray-300'
                         }`}
                       >
-                        {collection.sortOrder || 'default'}
+                        {sortOrderLabel(collection.sortOrder)}
                       </td>
                       <td
                         className={`px-3 py-2 text-center text-sm ${
