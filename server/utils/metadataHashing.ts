@@ -7,6 +7,8 @@ import type {
   OverlayVariableElementProps,
 } from '@server/entity/OverlayTemplate';
 import { colorScaleContextField } from '@server/lib/overlays/colorScaleField';
+import { evaluateCondition } from '@server/lib/overlays/conditionEvaluator';
+import { elementDrawFields } from '@server/lib/overlays/elementDrawFields';
 import { OVERLAY_DATE_FIELDS } from '@server/lib/overlays/overlayDateFields';
 import { createHash } from 'crypto';
 
@@ -141,6 +143,41 @@ export function extractUsedContextFields(
   usedFields.add('isPlaceholder');
 
   return usedFields;
+}
+
+export const ALWAYS_HASHED_FIELDS = ['mediaType', 'isPlaceholder'];
+
+export interface ElementVector {
+  visible: boolean;
+  fields?: Record<string, unknown>;
+}
+
+/**
+ * Per template (sorted by id), per element in order: whether the element is
+ * drawn (its condition, via the renderer's evaluator) and, only when drawn,
+ * the raw values of the fields it draws. Hidden elements contribute no values.
+ */
+export function buildElementVectors(
+  templates: { id: number; templateData: OverlayTemplateData }[],
+  context: object
+): ElementVector[][] {
+  const ctx = context as Record<string, unknown>;
+  return [...templates]
+    .sort((a, b) => a.id - b.id)
+    .map(({ templateData }) =>
+      templateData.elements.flatMap((element): ElementVector[] => {
+        const drawn = element.condition
+          ? evaluateCondition(element.condition, context)
+          : true;
+        const fields = elementDrawFields(element);
+        if (!drawn) return [{ visible: false }];
+        if (fields === null) return [{ visible: true, fields: { ...ctx } }];
+        if (!element.condition && fields.length === 0) return [];
+        const values: Record<string, unknown> = {};
+        for (const field of fields) values[field] = ctx[field];
+        return [{ visible: true, fields: values }];
+      })
+    );
 }
 
 export function templatesReadContextField(
@@ -333,6 +370,7 @@ export function calculateOverlayInputHash(config: {
   context: Record<string, unknown>;
   mappedIconMappings?: Record<string, IconMapping[]>;
   renderOptions?: Record<string, unknown>;
+  elementVectors?: ElementVector[][];
 }): string {
   // Extract only the context fields that are actually used
   const relevantContext: Record<string, unknown> = {};
@@ -346,13 +384,23 @@ export function calculateOverlayInputHash(config: {
     context: relevantContext, // Only include fields actually used by templates
   };
 
+  if (config.elementVectors) {
+    input.elementVectors = config.elementVectors;
+  }
   if (config.renderOptions) {
     input.renderOptions = config.renderOptions;
   }
   if (usesRenderEffects(config.templateData)) {
     input.renderEffectsVersion = RENDER_EFFECTS_VERSION;
   }
-  if ([...config.usedFields].some((f) => OVERLAY_DATE_FIELDS.includes(f))) {
+  const drawnFields = (config.elementVectors ?? []).flatMap((t) =>
+    t.flatMap((v) => Object.keys(v.fields ?? {}))
+  );
+  if (
+    [...config.usedFields, ...drawnFields].some((f) =>
+      OVERLAY_DATE_FIELDS.includes(f)
+    )
+  ) {
     input.dateRender = {
       version: DATE_RENDER_VERSION,
       tz: process.env.TZ || 'UTC',

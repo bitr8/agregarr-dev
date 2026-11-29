@@ -3652,20 +3652,22 @@ class OverlayLibraryService {
       // CRITICAL: Hash uses matching template IDs + variable field values + condition field values
       // Template IDs capture which templates match, field values capture all data affecting rendering
       const {
+        ALWAYS_HASHED_FIELDS,
+        buildElementVectors,
         calculateOverlayInputHash,
         extractMappedIconFields,
-        extractUsedContextFields,
       } = await import('@server/utils/metadataHashing');
 
       const templateDataArray = matchingTemplates.map((t) =>
         t.getTemplateData()
       );
-      const applicationConditions = matchingTemplates.map((t) =>
-        t.getApplicationCondition()
-      );
-      const usedFields = extractUsedContextFields(
-        templateDataArray,
-        applicationConditions
+      const usedFields = new Set(ALWAYS_HASHED_FIELDS);
+      const elementVectors = buildElementVectors(
+        matchingTemplates.map((t) => ({
+          id: t.id,
+          templateData: t.getTemplateData(),
+        })),
+        context
       );
 
       const mappedIconFields = extractMappedIconFields(templateDataArray);
@@ -3680,16 +3682,19 @@ class OverlayLibraryService {
         }
       }
 
+      const renderOptions =
+        outputFormat === 'jpeg'
+          ? { format: 'jpeg', jpegQuality, chromaSubsampling: '4:4:4' }
+          : undefined;
+      const templateIds = matchingTemplates.map((t) => t.id).sort();
       const overlayInputHash = calculateOverlayInputHash({
-        templateIds: matchingTemplates.map((t) => t.id).sort(),
+        templateIds,
         templateData: templateDataArray,
-        usedFields: usedFields,
+        usedFields,
         context: context as Record<string, unknown>,
         mappedIconMappings,
-        renderOptions:
-          outputFormat === 'jpeg'
-            ? { format: 'jpeg', jpegQuality, chromaSubsampling: '4:4:4' }
-            : undefined,
+        elementVectors,
+        renderOptions,
       });
 
       // Debug logging for hash comparison

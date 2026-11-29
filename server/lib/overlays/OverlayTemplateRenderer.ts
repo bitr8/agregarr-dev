@@ -17,6 +17,7 @@ import path from 'path';
 import sharp, { type OverlayOptions } from 'sharp';
 import { colorScaleContextField, colorScaleFraction } from './colorScaleField';
 import { evaluateCondition } from './conditionEvaluator';
+import { elementDrawFields } from './elementDrawFields';
 import { mappedIconContentSize } from './mappedIconLayout';
 import { isOverlayDateField } from './overlayDateFields';
 import {
@@ -120,15 +121,11 @@ class OverlayTemplateRendererService {
     }
 
     for (const element of variableElements) {
-      const props = element.properties as OverlayVariableElementProps;
+      for (const field of elementDrawFields(element) ?? []) {
+        const value = context[field];
 
-      for (const segment of props.segments) {
-        if (segment.type === 'variable' && segment.field) {
-          const value = context[segment.field];
-
-          if (value === undefined || value === null) {
-            return false;
-          }
+        if (value === undefined || value === null) {
+          return false;
         }
       }
     }
