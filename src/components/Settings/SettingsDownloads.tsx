@@ -429,7 +429,7 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
       {/* Modals */}
       {editOverseerrModal.open && (
         <OverseerrModal
-          overseerr={dataOverseerr || null}
+          overseerr={dataOverseerr?.hostname ? dataOverseerr : null}
           onClose={() => setEditOverseerrModal({ open: false })}
           onSave={() => {
             revalidateOverseerr();
