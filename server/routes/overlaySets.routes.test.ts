@@ -111,6 +111,18 @@ describe('overlay set routes', () => {
     expect(await res.json()).toEqual({ error: 'Template not found' });
   });
 
+  it.each(['998,999', '998%2C999'])(
+    'prefill accepts several template ids (%s)',
+    async (ids) => {
+      const res = await fetch(
+        `${base}/overlay-sets/export/prefill?templateIds=${ids}`,
+        authed()
+      );
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: 'Template not found' });
+    }
+  );
+
   it('POST /overlay-sets/export is routed through the validator', async () => {
     const res = await fetch(
       `${base}/overlay-sets/export`,

@@ -16886,6 +16886,7 @@ paths:
         - name: templateIds
           in: query
           required: true
+          allowReserved: true
           schema:
             type: string
           description: Comma separated template IDs
