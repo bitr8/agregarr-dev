@@ -251,4 +251,37 @@ describe('overlay set routes', () => {
     expect(wrong.status).toBe(409);
     expect((await wrong.json()).code).toBe('WRONG_SET');
   });
+
+  it.each([
+    ['GET', '/overlay-sets/nope/apply/1/preview?disableOthers=1', undefined],
+    ['POST', '/overlay-sets/nope/apply/1', { disableOthers: true }],
+    [
+      'POST',
+      '/overlay-sets/nope/remove',
+      { mode: 'uninstall', templates: 'keep' },
+    ],
+  ])('%s %s reaches the set service', async (method, url, body) => {
+    const res = await fetch(
+      `${base}${url}`,
+      authed({
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      })
+    );
+    expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe('SET_NOT_FOUND');
+  });
+
+  it('rejects a malformed remove body', async () => {
+    const res = await fetch(
+      `${base}/overlay-sets/nope/remove`,
+      authed({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'uninstall', templates: 'shred' }),
+      })
+    );
+    expect(res.status).toBe(400);
+  });
 });

@@ -16918,6 +16918,130 @@ paths:
         '404':
           description: Template or set not found
 
+  /overlay-sets/{uuid}/apply/{libraryId}/preview:
+    get:
+      summary: Preview applying an overlay set to a library
+      description: Shows what applying the set would change on the library without saving anything.
+      tags:
+        - overlays
+      parameters:
+        - name: uuid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: libraryId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: disableOthers
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: addTargets
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Planned change
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Set or library not found
+        '409':
+          description: No templates in the set match this library
+
+  /overlay-sets/{uuid}/apply/{libraryId}:
+    post:
+      summary: Apply an overlay set to a library
+      description: Adds the set's templates to the library as one block above existing overlays. Never starts a sync.
+      tags:
+        - overlays
+      parameters:
+        - name: uuid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: libraryId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disableOthers:
+                  type: boolean
+                addTargets:
+                  type: boolean
+      responses:
+        '200':
+          description: Applied
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Set or library not found
+        '409':
+          description: No templates in the set match this library
+
+  /overlay-sets/{uuid}/remove:
+    post:
+      summary: Remove an overlay set
+      description: Takes the set's templates off chosen libraries, or uninstalls the set keeping or deleting its templates.
+      tags:
+        - overlays
+      parameters:
+        - name: uuid
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - mode
+              properties:
+                mode:
+                  type: string
+                  enum: [libraries, uninstall]
+                libraryIds:
+                  type: array
+                  items:
+                    type: string
+                templates:
+                  type: string
+                  enum: [keep, delete]
+      responses:
+        '200':
+          description: Removed
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Invalid remove request
+        '404':
+          description: Set not found
+        '409':
+          description: A member is a built-in template
+
   /overlay-sets/export:
     post:
       summary: Export an overlay set
