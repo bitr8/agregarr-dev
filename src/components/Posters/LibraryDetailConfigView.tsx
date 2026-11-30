@@ -791,9 +791,9 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
         </div>
       ) : (
         <>
-          <div className="flex h-[600px] gap-8">
+          <div className="flex flex-col gap-8 lg:h-[600px] lg:flex-row">
             {/* Large Preview Panel - Main Focus */}
-            <div className="flex flex-shrink-0 flex-col">
+            <div className="flex flex-shrink-0 flex-col items-center lg:items-stretch">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-white">
                   {intl.formatMessage(messages.preview)}
@@ -809,7 +809,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
                   </button>
                 )}
               </div>
-              <div className="relative h-[540px] w-[360px] overflow-hidden rounded-lg bg-stone-900">
+              <div className="relative aspect-[2/3] w-full max-w-[360px] overflow-hidden rounded-lg bg-stone-900 lg:h-[540px] lg:w-[360px]">
                 {previewLoading && (
                   <div className="absolute inset-0 z-10 flex items-center justify-center bg-black bg-opacity-50">
                     <LoadingSpinner />
@@ -832,7 +832,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
             </div>
 
             {/* Overlay Selection - Drag & Drop Scrollable List */}
-            <div className="min-w-0 flex-1 overflow-y-auto pr-2">
+            <div className="min-w-0 flex-1 pr-2 lg:overflow-y-auto">
               <div className="mb-3 flex items-start justify-between gap-3">
                 <div>
                   <div className="text-xs font-medium text-stone-300">
