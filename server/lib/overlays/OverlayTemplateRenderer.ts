@@ -13,7 +13,6 @@ import type {
 import logger from '@server/logger';
 import { formatNumberSegment } from '@server/utils/numberFormats';
 import fs from 'fs';
-import path from 'path';
 import sharp, { type OverlayOptions } from 'sharp';
 import { colorScaleContextField, colorScaleFraction } from './colorScaleField';
 import { evaluateCondition } from './conditionEvaluator';
@@ -27,6 +26,7 @@ import {
 } from './overlayOutputQuality';
 import type { OverlayRenderContext } from './overlayRenderContext';
 import { AGREGARR_OVERLAY_MARKER } from './posterOwnershipMetadata';
+import { resolvePublicAssetPath } from './publicAssetPath';
 import { resolveTileCornerRadii, roundedRectPath } from './roundedRect';
 import { DEFAULT_TILE_BORDER_COLOR, insetTileBorder } from './tileBorder';
 import { getMergedMappings } from './UserMappingsService';
@@ -979,13 +979,9 @@ class OverlayTemplateRendererService {
           );
         } else if (assetMatch) {
           // Load from public assets directory
-          const assetPath = path.join(
-            process.cwd(),
-            'public',
-            'assets',
-            assetMatch[1]
+          iconBuffer = await fs.promises.readFile(
+            resolvePublicAssetPath(assetMatch[1])
           );
-          iconBuffer = await fs.promises.readFile(assetPath);
         } else {
           logger.warn('Icon path does not match expected format', {
             label: 'OverlayRenderer',
