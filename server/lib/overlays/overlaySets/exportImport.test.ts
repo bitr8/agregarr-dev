@@ -725,9 +725,13 @@ describe('overlay set export and import', () => {
           .getRepository(OverlayTemplate)
           .find({ order: { id: 'ASC' } });
         const members = await ds.getRepository(OverlaySetMember).find();
+        expect((await inspect(zip)).rows.map((r) => r.status)).toEqual([
+          'edited',
+          'unchanged',
+        ]);
         const result = await importZip(zip);
         expect(result.rows.map((r) => r.outcome)).toEqual([
-          'unchanged',
+          'kept',
           'unchanged',
         ]);
         expect(
@@ -943,6 +947,22 @@ describe('overlay set export and import', () => {
           .findOneByOrFail({ id: edited.id });
         expect(live.templateData).toBe(edited.bytes);
       });
+
+      it.each([
+        ['replace', 'replaced'],
+        ['copy', 'copied'],
+      ] as const)(
+        'the summary %s button works by re-sending the same file',
+        async (choice, outcome) => {
+          const { uuid } = await installFirst();
+          await edit(uuid);
+          const file = await v2(uuid);
+          expect(rowOf(await importZip(file), 'b').outcome).toBe('kept');
+          expect((await inspect(file)).rows[1].status).toBe('edited');
+          const again = await importZip(file, { [choice]: ['b'] });
+          expect(rowOf(again, 'b').outcome).toBe(outcome);
+        }
+      );
 
       it('an edit the newer file does not touch stays unchanged and unflagged', async () => {
         const { uuid } = await installFirst();

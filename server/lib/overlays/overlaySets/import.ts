@@ -190,12 +190,12 @@ async function plan(
         : null;
     let status: PlannedRow['status'];
     if (!member || !live) status = 'new';
-    else if (sameFile) status = 'unchanged';
     else {
       const liveHash = hashTemplateRow(live);
       if (liveHash === entry.contentHash) status = 'unchanged';
-      else if (liveHash === member.basePayloadHash) status = 'update';
-      else if (entry.contentHash === member.basePayloadHash) {
+      else if (liveHash === member.basePayloadHash) {
+        status = sameFile ? 'unchanged' : 'update';
+      } else if (entry.contentHash === member.basePayloadHash) {
         status = 'unchanged';
       } else status = 'edited';
     }
