@@ -508,8 +508,8 @@ const OverlaysPageView: React.FC = () => {
         </p>
       </div>
 
-      <div className="flex items-center justify-between">
-        <div className="flex space-x-1 rounded-xl bg-stone-900/20 p-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1 rounded-xl bg-stone-900/20 p-1">
           {tabs.map((tab) => (
             <button
               key={tab.key}
@@ -540,7 +540,7 @@ const OverlaysPageView: React.FC = () => {
         </div>
 
         {activeTab === 'templates' && (
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Toggle for hiding templates inactive in every library */}
             <button
               onClick={() => setHideInactiveTemplates(!hideInactiveTemplates)}
@@ -632,7 +632,7 @@ const OverlaysPageView: React.FC = () => {
         )}
 
         {activeTab === 'libraries' && (
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               buttonType="ghost"
               onClick={() => setIsTestModalOpen(true)}
