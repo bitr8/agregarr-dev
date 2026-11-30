@@ -22,6 +22,8 @@ import { useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
 import CopyTemplateModal from './CopyTemplateModal';
+import type { TemplateSetInfo } from './OverlaySets/logic';
+import setMessages from './OverlaySets/messages';
 
 const messages = defineMessages({
   edit: 'Edit',
@@ -170,6 +172,7 @@ interface OverlayTemplateGridProps {
   onTemplateUpdate: () => void;
   selectedTag?: string | null;
   gridSize?: 'xs' | 'small' | 'medium' | 'large';
+  setInfo?: Record<number, TemplateSetInfo>;
 }
 
 const getTemplatePreviewAspectRatio = (template: OverlayTemplate): string => {
@@ -183,6 +186,7 @@ const OverlayTemplateGrid: React.FC<OverlayTemplateGridProps> = ({
   onTemplateUpdate,
   selectedTag,
   gridSize = 'medium',
+  setInfo,
 }) => {
   const intl = useIntl();
   const { addToast } = useToasts();
@@ -413,6 +417,23 @@ const OverlayTemplateGrid: React.FC<OverlayTemplateGridProps> = ({
                   >
                     {template.name}
                   </h3>
+                  {setInfo?.[template.id] && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      <span className="inline-block rounded-full bg-stone-600 px-2 py-0.5 text-xs text-stone-100">
+                        {setInfo[template.id].setName}
+                      </span>
+                      {setInfo[template.id].edited && (
+                        <span className="inline-block rounded-full bg-yellow-600/20 px-2 py-0.5 text-xs text-yellow-400">
+                          {intl.formatMessage(setMessages.badgeEdited)}
+                        </span>
+                      )}
+                      {setInfo[template.id].retired && (
+                        <span className="inline-block rounded-full bg-stone-700 px-2 py-0.5 text-xs text-stone-400">
+                          {intl.formatMessage(setMessages.badgeRetired)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {!isCompact && template.description && (
                     <p className="mt-1 line-clamp-2 text-xs text-stone-400">
                       {template.description}

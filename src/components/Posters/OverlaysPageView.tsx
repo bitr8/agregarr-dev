@@ -9,6 +9,7 @@ import {
   ExclamationTriangleIcon,
   PlayIcon,
   PlusIcon,
+  Square3Stack3DIcon,
 } from '@heroicons/react/24/solid';
 import type {
   ApplicationCondition,
@@ -22,6 +23,20 @@ import { defineMessages, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
 import useSWR from 'swr';
 import LibraryConfigView from './LibraryConfigView';
+import type { InspectSetResult, OverlaySetSummary } from './OverlaySets/api';
+import { fetchSets, inspectFile, SETS_KEY } from './OverlaySets/api';
+import ApplySetDialog from './OverlaySets/ApplySetDialog';
+import type { ExportMode } from './OverlaySets/ExportSetDialog';
+import ExportSetDialog from './OverlaySets/ExportSetDialog';
+import ImportSetDialog from './OverlaySets/ImportSetDialog';
+import {
+  chipLabels,
+  setTemplateIds,
+  templateSetInfo,
+} from './OverlaySets/logic';
+import setMessages from './OverlaySets/messages';
+import RemoveSetDialog from './OverlaySets/RemoveSetDialog';
+import SetBar from './OverlaySets/SetBar';
 import OverlayTemplateGrid from './OverlayTemplateGrid';
 import PosterSourceSetupModal from './PosterSourceSetupModal';
 import TestItemModal from './TestItemModal';
@@ -33,7 +48,6 @@ const messages = defineMessages({
   templatesTab: 'Overlay Templates',
   librariesTab: 'Library Configuration',
   createOverlayTemplate: 'Create Overlay Template',
-  importTemplate: 'Import Template',
   overlayImportSuccess: 'Overlay template imported successfully',
   overlayImportError: 'Failed to import overlay template',
   overlayLoadError: 'Failed to load overlay data',
@@ -81,6 +95,15 @@ const OverlaysPageView: React.FC = () => {
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [fullSyncConfirmClicked, setFullSyncConfirmClicked] = useState(false);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selectedSetUuid, setSelectedSetUuid] = useState<string | null>(null);
+  const [setImport, setSetImport] = useState<{
+    file: File;
+    inspect: InspectSetResult;
+  } | null>(null);
+  const [exportMode, setExportMode] = useState<ExportMode | null>(null);
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const expectSetUuidRef = useRef<string | null>(null);
   const [gridSize, setGridSize] = useState<'xs' | 'small' | 'medium' | 'large'>(
     () => {
       // Load from localStorage if available
@@ -171,7 +194,7 @@ const OverlaysPageView: React.FC = () => {
   }>('/api/v1/overlay-settings');
 
   // Fetch library configs to determine which templates are active somewhere
-  const { data: libraryConfigsData } = useSWR<{
+  const { data: libraryConfigsData, mutate: mutateLibraryConfigs } = useSWR<{
     configs: {
       libraryId: string;
       enabledOverlays: {
@@ -181,6 +204,15 @@ const OverlaysPageView: React.FC = () => {
       }[];
     }[];
   }>('/api/v1/overlay-library-configs');
+
+  const { data: setsData, mutate: mutateSets } = useSWR<OverlaySetSummary[]>(
+    SETS_KEY,
+    fetchSets
+  );
+  const sets = useMemo(() => setsData ?? [], [setsData]);
+  const setChips = useMemo(() => chipLabels(sets), [sets]);
+  const setInfo = useMemo(() => templateSetInfo(sets), [sets]);
+  const selectedSet = sets.find((s) => s.uuid === selectedSetUuid) ?? null;
 
   const templates = useMemo(
     () => templatesData?.templates || [],
@@ -208,6 +240,18 @@ const OverlaysPageView: React.FC = () => {
     }
     return templates.filter((template) => activeTemplateIds.has(template.id));
   }, [templates, hideInactiveTemplates, libraryConfigsData, activeTemplateIds]);
+
+  const gridTemplates = useMemo(() => {
+    if (!selectedSet) return visibleTemplates;
+    const ids = setTemplateIds(selectedSet);
+    return visibleTemplates.filter((t) => ids.has(t.id));
+  }, [visibleTemplates, selectedSet]);
+
+  useEffect(() => {
+    if (selectedSetUuid && setsData && !selectedSet) {
+      setSelectedSetUuid(null);
+    }
+  }, [selectedSetUuid, setsData, selectedSet]);
 
   // Extract unique tags from visible templates
   const uniqueTags = useMemo(() => {
@@ -257,13 +301,25 @@ const OverlaysPageView: React.FC = () => {
   };
 
   const handleImportTemplate = () => {
+    expectSetUuidRef.current = null;
     fileInputRef.current?.click();
   };
+
+  const showImportError = (message?: string) =>
+    addToast(message || intl.formatMessage(messages.overlayImportError), {
+      appearance: 'error',
+      autoDismiss: true,
+    });
 
   const handleFileSelect = async (
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = event.target.files?.[0];
+    const expectSetUuid = expectSetUuidRef.current ?? undefined;
+    expectSetUuidRef.current = null;
+    if (event.target) {
+      event.target.value = '';
+    }
     if (!file) return;
 
     try {
@@ -271,6 +327,17 @@ const OverlaysPageView: React.FC = () => {
         throw new Error(
           'Invalid file type. Please upload a ZIP file containing an overlay template.'
         );
+      }
+
+      const inspected = await inspectFile(file, expectSetUuid);
+
+      if (inspected.kind === 'set') {
+        setSetImport({ file, inspect: inspected });
+        return;
+      }
+
+      if (expectSetUuid) {
+        throw new Error(intl.formatMessage(setMessages.notOverlayFile));
       }
 
       const formData = new FormData();
@@ -292,21 +359,30 @@ const OverlaysPageView: React.FC = () => {
         autoDismiss: true,
       });
     } catch (error) {
-      addToast(
-        error instanceof Error
-          ? error.message
-          : intl.formatMessage(messages.overlayImportError),
-        {
-          appearance: 'error',
-          autoDismiss: true,
-        }
-      );
+      showImportError(error instanceof Error ? error.message : undefined);
     }
+  };
 
-    // Reset file input
-    if (event.target) {
-      event.target.value = '';
-    }
+  const handleImportNewer = () => {
+    expectSetUuidRef.current = selectedSet?.uuid ?? null;
+    fileInputRef.current?.click();
+  };
+
+  const refreshSetData = () => {
+    mutateTemplates();
+    mutateSets();
+  };
+
+  const handleFineTune = (libraryId: string) => {
+    setApplyOpen(false);
+    router.push(
+      {
+        pathname: router.pathname,
+        query: { tab: 'libraries', configure: libraryId },
+      },
+      undefined,
+      { shallow: true }
+    );
   };
 
   const handleSave = async (data: {
@@ -528,7 +604,14 @@ const OverlaysPageView: React.FC = () => {
               className="flex items-center space-x-2"
             >
               <ArrowUpTrayIcon className="h-4 w-4" />
-              <span>{intl.formatMessage(messages.importTemplate)}</span>
+              <span>{intl.formatMessage(setMessages.importButton)}</span>
+            </Button>
+            <Button
+              buttonType="ghost"
+              onClick={() => setExportMode({ kind: 'new' })}
+              className="flex items-center space-x-2"
+            >
+              <span>{intl.formatMessage(setMessages.exportSetButton)}</span>
             </Button>
             <Button
               buttonType="primary"
@@ -597,13 +680,16 @@ const OverlaysPageView: React.FC = () => {
       {/* Tab content */}
       {activeTab === 'templates' && (
         <>
-          {/* Tag filter tabs */}
-          {uniqueTags.length > 0 && (
+          {/* Set and tag filter chips */}
+          {(uniqueTags.length > 0 || sets.length > 0) && (
             <div className="mb-4 flex flex-wrap gap-2">
               <button
-                onClick={() => setSelectedTag(null)}
+                onClick={() => {
+                  setSelectedTag(null);
+                  setSelectedSetUuid(null);
+                }}
                 className={`rounded-full px-3 py-1 text-sm font-medium transition-colors ${
-                  selectedTag === null
+                  selectedTag === null && selectedSetUuid === null
                     ? 'bg-orange-600 text-white'
                     : 'bg-stone-700 text-stone-300 hover:bg-stone-600 hover:text-white'
                 }`}
@@ -611,10 +697,30 @@ const OverlaysPageView: React.FC = () => {
                 {intl.formatMessage(messages.allTags)} (
                 {visibleTemplates.length})
               </button>
+              {setChips.map((chip) => (
+                <button
+                  key={chip.uuid}
+                  onClick={() => {
+                    setSelectedTag(null);
+                    setSelectedSetUuid(chip.uuid);
+                  }}
+                  className={`flex items-center gap-1 rounded-full px-3 py-1 text-sm font-medium transition-colors ${
+                    selectedSetUuid === chip.uuid
+                      ? 'bg-orange-600 text-white'
+                      : 'bg-stone-700 text-stone-300 hover:bg-stone-600 hover:text-white'
+                  }`}
+                >
+                  <Square3Stack3DIcon className="h-4 w-4" />
+                  {chip.label}
+                </button>
+              ))}
               {uniqueTags.map((tag) => (
                 <button
                   key={tag}
-                  onClick={() => setSelectedTag(tag)}
+                  onClick={() => {
+                    setSelectedSetUuid(null);
+                    setSelectedTag(tag);
+                  }}
                   className={`rounded-full px-3 py-1 text-sm font-medium transition-colors ${
                     selectedTag === tag
                       ? 'bg-orange-600 text-white'
@@ -626,13 +732,28 @@ const OverlaysPageView: React.FC = () => {
               ))}
             </div>
           )}
+          {selectedSet && (
+            <SetBar
+              set={selectedSet}
+              onApply={() => setApplyOpen(true)}
+              onExport={() =>
+                setExportMode({ kind: 'set', set: selectedSet, asNew: false })
+              }
+              onExportAsNew={() =>
+                setExportMode({ kind: 'set', set: selectedSet, asNew: true })
+              }
+              onImportNewer={handleImportNewer}
+              onRemove={() => setRemoveOpen(true)}
+            />
+          )}
           {!templatesData ? (
             <div className="flex h-96 items-center justify-center">
               <LoadingSpinner />
             </div>
           ) : (
             <OverlayTemplateGrid
-              templates={visibleTemplates}
+              templates={gridTemplates}
+              setInfo={setInfo}
               onTemplateUpdate={mutateTemplates}
               selectedTag={selectedTag}
               gridSize={gridSize}
@@ -661,6 +782,47 @@ const OverlaysPageView: React.FC = () => {
           overlaySettings?.posterizarrIntegrationEnabled
         }
       />
+
+      {setImport && (
+        <ImportSetDialog
+          file={setImport.file}
+          inspect={setImport.inspect}
+          onClose={() => setSetImport(null)}
+          onChanged={refreshSetData}
+        />
+      )}
+
+      {exportMode && (
+        <ExportSetDialog
+          mode={exportMode}
+          templates={templates}
+          sets={sets}
+          onClose={() => setExportMode(null)}
+          onExported={refreshSetData}
+        />
+      )}
+
+      {applyOpen && selectedSet && (
+        <ApplySetDialog
+          set={selectedSet}
+          onClose={() => setApplyOpen(false)}
+          onFineTune={handleFineTune}
+          onApplied={() => mutateLibraryConfigs()}
+        />
+      )}
+
+      {removeOpen && selectedSet && (
+        <RemoveSetDialog
+          set={selectedSet}
+          onClose={() => setRemoveOpen(false)}
+          onRemoved={(uninstalled) => {
+            setRemoveOpen(false);
+            if (uninstalled) setSelectedSetUuid(null);
+            refreshSetData();
+            mutateLibraryConfigs();
+          }}
+        />
+      )}
 
       <TestItemModal
         isOpen={isTestModalOpen}
