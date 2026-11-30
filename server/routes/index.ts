@@ -32,6 +32,7 @@ import missingItemsRoutes from './missing-items';
 import myanimelistRoutes from './myanimelist';
 import overlayLibraryConfigsRoutes from './overlayLibraryConfigs';
 import overlayMappingsRoutes from './overlayMappings';
+import overlaySetsRoutes from './overlaySets';
 import overlaySettingsRoutes from './overlaySettings';
 import overlayTemplatesRoutes from './overlayTemplates';
 import overlayTestRoutes from './overlayTest';
@@ -209,6 +210,7 @@ router.use(
   isAuthenticated(),
   overlayLibraryConfigsRoutes
 );
+router.use('/overlay-sets', isAuthenticated(), overlaySetsRoutes);
 router.use('/overlay-settings', isAuthenticated(), overlaySettingsRoutes);
 router.use('/overlay-mappings', isAuthenticated(), overlayMappingsRoutes);
 router.use('/overlay-test', isAuthenticated(), overlayTestRoutes);

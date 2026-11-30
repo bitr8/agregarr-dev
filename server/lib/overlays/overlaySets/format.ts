@@ -127,7 +127,7 @@ function assetFields(templateData: unknown): AssetField[] {
   return fields;
 }
 
-function mapAssetPaths(
+export function mapAssetPaths(
   templateData: unknown,
   convert: (value: string) => string
 ): unknown {

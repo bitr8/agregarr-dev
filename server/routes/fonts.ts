@@ -1,11 +1,8 @@
 import logger from '@server/logger';
 import { fileRouteLimiter } from '@server/middleware/rateLimit';
-import { exec } from 'child_process';
+import { listFcFonts } from '@server/utils/fontFamilies';
 import { Router } from 'express';
 import path from 'path';
-import { promisify } from 'util';
-
-const execAsync = promisify(exec);
 const fontsRoutes = Router();
 
 interface FontInfo {
@@ -20,48 +17,7 @@ interface FontInfo {
  */
 fontsRoutes.get('/', fileRouteLimiter, async (req, res) => {
   try {
-    // Use fc-list to get all available fonts with file paths
-    const { stdout } = await execAsync('fc-list : family file');
-
-    const fontMap = new Map<string, string>();
-
-    // Parse fc-list output to get both family and file path
-    const lines = stdout
-      .trim()
-      .split('\n')
-      .filter((line) => line.trim());
-
-    for (const line of lines) {
-      // fc-list format: "/path/to/font.ttf: Family Name:style=Style"
-      const parts = line.split(':');
-      if (parts.length >= 2) {
-        const filePath = parts[0].trim();
-        let family = parts[1].trim();
-
-        // Clean up family names that have commas (multiple variants)
-        family = family.split(',')[0].trim();
-
-        // Skip emoji and symbol fonts that aren't suitable for text
-        if (
-          family.toLowerCase().includes('emoji') ||
-          family.toLowerCase().includes('symbol') ||
-          family.toLowerCase().includes('noto color')
-        ) {
-          continue;
-        }
-
-        // Include both TTF and OTF fonts for web serving
-        if (filePath.endsWith('.ttf') || filePath.endsWith('.otf')) {
-          // Prioritize system fonts over local fonts for unified behavior
-          if (
-            !fontMap.has(family) ||
-            filePath.startsWith('/usr/share/fonts/')
-          ) {
-            fontMap.set(family, filePath);
-          }
-        }
-      }
-    }
+    const fontMap = await listFcFonts();
 
     // Convert to final format with exact CSS values and font URLs
     const configFontsPath = path.join(process.cwd(), 'config', 'fonts');

@@ -1,4 +1,4 @@
-import { getRepository } from '@server/datasource';
+import dataSource, { getRepository } from '@server/datasource';
 import type {
   ApplicationCondition,
   OverlayTemplateData,
@@ -8,6 +8,19 @@ import { OverlayTemplate } from '@server/entity/OverlayTemplate';
 import type { PosterTemplateData } from '@server/entity/PosterTemplate';
 import { PosterTemplate } from '@server/entity/PosterTemplate';
 import { initializeIconStorage, uploadIcon } from '@server/lib/iconManager';
+import {
+  NOT_OVERLAY_FILE_MESSAGE,
+  SetFormatError,
+} from '@server/lib/overlays/overlaySets/format';
+import {
+  importArchive,
+  inspectArchive,
+  readArchive,
+} from '@server/lib/overlays/overlaySets/import';
+import {
+  MAX_ZIP_ENTRY_BYTES,
+  validateZipEntries,
+} from '@server/lib/overlays/overlaySets/zipLimits';
 import { savePosterFile } from '@server/lib/posterStorage';
 import {
   sanitizeTemplateData,
@@ -24,7 +37,9 @@ import {
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
 import { fileRouteLimiter } from '@server/middleware/rateLimit';
+import { sendSetError } from '@server/routes/overlaySets';
 import { isContainedPath } from '@server/utils/fileSystemHelpers';
+import { getInstalledFontFamilies } from '@server/utils/fontFamilies';
 import {
   collectTemplateAssetPaths,
   importTemplateAssets,
@@ -32,6 +47,7 @@ import {
   sanitizeImportedTags,
 } from '@server/utils/templateAssets';
 import archiver from 'archiver';
+import type { RequestHandler, Response } from 'express';
 import { Router } from 'express';
 import fs from 'fs';
 import multer from 'multer';
@@ -40,40 +56,6 @@ import os from 'os';
 import path from 'path';
 
 const router = Router();
-
-const MAX_ZIP_ENTRIES = 100;
-const MAX_ZIP_EXPANDED_BYTES = 50 * 1024 * 1024;
-const MAX_ZIP_ENTRY_BYTES = 20 * 1024 * 1024;
-const MAX_ZIP_RATIO = 1000;
-
-function validateZipEntries(
-  entries: Record<string, { size: number; compressedSize: number }>
-): void {
-  const keys = Object.keys(entries);
-  if (keys.length > MAX_ZIP_ENTRIES) {
-    throw new Error(`Archive has too many entries (${keys.length})`);
-  }
-  let totalExpanded = 0;
-  for (const name of keys) {
-    const entry = entries[name];
-    if (entry.size > MAX_ZIP_ENTRY_BYTES) {
-      throw new Error(`Entry too large: ${name}`);
-    }
-    if (entry.size > 0 && entry.compressedSize === 0) {
-      throw new Error(`Invalid entry metadata: ${name}`);
-    }
-    if (
-      entry.compressedSize > 0 &&
-      entry.size / entry.compressedSize > MAX_ZIP_RATIO
-    ) {
-      throw new Error(`Suspicious compression ratio: ${name}`);
-    }
-    totalExpanded += entry.size;
-  }
-  if (totalExpanded > MAX_ZIP_EXPANDED_BYTES) {
-    throw new Error(`Archive expanded size exceeds limit`);
-  }
-}
 
 router.use(isAuthenticated());
 
@@ -672,5 +654,78 @@ router.post('/overlay-template', (req, res) => {
     }
   });
 });
+
+// --- POST /api/v1/uploads/overlay-set/inspect and /import ---
+
+const overlaySetUpload = (
+  handle: (
+    file: Buffer,
+    body: Record<string, unknown>,
+    res: Response
+  ) => Promise<unknown>
+): RequestHandler => {
+  return (req, res) => {
+    zipUpload(req, res, async (uploadError) => {
+      if (uploadError) {
+        return res.status(400).json({
+          code: 'NOT_OVERLAY_FILE',
+          error: NOT_OVERLAY_FILE_MESSAGE,
+        });
+      }
+      if (!req.file) {
+        return res.status(400).json({ error: 'ZIP file is required' });
+      }
+      try {
+        await handle(req.file.buffer, req.body ?? {}, res);
+      } catch (error) {
+        if (sendSetError(res, error)) return;
+        logger.error('Overlay set upload failed:', error);
+        return res.status(500).json({ error: 'Failed to process overlay set' });
+      }
+    });
+  };
+};
+
+router.post(
+  '/overlay-set/inspect',
+  fileRouteLimiter,
+  overlaySetUpload(async (file, body, res) => {
+    const archive = await readArchive(file);
+    if (archive.kind === 'template') {
+      return res.status(200).json({ kind: 'template' });
+    }
+    const expectSetUuid =
+      typeof body.expectSetUuid === 'string' && body.expectSetUuid
+        ? body.expectSetUuid
+        : undefined;
+    return res
+      .status(200)
+      .json(
+        await inspectArchive(
+          dataSource,
+          archive,
+          { expectSetUuid },
+          { installedFonts: getInstalledFontFamilies }
+        )
+      );
+  })
+);
+
+router.post(
+  '/overlay-set/import',
+  fileRouteLimiter,
+  overlaySetUpload(async (file, body, res) => {
+    const archive = await readArchive(file);
+    if (archive.kind === 'template') {
+      throw new SetFormatError('NOT_OVERLAY_FILE', NOT_OVERLAY_FILE_MESSAGE);
+    }
+    const result = await importArchive(dataSource, archive, body.choices);
+    logger.info('Imported overlay set', {
+      set: result.set.name,
+      revision: result.set.revision,
+    });
+    return res.status(200).json(result);
+  })
+);
 
 export default router;

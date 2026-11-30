@@ -16853,6 +16853,125 @@ paths:
                     items:
                       $ref: '#/components/schemas/OverlayLibraryProgress'
 
+  /overlay-sets:
+    get:
+      summary: List installed overlay sets
+      description: Lists installed overlay sets with their members and whether each member has been edited since it was installed or exported.
+      tags:
+        - overlays
+      responses:
+        '200':
+          description: Installed sets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sets:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          description: Authentication required
+        '500':
+          description: Failed to list overlay sets
+
+  /overlay-sets/export/prefill:
+    get:
+      summary: Suggested export settings for templates
+      description: Suggests media types, stack order and default state for the chosen templates from the current library configuration, and lists the fonts they use.
+      tags:
+        - overlays
+      parameters:
+        - name: templateIds
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Comma separated template IDs
+        - name: setUuid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Existing set to export a new revision of
+      responses:
+        '200':
+          description: Export suggestions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  templates:
+                    type: array
+                    items:
+                      type: object
+                  fonts:
+                    type: array
+                    items:
+                      type: string
+                  set:
+                    type: object
+        '400':
+          description: templateIds missing or invalid
+        '404':
+          description: Template or set not found
+
+  /overlay-sets/export:
+    post:
+      summary: Export an overlay set
+      description: Builds an .overlayset.zip from the chosen templates. The set revision is recorded only after the download finishes.
+      tags:
+        - overlays
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - members
+              properties:
+                setUuid:
+                  type: string
+                asNew:
+                  type: boolean
+                name:
+                  type: string
+                members:
+                  type: array
+                  description: Stack order, first item on top
+                  items:
+                    type: object
+                    required:
+                      - templateId
+                      - mediaTypes
+                      - defaultEnabled
+                    properties:
+                      templateId:
+                        type: integer
+                      mediaTypes:
+                        type: array
+                        items:
+                          type: string
+                          enum: [movie, show]
+                      defaultEnabled:
+                        type: boolean
+      responses:
+        '200':
+          description: The set archive
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: A template can't be exported
+        '404':
+          description: Template or set not found
+
   /overlay-library-configs/status/outcomes:
     get:
       summary: Get per-item overlay sync outcomes
@@ -18142,6 +18261,74 @@ paths:
           description: Authentication required
         '500':
           description: Failed to import overlay template
+
+  /uploads/overlay-set/inspect:
+    post:
+      summary: Check an overlay set file
+      description: Reads an overlay set ZIP and reports what importing it would do. Writes nothing. A template ZIP returns kind template.
+      tags:
+        - uploads
+      security:
+        - cookieAuth: []
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                expectSetUuid:
+                  type: string
+      responses:
+        '200':
+          description: Inspection result
+        '400':
+          description: Not an overlay file, newer format, or invalid set
+        '409':
+          description: The file is a different set
+        '401':
+          description: Authentication required
+
+  /uploads/overlay-set/import:
+    post:
+      summary: Import an overlay set
+      description: Applies an overlay set ZIP using the choices made after inspecting it. Never changes library configuration.
+      tags:
+        - uploads
+      security:
+        - cookieAuth: []
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+                - choices
+              properties:
+                file:
+                  type: string
+                  format: binary
+                choices:
+                  type: string
+                  description: JSON with skip, replace, copy, allowOlder and expectManifestHash
+      responses:
+        '200':
+          description: Import result
+        '400':
+          description: Invalid file or choices
+        '409':
+          description: The file changed or is an older revision
+        '401':
+          description: Authentication required
 
 security:
   - cookieAuth: []
