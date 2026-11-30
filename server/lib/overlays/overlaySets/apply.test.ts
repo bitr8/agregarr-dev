@@ -1,6 +1,7 @@
 import { MediaItemMetadata } from '@server/entity/MediaItemMetadata';
 import { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
+import { EntityManager } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applySet,
@@ -286,5 +287,97 @@ describe('overlay set apply', () => {
     expect(noLib).toMatchObject({ code: 'LIBRARY_NOT_FOUND', status: 404 });
     const noSet = await applySet('missing', SHOW, both).catch((e) => e);
     expect(noSet).toMatchObject({ code: 'SET_NOT_FOUND', status: 404 });
+  });
+
+  it('keeps tied non-members tied and below the block', async () => {
+    const { a } = await seedSet();
+    const p = await makeTemplate('p');
+    const q = await makeTemplate('q');
+    const r = await makeTemplate('r');
+    await makeConfig(SHOW, {
+      enabledOverlays: [
+        { templateId: p.id, enabled: true, layerOrder: 5 },
+        { templateId: r.id, enabled: true, layerOrder: 9 },
+        { templateId: q.id, enabled: true, layerOrder: 5 },
+      ],
+    });
+    await applySet('set-1', SHOW, both);
+    const byId = new Map(
+      (await readConfig(SHOW))!.enabledOverlays.map((o) => [o.templateId, o])
+    );
+    expect(byId.get(p.id)!.layerOrder).toBe(0);
+    expect(byId.get(q.id)!.layerOrder).toBe(0);
+    expect(byId.get(r.id)!.layerOrder).toBe(1);
+    expect(byId.get(a.id)!.layerOrder).toBe(4);
+  });
+
+  it('collapses duplicate entries to one at the first position, enabled if any was', async () => {
+    const { a, b } = await seedSet();
+    const p = await makeTemplate('p');
+    const q = await makeTemplate('q');
+    await makeConfig(SHOW, {
+      enabledOverlays: [
+        { templateId: p.id, enabled: false, layerOrder: 3 },
+        { templateId: a.id, enabled: false, layerOrder: 8 },
+        { templateId: q.id, enabled: true, layerOrder: 4 },
+        { templateId: p.id, enabled: true, layerOrder: 1 },
+        { templateId: a.id, enabled: true, layerOrder: 2 },
+      ],
+    });
+    const result = await applySet('set-1', SHOW, {
+      disableOthers: true,
+      addTargets: false,
+    });
+    const saved = (await readConfig(SHOW))!.enabledOverlays;
+    expect(saved.map((o) => o.templateId)).toEqual([
+      p.id,
+      a.id,
+      q.id,
+      ...saved.slice(3).map((o) => o.templateId),
+    ]);
+    expect(saved.filter((o) => o.templateId === p.id)).toEqual([
+      { templateId: p.id, enabled: false, layerOrder: 0 },
+    ]);
+    expect(saved.find((o) => o.templateId === a.id)!.enabled).toBe(true);
+    expect(saved.some((o) => o.templateId === b.id)).toBe(true);
+    expect(saved).toHaveLength(5);
+    expect(result.enabled).toBe(2);
+    expect(result.othersTurnedOff).toBe(2);
+  });
+
+  it('a failing estimate fails the apply and writes nothing', async () => {
+    await seedSet();
+    const x = await makeTemplate('x');
+    await makeConfig(SHOW, {
+      enabledOverlays: [{ templateId: x.id, enabled: true, layerOrder: 0 }],
+    });
+    const spy = vi
+      .spyOn(EntityManager.prototype, 'count')
+      .mockRejectedValue(new Error('boom'));
+    await expect(applySet('set-1', SHOW, both)).rejects.toThrow('boom');
+    spy.mockRestore();
+    expect((await readConfig(SHOW))!.enabledOverlays).toHaveLength(1);
+  });
+
+  it('estimates from the effective targets of the real library type', async () => {
+    const set = await makeSet();
+    const t = await makeTemplate('t', ['target:main', 'target:season']);
+    await makeMember(set, t, 0);
+    await makeConfig(MOVIE, { fullSyncTargets: ['main', 'season'] });
+    const meta = db.ds.getRepository(MediaItemMetadata);
+    const row = (key: string, itemType: string) =>
+      meta.save(
+        new MediaItemMetadata({
+          plexItemRatingKey: key,
+          libraryKey: MOVIE,
+          itemType,
+        })
+      );
+    await row('m1', 'movie');
+    await row('m2', 'movie');
+    await row('s1', 'season');
+    await row('s2', 'season');
+    await row('s3', 'season');
+    expect((await previewApply('set-1', MOVIE, both)).estimate).toBe(2);
   });
 });

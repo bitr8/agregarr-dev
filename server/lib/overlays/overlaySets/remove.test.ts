@@ -122,4 +122,62 @@ describe('overlay set removal', () => {
     const err2 = await removeSetFromLibraries('missing', ['1']).catch((e) => e);
     expect(err2).toMatchObject({ code: 'SET_NOT_FOUND' });
   });
+
+  it('keeps tied entries tied when renumbering after a removal', async () => {
+    const set = await makeSet();
+    const a = await makeTemplate('a');
+    await makeMember(set, a, 0);
+    const p = await makeTemplate('p');
+    const q = await makeTemplate('q');
+    const r = await makeTemplate('r');
+    await makeConfig('2', {
+      enabledOverlays: [
+        { templateId: p.id, enabled: true, layerOrder: 20 },
+        { templateId: a.id, enabled: true, layerOrder: 25 },
+        { templateId: q.id, enabled: true, layerOrder: 20 },
+        { templateId: r.id, enabled: true, layerOrder: 40 },
+      ],
+    });
+    await removeSetFromLibraries('set-1', ['2']);
+    expect(
+      (await readConfig('2'))!.enabledOverlays.map((o) => o.layerOrder)
+    ).toEqual([0, 0, 1]);
+  });
+
+  it('uninstall delete takes inactive members too', async () => {
+    const { b } = await seed();
+    await db.ds
+      .getRepository(OverlayTemplate)
+      .update({ id: b.id }, { isActive: false });
+    const result = await uninstallSet('set-1', 'delete');
+    expect(result.deletedTemplates).toBe(3);
+    expect(
+      await db.ds.getRepository(OverlayTemplate).findOneBy({ id: b.id })
+    ).toBeNull();
+    expect(
+      (await readConfig('2'))!.enabledOverlays.some(
+        (o) => o.templateId === b.id
+      )
+    ).toBe(false);
+  });
+
+  it('a preset member aborts the whole uninstall and changes nothing', async () => {
+    const { a } = await seed();
+    const preset = await makeTemplate('preset', [], true);
+    await makeMember(
+      (await db.ds.getRepository(OverlaySet).findOneBy({}))!,
+      preset,
+      5
+    );
+    const before = (await readConfig('2'))!.enabledOverlays;
+
+    const err = await uninstallSet('set-1', 'delete').catch((e) => e);
+    expect(err).toMatchObject({ code: 'PRESET_MEMBER', status: 409 });
+    expect(await db.ds.getRepository(OverlaySet).count()).toBe(1);
+    expect(await db.ds.getRepository(OverlaySetMember).count()).toBe(4);
+    expect(
+      await db.ds.getRepository(OverlayTemplate).findOneBy({ id: a.id })
+    ).not.toBeNull();
+    expect((await readConfig('2'))!.enabledOverlays).toEqual(before);
+  });
 });

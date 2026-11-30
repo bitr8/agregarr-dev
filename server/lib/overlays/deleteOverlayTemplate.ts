@@ -1,6 +1,7 @@
 import { getRepository } from '@server/datasource';
 import { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
+import type { EntityManager } from 'typeorm';
 
 export type DeleteOverlayTemplateResult =
   | { status: 'deleted'; name: string; cleanedLibraryConfigs: number }
@@ -8,12 +9,17 @@ export type DeleteOverlayTemplateResult =
   | { status: 'forbidden' };
 
 export async function deleteOverlayTemplate(
-  templateId: number
+  templateId: number,
+  opts: { manager?: EntityManager; includeInactive?: boolean } = {}
 ): Promise<DeleteOverlayTemplateResult> {
-  const templateRepository = getRepository(OverlayTemplate);
+  const templateRepository = opts.manager
+    ? opts.manager.getRepository(OverlayTemplate)
+    : getRepository(OverlayTemplate);
 
   const template = await templateRepository.findOne({
-    where: { id: templateId, isActive: true },
+    where: opts.includeInactive
+      ? { id: templateId }
+      : { id: templateId, isActive: true },
   });
 
   if (!template) return { status: 'not_found' };
@@ -22,7 +28,9 @@ export async function deleteOverlayTemplate(
   const { name } = template;
   await templateRepository.remove(template);
 
-  const libraryConfigRepository = getRepository(OverlayLibraryConfig);
+  const libraryConfigRepository = opts.manager
+    ? opts.manager.getRepository(OverlayLibraryConfig)
+    : getRepository(OverlayLibraryConfig);
   const allLibraryConfigs = await libraryConfigRepository.find();
 
   let cleanedLibraryConfigs = 0;

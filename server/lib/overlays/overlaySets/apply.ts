@@ -14,7 +14,7 @@ import {
   type OverlayArtworkTarget,
 } from '@server/lib/overlays/overlayTargets';
 import { getSettings } from '@server/lib/settings';
-import { In, IsNull } from 'typeorm';
+import { In, IsNull, type EntityManager } from 'typeorm';
 
 export interface ApplyOptions {
   disableOthers: boolean;
@@ -47,7 +47,8 @@ export interface ApplyResult extends Omit<ApplyPlan, 'estimateItemTypes'> {
 export type OverlaySetApplyErrorCode =
   | 'SET_NOT_FOUND'
   | 'LIBRARY_NOT_FOUND'
-  | 'NO_MATCHING_TEMPLATES';
+  | 'NO_MATCHING_TEMPLATES'
+  | 'PRESET_MEMBER';
 
 export class OverlaySetApplyError extends Error {
   constructor(public readonly code: OverlaySetApplyErrorCode, message: string) {
@@ -56,7 +57,9 @@ export class OverlaySetApplyError extends Error {
   }
 
   get status(): number {
-    return this.code === 'NO_MATCHING_TEMPLATES' ? 409 : 404;
+    return this.code === 'SET_NOT_FOUND' || this.code === 'LIBRARY_NOT_FOUND'
+      ? 404
+      : 409;
   }
 }
 
@@ -64,6 +67,21 @@ export const NO_MATCHING_TEMPLATES_MESSAGE =
   "No libraries match this set's templates.";
 
 const CHILD_TARGETS: ('season' | 'episode')[] = ['season', 'episode'];
+
+export function dedupeOverlays(entries: EnabledOverlay[]): EnabledOverlay[] {
+  const byId = new Map<number, EnabledOverlay>();
+  for (const o of entries) {
+    const seen = byId.get(o.templateId);
+    if (!seen) byId.set(o.templateId, { ...o });
+    else if (o.enabled) seen.enabled = true;
+  }
+  return [...byId.values()];
+}
+
+export function denseRank(values: number[]): Map<number, number> {
+  const distinct = [...new Set(values)].sort((a, b) => a - b);
+  return new Map(distinct.map((v, i) => [v, i]));
+}
 
 export function planApply(
   config: Pick<OverlayLibraryConfig, 'enabledOverlays' | 'fullSyncTargets'>,
@@ -97,14 +115,13 @@ export function planApply(
     );
   }
 
-  const before = config.enabledOverlays.map((o) => ({ ...o }));
+  const rawBefore = config.enabledOverlays.map((o) => ({ ...o }));
+  const before = dedupeOverlays(rawBefore);
   const memberIds = new Set(eligible.map((e) => e.member.templateId as number));
 
-  const others = before
-    .filter((o) => !memberIds.has(o.templateId))
-    .sort((a, b) => a.layerOrder - b.layerOrder);
-  const otherRank = new Map(others.map((o, i) => [o, i]));
-  const blockBase = others.length;
+  const others = before.filter((o) => !memberIds.has(o.templateId));
+  const otherRank = denseRank(others.map((o) => o.layerOrder));
+  const blockBase = otherRank.size;
   const memberOrder = new Map(
     eligible.map((e, i) => [
       e.member.templateId as number,
@@ -117,7 +134,7 @@ export function planApply(
     if (order !== undefined) return { ...o, layerOrder: order };
     return {
       ...o,
-      layerOrder: otherRank.get(o) as number,
+      layerOrder: otherRank.get(o.layerOrder) as number,
       enabled: opts.disableOthers ? false : o.enabled,
     };
   });
@@ -161,15 +178,19 @@ export function planApply(
       : fullSyncTargetsBefore;
 
   const changed =
-    JSON.stringify(before) !== JSON.stringify(after) ||
+    JSON.stringify(rawBefore) !== JSON.stringify(after) ||
     fullSyncTargetsBefore.join() !== fullSyncTargetsAfter.join();
 
   const itemTypes = new Set<string>();
+  const effectiveTargets = normalizeOverlaySyncTargets(
+    fullSyncTargetsAfter,
+    library.type
+  );
   if (changed) {
     for (const m of memberAfter) {
       if (!m.entry.enabled) continue;
       for (const target of getOverlayTargets(m.tags)) {
-        if (!fullSyncTargetsAfter.includes(target)) continue;
+        if (!effectiveTargets.includes(target)) continue;
         itemTypes.add(target === 'main' ? library.type : target);
       }
     }
@@ -186,7 +207,7 @@ export function planApply(
         beforeById.get(o.templateId)?.enabled
     ).length,
     changed,
-    before,
+    before: rawBefore,
     after,
     fullSyncTargetsBefore,
     fullSyncTargetsAfter,
@@ -197,13 +218,18 @@ export function planApply(
 
 interface Loaded {
   config: OverlayLibraryConfig;
+  isNew: boolean;
   members: OverlaySetMember[];
   templates: OverlayTemplate[];
   library: ApplyLibrary;
 }
 
-async function load(uuid: string, libraryId: string): Promise<Loaded> {
-  const set = await getRepository(OverlaySet).findOne({ where: { uuid } });
+async function load(
+  manager: EntityManager,
+  uuid: string,
+  libraryId: string
+): Promise<Loaded> {
+  const set = await manager.findOne(OverlaySet, { where: { uuid } });
   if (!set) {
     throw new OverlaySetApplyError('SET_NOT_FOUND', 'Overlay set not found');
   }
@@ -218,7 +244,7 @@ async function load(uuid: string, libraryId: string): Promise<Loaded> {
     type: found.type,
   };
 
-  const members = await getRepository(OverlaySetMember).find({
+  const members = await manager.find(OverlaySetMember, {
     where: { setId: set.id },
     order: { stackOrder: 'ASC', id: 'ASC' },
   });
@@ -227,15 +253,16 @@ async function load(uuid: string, libraryId: string): Promise<Loaded> {
     .filter((id): id is number => id !== null);
   const templates =
     templateIds.length > 0
-      ? await getRepository(OverlayTemplate).find({
+      ? await manager.find(OverlayTemplate, {
           where: { id: In(templateIds), isActive: true },
         })
       : [];
 
+  const existing = await manager.findOne(OverlayLibraryConfig, {
+    where: { libraryId },
+  });
   const config =
-    (await getRepository(OverlayLibraryConfig).findOne({
-      where: { libraryId },
-    })) ??
+    existing ??
     new OverlayLibraryConfig({
       libraryId,
       libraryName: library.name,
@@ -250,51 +277,66 @@ async function load(uuid: string, libraryId: string): Promise<Loaded> {
       useLatestSeasonDate: true,
     });
 
-  return { config, members, templates, library };
+  return { config, isNew: !existing, members, templates, library };
 }
 
 async function estimateItems(
+  manager: EntityManager,
   libraryId: string,
   itemTypes: string[]
 ): Promise<number> {
   if (itemTypes.length === 0) return 0;
-  const repo = getRepository(MediaItemMetadata);
-  const typed = await repo.count({
+  const typed = await manager.count(MediaItemMetadata, {
     where: { libraryKey: libraryId, itemType: In(itemTypes) },
   });
   const untyped = itemTypes.some((t) => t === 'movie' || t === 'show')
-    ? await repo.count({
+    ? await manager.count(MediaItemMetadata, {
         where: { libraryKey: libraryId, itemType: IsNull() },
       })
     : 0;
   return typed + untyped;
 }
 
-async function run(
+function run(
   uuid: string,
   libraryId: string,
   opts: ApplyOptions,
   save: boolean
 ): Promise<ApplyResult> {
-  const { config, members, templates, library } = await load(uuid, libraryId);
-  const { estimateItemTypes, ...plan } = planApply(
-    config,
-    members,
-    templates,
-    library,
-    opts
-  );
+  return getRepository(OverlaySet).manager.transaction(async (manager) => {
+    const { config, isNew, members, templates, library } = await load(
+      manager,
+      uuid,
+      libraryId
+    );
+    const { estimateItemTypes, ...plan } = planApply(
+      config,
+      members,
+      templates,
+      library,
+      opts
+    );
+    const estimate = await estimateItems(manager, libraryId, estimateItemTypes);
 
-  if (save && plan.changed) {
-    config.enabledOverlays = plan.after;
-    config.fullSyncTargets = plan.fullSyncTargetsAfter;
-    await getRepository(OverlayLibraryConfig).save(config);
-  }
+    if (save && plan.changed) {
+      if (isNew) {
+        config.enabledOverlays = plan.after;
+        config.fullSyncTargets = plan.fullSyncTargetsAfter;
+        await manager.save(config);
+      } else {
+        await manager.update(
+          OverlayLibraryConfig,
+          { libraryId },
+          {
+            enabledOverlays: plan.after,
+            fullSyncTargets: plan.fullSyncTargetsAfter,
+          }
+        );
+      }
+    }
 
-  return {
-    ...plan,
-    estimate: await estimateItems(libraryId, estimateItemTypes),
-  };
+    return { ...plan, estimate };
+  });
 }
 
 export const previewApply = (
