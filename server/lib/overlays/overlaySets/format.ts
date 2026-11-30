@@ -1,4 +1,7 @@
-import type { OverlayTemplate } from '@server/entity/OverlayTemplate';
+import type {
+  OverlayTemplate,
+  OverlayTemplateType,
+} from '@server/entity/OverlayTemplate';
 import { extractRankCollectionIds } from '@server/lib/overlays/collectionRank';
 import { hasEffectiveCondition } from '@server/lib/overlays/conditionEvaluator';
 import { createHash } from 'crypto';
@@ -67,6 +70,16 @@ export const MAX_TAG_LENGTH = 100;
 export const MAX_ELEMENTS = 500;
 export const MAX_MAPPINGS = 1000;
 export const MAX_NAME_LENGTH = 200;
+export const MAX_CONDITION_SECTIONS = 50;
+export const MAX_CONDITION_RULES = 100;
+
+const TEMPLATE_TYPES: readonly OverlayTemplateType[] = [
+  'rating',
+  'metadata',
+  'technical',
+  'status',
+  'generic',
+];
 
 const USER_ICON_URL =
   /^\/api\/v1\/posters\/icons\/user\/set-([0-9a-f]{16}\.[a-z0-9]+)$/;
@@ -228,6 +241,41 @@ const text = (v: unknown, min: number, max: number): v is string =>
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
+function validateCondition(condition: unknown, at: string) {
+  if (!isObject(condition)) throw invalid(`${at} must be an object`);
+  const { sections } = condition;
+  if (!Array.isArray(sections)) {
+    throw invalid(`${at}.sections must be a list`);
+  }
+  if (sections.length > MAX_CONDITION_SECTIONS) {
+    throw invalid(`${at}.sections has more than ${MAX_CONDITION_SECTIONS}`);
+  }
+  const operatorOk = (v: unknown) => v == null || v === 'and' || v === 'or';
+  sections.forEach((section, i) => {
+    const sat = `${at}.sections[${i}]`;
+    if (!isObject(section)) throw invalid(`${sat} must be an object`);
+    if (!operatorOk(section.sectionOperator)) {
+      throw invalid(`${sat}.sectionOperator must be and or or`);
+    }
+    if (!Array.isArray(section.rules)) {
+      throw invalid(`${sat}.rules must be a list`);
+    }
+    if (section.rules.length > MAX_CONDITION_RULES) {
+      throw invalid(`${sat}.rules has more than ${MAX_CONDITION_RULES}`);
+    }
+    section.rules.forEach((rule, j) => {
+      const rat = `${sat}.rules[${j}]`;
+      if (!isObject(rule)) throw invalid(`${rat} must be an object`);
+      if (typeof rule.field !== 'string' || typeof rule.operator !== 'string') {
+        throw invalid(`${rat} needs a field and an operator`);
+      }
+      if (!operatorOk(rule.ruleOperator)) {
+        throw invalid(`${rat}.ruleOperator must be and or or`);
+      }
+    });
+  });
+}
+
 function validateElements(templateData: Record<string, unknown>, at: string) {
   if (!isFiniteNum(templateData.width) || !isFiniteNum(templateData.height)) {
     throw invalid(`${at}.templateData width and height must be numbers`);
@@ -250,17 +298,8 @@ function validateElements(templateData: Record<string, unknown>, at: string) {
       if (!isFiniteNum(el[dim]))
         throw invalid(`${eat}.${dim} must be a number`);
     }
-    if (el.condition != null) {
-      if (!isObject(el.condition)) {
-        throw invalid(`${eat}.condition must be an object`);
-      }
-      if (
-        el.condition.sections != null &&
-        !Array.isArray(el.condition.sections)
-      ) {
-        throw invalid(`${eat}.condition.sections must be a list`);
-      }
-    }
+    if (el.condition != null)
+      validateCondition(el.condition, `${eat}.condition`);
     if (
       el.type === 'variable' &&
       !hasEffectiveCondition(el.condition as never)
@@ -330,7 +369,12 @@ function validateTemplate(
   if (raw.description != null && typeof raw.description !== 'string') {
     throw invalid(`${at}.description must be text`);
   }
-  if (typeof raw.type !== 'string') throw invalid(`${at}.type must be text`);
+  if (
+    typeof raw.type !== 'string' ||
+    !TEMPLATE_TYPES.includes(raw.type as OverlayTemplateType)
+  ) {
+    throw invalid(`${at}.type is not a known template type`);
+  }
   if (
     !Array.isArray(raw.tags) ||
     raw.tags.length > MAX_TAGS ||
@@ -343,8 +387,8 @@ function validateTemplate(
   if (!isObject(raw.templateData)) {
     throw invalid(`${at}.templateData must be an object`);
   }
-  if (raw.applicationCondition != null && !isObject(raw.applicationCondition)) {
-    throw invalid(`${at}.applicationCondition must be an object or null`);
+  if (raw.applicationCondition != null) {
+    validateCondition(raw.applicationCondition, `${at}.applicationCondition`);
   }
   const placement = raw.placement;
   if (!isObject(placement)) throw invalid(`${at}.placement must be an object`);
@@ -374,7 +418,7 @@ function validateTemplate(
     tags: [...(raw.tags as string[])],
     templateData: clone(raw.templateData),
     applicationCondition: raw.applicationCondition
-      ? clone(raw.applicationCondition)
+      ? clone(raw.applicationCondition as Record<string, unknown>)
       : null,
     placement: {
       mediaTypes: [...(placement.mediaTypes as SetMediaType[])],

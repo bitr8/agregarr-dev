@@ -389,6 +389,70 @@ describe('validateManifest', () => {
     expect(out.set.uuid).toBe('3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b');
   });
 
+  it('only accepts known template types', () => {
+    expect(
+      invalid(manifest({ templates: [entry({ type: 'bogus' })] }))
+    ).toMatch(/type/);
+    for (const type of [
+      'rating',
+      'metadata',
+      'technical',
+      'status',
+      'generic',
+    ]) {
+      expect(() =>
+        validateManifest(manifest({ templates: [entry({ type })] }), names)
+      ).not.toThrow();
+    }
+  });
+
+  it('checks the shape of application and element conditions', () => {
+    const rule = { field: 'a', operator: 'eq', value: 1 };
+    const withApp = (applicationCondition: unknown) =>
+      manifest({ templates: [entry({ applicationCondition })] });
+    const withElement = (condition: unknown) => {
+      const e = entry();
+      e.templateData.elements[0].condition = condition;
+      e.contentHash = payloadHash(e);
+      return manifest({ templates: [e] });
+    };
+    const bad: unknown[] = [
+      {},
+      { sections: 'x' },
+      { sections: [3] },
+      { sections: [{}] },
+      { sections: [{ rules: [{ operator: 'eq' }] }] },
+      { sections: [{ rules: [{ field: 'a' }] }] },
+      { sections: [{ rules: [3] }] },
+      { sections: [{ sectionOperator: 'xor', rules: [rule] }] },
+      { sections: [{ rules: [{ ...rule, ruleOperator: 'xor' }] }] },
+      { sections: Array.from({ length: 51 }, () => ({ rules: [] })) },
+      { sections: [{ rules: Array.from({ length: 101 }, () => rule) }] },
+    ];
+    for (const condition of bad) {
+      expect(invalid(withApp(condition))).toMatch(/applicationCondition/);
+      expect(invalid(withElement(condition))).toMatch(/condition/);
+    }
+    const good = [
+      { sections: [] },
+      { sections: [{ rules: [rule] }] },
+      {
+        sections: [
+          { rules: [rule, { ...rule, ruleOperator: 'or' }] },
+          { sectionOperator: 'and', rules: [{ field: 'b', operator: 'gt' }] },
+        ],
+      },
+      { sections: Array.from({ length: 50 }, () => ({ rules: [] })) },
+      { sections: [{ rules: Array.from({ length: 100 }, () => rule) }] },
+    ];
+    for (const condition of good) {
+      expect(() => validateManifest(withApp(condition), names)).not.toThrow();
+      expect(() =>
+        validateManifest(withElement(condition), names)
+      ).not.toThrow();
+    }
+  });
+
   it('checks element structure', () => {
     const bad = (mut: (td: any) => void) => {
       const e = entry();

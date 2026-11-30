@@ -19,6 +19,7 @@ import {
 } from '@server/lib/overlays/overlaySets/import';
 import {
   MAX_ZIP_ENTRY_BYTES,
+  MAX_ZIP_UPLOAD_BYTES,
   validateZipEntries,
 } from '@server/lib/overlays/overlaySets/zipLimits';
 import { savePosterFile } from '@server/lib/posterStorage';
@@ -90,7 +91,7 @@ const iconUpload = multer({
 
 const zipUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 50 * 1024 * 1024 },
+  limits: { fileSize: MAX_ZIP_UPLOAD_BYTES },
   fileFilter: (_req, file, cb) => {
     if (
       file.mimetype === 'application/zip' ||

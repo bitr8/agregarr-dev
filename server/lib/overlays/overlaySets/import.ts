@@ -82,7 +82,12 @@ export async function readArchive(buffer: Buffer): Promise<ParsedArchive> {
       throw NOT_OVERLAY();
     }
 
-    const setJson = await zip.entryData('set.json');
+    let setJson: Buffer;
+    try {
+      setJson = await zip.entryData('set.json');
+    } catch {
+      throw NOT_OVERLAY();
+    }
     if (setJson.length > MAX_ZIP_ENTRY_BYTES) {
       throw new SetFormatError('INVALID_SET', 'set.json is too large');
     }
@@ -90,7 +95,15 @@ export async function readArchive(buffer: Buffer): Promise<ParsedArchive> {
 
     const assets = new Map<string, Buffer>();
     for (const asset of manifest.assets) {
-      const bytes = await zip.entryData(asset.file);
+      let bytes: Buffer;
+      try {
+        bytes = await zip.entryData(asset.file);
+      } catch {
+        throw new SetFormatError(
+          'INVALID_SET',
+          `${asset.file} is damaged and can't be read.`
+        );
+      }
       const base = asset.file.slice('assets/'.length);
       if (
         bytes.length > MAX_ZIP_ENTRY_BYTES ||
@@ -137,6 +150,7 @@ interface PlannedRow {
   member: OverlaySetMember | null;
   live: OverlayTemplate | null;
   status: Exclude<RowStatus, 'retired'>;
+  noop?: boolean;
 }
 
 interface Plan {
@@ -145,7 +159,11 @@ interface Plan {
   retired: { member: OverlaySetMember; name: string }[];
 }
 
-async function plan(em: EntityManager, manifest: SetManifest): Promise<Plan> {
+async function plan(
+  em: EntityManager,
+  manifest: SetManifest,
+  manifestHash: string
+): Promise<Plan> {
   const set = await em
     .getRepository(OverlaySet)
     .findOne({ where: { uuid: manifest.set.uuid } });
@@ -154,6 +172,10 @@ async function plan(em: EntityManager, manifest: SetManifest): Promise<Plan> {
         where: { setId: set.id },
       })
     : [];
+  const sameFile =
+    !!set &&
+    set.revision === manifest.set.revision &&
+    set.manifestHash === manifestHash;
   const byKey = new Map(members.map((m) => [m.memberKey, m]));
   const templates = em.getRepository(OverlayTemplate);
 
@@ -168,6 +190,7 @@ async function plan(em: EntityManager, manifest: SetManifest): Promise<Plan> {
         : null;
     let status: PlannedRow['status'];
     if (!member || !live) status = 'new';
+    else if (sameFile) status = 'unchanged';
     else {
       const liveHash = hashTemplateRow(live);
       if (liveHash === entry.contentHash) status = 'unchanged';
@@ -176,7 +199,13 @@ async function plan(em: EntityManager, manifest: SetManifest): Promise<Plan> {
         status = 'unchanged';
       } else status = 'edited';
     }
-    rows.push({ entry, member, live, status });
+    rows.push({
+      entry,
+      member,
+      live,
+      status,
+      noop: sameFile && status === 'unchanged',
+    });
   }
 
   const inFile = new Set(manifest.templates.map((t) => t.key));
@@ -255,7 +284,7 @@ export async function inspectArchive(
     );
   }
 
-  const planned = await plan(ds.manager, manifest);
+  const planned = await plan(ds.manager, manifest, archive.manifestHash);
   const rows: InspectRow[] = planned.rows.map((r) => ({
     key: r.entry.key,
     name: r.entry.name,
@@ -412,10 +441,29 @@ function validateChoices(
   }
 }
 
+export interface ImportDeps {
+  beforeTransaction?: () => Promise<void>;
+}
+
+function assertDirection(
+  set: OverlaySet | null,
+  manifest: SetManifest,
+  choices: ImportChoices
+) {
+  if (directionOf(set, manifest) === 'older' && !choices.allowOlder) {
+    throw new SetRequestError(
+      409,
+      `This is revision ${manifest.set.revision} of ${manifest.set.name}. You have revision ${set?.revision}.`,
+      'OLDER_REVISION'
+    );
+  }
+}
+
 export async function importArchive(
   ds: DataSource,
   archive: Extract<ParsedArchive, { kind: 'set' }>,
-  rawChoices: unknown
+  rawChoices: unknown,
+  deps: ImportDeps = {}
 ): Promise<ImportResult> {
   const choices = parseChoices(rawChoices);
   const { manifest } = archive;
@@ -427,14 +475,8 @@ export async function importArchive(
     );
   }
 
-  const pre = await plan(ds.manager, manifest);
-  if (directionOf(pre.set, manifest) === 'older' && !choices.allowOlder) {
-    throw new SetRequestError(
-      409,
-      `This is revision ${manifest.set.revision} of ${manifest.set.name}. You have revision ${pre.set?.revision}.`,
-      'OLDER_REVISION'
-    );
-  }
+  const pre = await plan(ds.manager, manifest, archive.manifestHash);
+  assertDirection(pre.set, manifest, choices);
   validateChoices(choices, pre, manifest);
 
   const storedUrls = new Map<string, string>();
@@ -446,8 +488,12 @@ export async function importArchive(
     storedUrls.set(base, url);
   }
 
+  await deps.beforeTransaction?.();
+
   return ds.transaction(async (em) => {
-    const planned = await plan(em, manifest);
+    const planned = await plan(em, manifest, archive.manifestHash);
+    assertDirection(planned.set, manifest, choices);
+    validateChoices(choices, planned, manifest);
     const templates = em.getRepository(OverlayTemplate);
     const members = em.getRepository(OverlaySetMember);
     const sets = em.getRepository(OverlaySet);
@@ -508,6 +554,17 @@ export async function importArchive(
       let resultName = live?.name ?? entry.name;
       let resultId = live?.id ?? null;
       let setBase = false;
+      let copyReported = false;
+
+      if (r.noop && live) {
+        results.push({
+          key: entry.key,
+          name: live.name,
+          templateId: live.id,
+          outcome: 'unchanged',
+        });
+        continue;
+      }
 
       if (r.status === 'new') {
         if (skipped) {
@@ -552,19 +609,29 @@ export async function importArchive(
         outcome = 'replaced';
         setBase = true;
       } else if (copy) {
-        const row = new OverlayTemplate({
-          name: await uniqueName(
-            `${entry.name} (set r${manifest.set.revision})`
-          ),
-          description: entry.description,
-          isDefault: false,
-          isActive: true,
+        const copyName = `${entry.name} (set r${manifest.set.revision})`;
+        const existing = await templates.findOne({
+          where: { name: copyName, isActive: true },
         });
-        fill(row, entry);
-        const saved = await templates.save(row);
-        outcome = 'copied';
-        resultName = saved.name;
-        resultId = saved.id;
+        if (existing && hashTemplateRow(existing) === entry.contentHash) {
+          outcome = 'unchanged';
+          resultName = existing.name;
+          resultId = existing.id;
+          copyReported = true;
+        } else {
+          const row = new OverlayTemplate({
+            name: await uniqueName(copyName),
+            description: entry.description,
+            isDefault: false,
+            isActive: true,
+          });
+          fill(row, entry);
+          const saved = await templates.save(row);
+          outcome = 'copied';
+          resultName = saved.name;
+          resultId = saved.id;
+          copyReported = true;
+        }
       } else outcome = 'kept';
 
       const member =
@@ -576,7 +643,7 @@ export async function importArchive(
         });
       if (live) {
         member.templateId = live.id;
-        if (outcome !== 'copied') {
+        if (!copyReported) {
           resultName = live.name;
           resultId = live.id;
         }

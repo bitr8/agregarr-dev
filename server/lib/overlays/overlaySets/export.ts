@@ -24,11 +24,16 @@ import {
   MAX_ZIP_ENTRIES,
   MAX_ZIP_ENTRY_BYTES,
   MAX_ZIP_EXPANDED_BYTES,
+  MAX_ZIP_RATIO,
+  MAX_ZIP_UPLOAD_BYTES,
+  validateZipEntries,
 } from '@server/lib/overlays/overlaySets/zipLimits';
 import { getOverlayTargets } from '@server/lib/overlays/overlayTargets';
 import archiver from 'archiver';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
+import StreamZip from 'node-stream-zip';
+import os from 'os';
 import path from 'path';
 import { PassThrough } from 'stream';
 import type { DataSource } from 'typeorm';
@@ -49,6 +54,7 @@ export interface ExportRequest {
 export interface ExportDeps {
   collectionName?: (ref: string) => string | undefined;
   now?: () => Date;
+  limits?: { maxZipBytes?: number; maxRatio?: number };
 }
 
 export interface ExportResult {
@@ -173,6 +179,44 @@ interface PlannedMember {
   template: OverlayTemplate;
   key: string;
   stackOrder: number;
+  baseHash: string;
+}
+
+async function assertImportable(
+  zip: Buffer,
+  limits: NonNullable<ExportDeps['limits']>
+) {
+  const maxBytes = limits.maxZipBytes ?? MAX_ZIP_UPLOAD_BYTES;
+  if (zip.length > maxBytes) {
+    throw new SetRequestError(
+      400,
+      'This set is too large to export: the file would be bigger than Agregarr accepts on import.'
+    );
+  }
+  const tempPath = path.join(
+    os.tmpdir(),
+    `agregarr-overlay-export-${Date.now()}-${Math.random()
+      .toString(36)
+      .substring(7)}.zip`
+  );
+  await fs.promises.writeFile(tempPath, zip);
+  const reader = new StreamZip.async({ file: tempPath });
+  try {
+    validateZipEntries(
+      await reader.entries(),
+      limits.maxRatio ?? MAX_ZIP_RATIO
+    );
+  } catch (error) {
+    throw new SetRequestError(
+      400,
+      `This set can't be exported: the file wouldn't pass import checks (${
+        error instanceof Error ? error.message : 'invalid archive'
+      }).`
+    );
+  } finally {
+    await reader.close().catch(() => undefined);
+    await fs.promises.unlink(tempPath).catch(() => undefined);
+  }
 }
 
 async function buildZip(
@@ -256,7 +300,13 @@ export async function buildExport(
     }
     if (usedKeys.has(key)) throw new SetRequestError(400, 'Duplicate key');
     usedKeys.add(key);
-    planned.push({ input, template, key, stackOrder: index });
+    planned.push({
+      input,
+      template,
+      key,
+      stackOrder: index,
+      baseHash: hashTemplateRow(template),
+    });
   }
 
   const assetBytes = new Map<string, Buffer>();
@@ -397,6 +447,7 @@ export async function buildExport(
   }
 
   const zip = await buildZip(setJson, assetBytes);
+  await assertImportable(zip, deps.limits ?? {});
   const manifestHash = `sha256:${sha256Hex(setJson)}`;
 
   const commit = () =>
@@ -411,11 +462,12 @@ export async function buildExport(
         where: planned.map((m) => ({ templateId: m.template.id })),
       });
       const foreign = holders.filter((h) => h.setId !== row?.id);
-      const released = foreign.filter((h) => h.retired);
-      if (released.length) await members.remove(released);
       const blocked = new Set(
         foreign.filter((h) => !h.retired).map((h) => h.templateId)
       );
+      if (!row && blocked.size > 0) return;
+      const released = foreign.filter((h) => h.retired);
+      if (released.length) await members.remove(released);
       const writable = planned.filter((m) => !blocked.has(m.template.id));
       if (!row && writable.length === 0) return;
 
@@ -450,7 +502,7 @@ export async function buildExport(
             revisionAdded: revision,
           });
         member.templateId = live.id;
-        member.basePayloadHash = hashTemplateRow(live);
+        member.basePayloadHash = m.baseHash;
         member.stackOrder = m.stackOrder;
         member.setMediaTypes(m.input.mediaTypes);
         member.defaultEnabled = m.input.defaultEnabled;

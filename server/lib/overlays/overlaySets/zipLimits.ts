@@ -2,9 +2,11 @@ export const MAX_ZIP_ENTRIES = 100;
 export const MAX_ZIP_EXPANDED_BYTES = 50 * 1024 * 1024;
 export const MAX_ZIP_ENTRY_BYTES = 20 * 1024 * 1024;
 export const MAX_ZIP_RATIO = 1000;
+export const MAX_ZIP_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export function validateZipEntries(
-  entries: Record<string, { size: number; compressedSize: number }>
+  entries: Record<string, { size: number; compressedSize: number }>,
+  maxRatio = MAX_ZIP_RATIO
 ): void {
   const keys = Object.keys(entries);
   if (keys.length > MAX_ZIP_ENTRIES) {
@@ -21,7 +23,7 @@ export function validateZipEntries(
     }
     if (
       entry.compressedSize > 0 &&
-      entry.size / entry.compressedSize > MAX_ZIP_RATIO
+      entry.size / entry.compressedSize > maxRatio
     ) {
       throw new Error(`Suspicious compression ratio: ${name}`);
     }

@@ -421,6 +421,73 @@ describe('overlay set export and import', () => {
       expect(await ds.getRepository(OverlaySet).count()).toBe(1);
     });
 
+    it('as new is all or nothing: one template held by another set means the file is new and nothing is recorded', async () => {
+      const { uuid } = await installFirst();
+      const a = await memberOf(uuid, 'a');
+      const free = await addTemplate(ds, 'Free', tileData('#777777'));
+      const out = await buildExport(ds, {
+        setUuid: uuid,
+        asNew: true,
+        name: 'Mixed',
+        members: [member(a.templateId as number), member(free.id)],
+      });
+      await out.commit();
+      const archive = await open(out.zip);
+      expect(archive.manifest.set.uuid).not.toBe(uuid);
+      expect(archive.manifest.set.revision).toBe(1);
+      expect(archive.manifest.templates).toHaveLength(2);
+      expect(await ds.getRepository(OverlaySet).count()).toBe(1);
+      expect(await ds.getRepository(OverlaySetMember).count()).toBe(3);
+      expect((await memberOf(uuid, 'a')).templateId).toBe(a.templateId);
+    });
+
+    it('baselines members from the content that went into the file, not a reload at commit', async () => {
+      const t = await addTemplate(ds, 'Solo', tileData('#999999'));
+      const out = await buildExport(ds, {
+        name: 'Pending',
+        members: [member(t.id)],
+      });
+      const row = await ds
+        .getRepository(OverlayTemplate)
+        .findOneByOrFail({ id: t.id });
+      row.templateData = JSON.stringify(tileData('#abcdef'));
+      await ds.getRepository(OverlayTemplate).save(row);
+      await out.commit();
+      const [set] = await listSets(ds);
+      expect(set.members[0].edited).toBe(true);
+      const archive = await open(out.zip);
+      expect(
+        (await memberOf(archive.manifest.set.uuid, 'solo')).basePayloadHash
+      ).toBe(hashTemplateRow(t));
+    });
+
+    it('stores the manifest hash of the exported file on the set', async () => {
+      const t = await addTemplate(ds, 'Solo', tileData('#999999'));
+      const out = await buildExport(ds, {
+        name: 'Hashed',
+        members: [member(t.id)],
+      });
+      await out.commit();
+      const archive = await open(out.zip);
+      const set = await ds
+        .getRepository(OverlaySet)
+        .findOneByOrFail({ uuid: archive.manifest.set.uuid });
+      expect(set.manifestHash).toBe(archive.manifestHash);
+    });
+
+    it('refuses a file bigger than the upload limit or beyond the import ratio, and records nothing', async () => {
+      const t = await addTemplate(ds, 'Solo', tileData('#999999'));
+      const body = { name: 'Big', members: [member(t.id)] };
+      await expect(
+        buildExport(ds, body, { limits: { maxZipBytes: 10 } })
+      ).rejects.toMatchObject({ status: 400, message: /too large/ });
+      await expect(
+        buildExport(ds, body, { limits: { maxRatio: 1 } })
+      ).rejects.toMatchObject({ status: 400, message: /import checks/ });
+      expect(await ds.getRepository(OverlaySet).count()).toBe(0);
+      await expect(buildExport(ds, body)).resolves.toBeDefined();
+    });
+
     it('builds member keys: strips the set prefix, slugs, de-duplicates', () => {
       const taken = new Set<string>(['badge']);
       expect(memberKeyFor('Lounge · Badge', 'Lounge', taken)).toBe('badge-2');
@@ -595,6 +662,102 @@ describe('overlay set export and import', () => {
         filesBefore.map((f) => fs.statSync(path.join(iconsDir, f)).mtimeMs)
       ).toEqual(mtimes);
       expect(await templateCount()).toBe(2);
+    });
+
+    describe('same revision, same file', () => {
+      const exportWithLegacyIcon = async () => {
+        const iconPath = writeLegacyIcon(
+          iconsDir,
+          'own-a.svg',
+          svgBytes('#0a0a0a')
+        );
+        const a = await addTemplate(
+          ds,
+          'Own · A',
+          tileData('#123456', [svgElement(iconPath)])
+        );
+        const b = await addTemplate(ds, 'Own · B', tileData('#654321'));
+        const out = await buildExport(ds, {
+          name: 'Own',
+          members: [a, b].map((t) => ({
+            templateId: t.id,
+            mediaTypes: ['movie' as const],
+            defaultEnabled: true,
+          })),
+        });
+        await out.commit();
+        return out.zip;
+      };
+
+      it('importing your own exported file changes nothing', async () => {
+        const zip = await exportWithLegacyIcon();
+        const before = await ds
+          .getRepository(OverlayTemplate)
+          .find({ order: { id: 'ASC' } });
+        const members = await ds.getRepository(OverlaySetMember).find();
+        const seen = await inspect(zip);
+        expect(seen.direction).toBe('same');
+        expect(seen.rows.map((r) => r.status)).toEqual([
+          'unchanged',
+          'unchanged',
+        ]);
+        const result = await importZip(zip);
+        expect(result.rows.map((r) => r.outcome)).toEqual([
+          'unchanged',
+          'unchanged',
+        ]);
+        expect(
+          await ds.getRepository(OverlayTemplate).find({ order: { id: 'ASC' } })
+        ).toEqual(before);
+        expect(await ds.getRepository(OverlaySetMember).find()).toEqual(
+          members
+        );
+      });
+
+      it('leaves an edited template edited and untouched', async () => {
+        const zip = await exportWithLegacyIcon();
+        const a = await ds
+          .getRepository(OverlayTemplate)
+          .findOneByOrFail({ name: 'Own · A' });
+        a.templateData = JSON.stringify(tileData('#fedcba'));
+        await ds.getRepository(OverlayTemplate).save(a);
+        const before = await ds
+          .getRepository(OverlayTemplate)
+          .find({ order: { id: 'ASC' } });
+        const members = await ds.getRepository(OverlaySetMember).find();
+        const result = await importZip(zip);
+        expect(result.rows.map((r) => r.outcome)).toEqual([
+          'unchanged',
+          'unchanged',
+        ]);
+        expect(
+          await ds.getRepository(OverlayTemplate).find({ order: { id: 'ASC' } })
+        ).toEqual(before);
+        expect(await ds.getRepository(OverlaySetMember).find()).toEqual(
+          members
+        );
+      });
+
+      it('still brings back a template you deleted, without touching the others', async () => {
+        const zip = await exportWithLegacyIcon();
+        const b = await ds
+          .getRepository(OverlayTemplate)
+          .findOneByOrFail({ name: 'Own · B' });
+        await ds.getRepository(OverlayTemplate).delete({ id: b.id });
+        const a = await ds
+          .getRepository(OverlayTemplate)
+          .findOneByOrFail({ name: 'Own · A' });
+        const seen = await inspect(zip);
+        expect(seen.rows.map((r) => r.status)).toEqual(['unchanged', 'new']);
+        const result = await importZip(zip);
+        expect(result.rows.map((r) => r.outcome)).toEqual([
+          'unchanged',
+          'created',
+        ]);
+        expect(
+          await ds.getRepository(OverlayTemplate).findOneByOrFail({ id: a.id })
+        ).toEqual(a);
+      });
     });
 
     it('a newer file with one changed member updates only that one, in place', async () => {
@@ -934,6 +1097,106 @@ describe('overlay set export and import', () => {
       expect(await ds.getRepository(OverlaySet).count()).toBe(0);
     });
 
+    it('copying an edited template twice at the same revision makes one copy', async () => {
+      const { uuid } = await installFirst();
+      const a = await memberOf(uuid, 'a');
+      const row = await ds
+        .getRepository(OverlayTemplate)
+        .findOneByOrFail({ id: a.templateId as number });
+      row.templateData = JSON.stringify(tileData('#fedcba'));
+      await ds.getRepository(OverlayTemplate).save(row);
+      const templates = [
+        { key: 'a', name: 'Alpha', fill: '#aaaaaa' },
+        { key: 'b', name: 'Bravo', fill: '#222222' },
+        { key: 'c', name: 'Charlie', fill: '#333333' },
+      ];
+      const first = await importZip(
+        await setFile({ uuid, revision: 2, templates }),
+        { copy: ['a'] }
+      );
+      expect(rowOf(first, 'a').outcome).toBe('copied');
+      const second = await importZip(
+        await setFile({
+          uuid,
+          revision: 2,
+          templates: [
+            ...templates,
+            { key: 'd', name: 'Delta', fill: '#444444' },
+          ],
+        }),
+        { copy: ['a'] }
+      );
+      expect(rowOf(second, 'a').outcome).toBe('unchanged');
+      expect(rowOf(second, 'a').name).toBe('Alpha (set r2)');
+      const copies = await ds
+        .getRepository(OverlayTemplate)
+        .find({ where: { isActive: true } });
+      expect(
+        copies.filter((t) => t.name.startsWith('Alpha (set'))
+      ).toHaveLength(1);
+    });
+
+    it('rechecks direction inside the transaction', async () => {
+      const { uuid } = await installFirst();
+      const before = await ds
+        .getRepository(OverlayTemplate)
+        .find({ order: { id: 'ASC' } });
+      const archive = await open(
+        await setFile({
+          uuid,
+          revision: 2,
+          templates: [{ key: 'a', name: 'Alpha', fill: '#abcabc' }],
+        })
+      );
+      await expect(
+        importArchive(ds, archive, choicesFor(archive), {
+          beforeTransaction: async () => {
+            await ds
+              .getRepository(OverlaySet)
+              .update({ uuid }, { revision: 5 });
+          },
+        })
+      ).rejects.toMatchObject({ status: 409, code: 'OLDER_REVISION' });
+      expect(
+        await ds.getRepository(OverlayTemplate).find({ order: { id: 'ASC' } })
+      ).toEqual(before);
+      expect(
+        (await ds.getRepository(OverlaySet).findOneByOrFail({ uuid })).revision
+      ).toBe(5);
+    });
+
+    it('rechecks choices inside the transaction', async () => {
+      const { uuid } = await installFirst();
+      const a = await memberOf(uuid, 'a');
+      const live = await ds
+        .getRepository(OverlayTemplate)
+        .findOneByOrFail({ id: a.templateId as number });
+      const original = live.templateData;
+      live.templateData = JSON.stringify(tileData('#fedcba'));
+      await ds.getRepository(OverlayTemplate).save(live);
+      const archive = await open(
+        await setFile({
+          uuid,
+          revision: 2,
+          templates: [{ key: 'a', name: 'Alpha', fill: '#abcabc' }],
+        })
+      );
+      const count = await templateCount();
+      await expect(
+        importArchive(ds, archive, choicesFor(archive, { copy: ['a'] }), {
+          beforeTransaction: async () => {
+            await ds
+              .getRepository(OverlayTemplate)
+              .update({ id: live.id }, { templateData: original });
+          },
+        })
+      ).rejects.toMatchObject({ status: 400, message: /hasn't been edited/ });
+      expect(await templateCount()).toBe(count);
+      expect(
+        (await ds.getRepository(OverlaySet).findOneByOrFail({ uuid })).revision
+      ).toBe(1);
+    });
+
     it('rejects a stale manifest hash with 409', async () => {
       const zip = await setFile({
         uuid: newUuid(),
@@ -1091,6 +1354,43 @@ describe('overlay set export and import', () => {
       uuid: newUuid(),
       revision: 1,
       templates: [{ key: 'a', fill: '#111111' }],
+    });
+
+    const corrupt = (zip: Buffer, name: string) => {
+      const out = Buffer.from(zip);
+      const header = out.indexOf(Buffer.from(name)) - 30;
+      const start = header + 30 + name.length + out.readUInt16LE(header + 28);
+      out[start] = 0xff;
+      out[start + 1] = 0xff;
+      return out;
+    };
+
+    it('maps an unreadable set.json to NOT_OVERLAY_FILE and an unreadable asset to INVALID_SET', async () => {
+      const svg = svgBytes('#aabbcc');
+      const sha = (await import('crypto'))
+        .createHash('sha256')
+        .update(svg)
+        .digest('hex')
+        .slice(0, 16);
+      const zip = await setFile({
+        uuid: newUuid(),
+        revision: 1,
+        assets: [svg],
+        templates: [
+          {
+            key: 'a',
+            templateData: tileData('#111111', [
+              svgElement(`set-asset:${sha}.svg`),
+            ]),
+          },
+        ],
+      });
+      await expectRejected(corrupt(zip, 'set.json'), 'NOT_OVERLAY_FILE');
+      await expectRejected(
+        corrupt(zip, `assets/${sha}.svg`),
+        'INVALID_SET',
+        'import'
+      );
     });
 
     it('rejects a traversal entry', async () => {
