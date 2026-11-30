@@ -19,7 +19,26 @@ export const formatSyncDate = (d: Date): string =>
 export interface SyncRunInfo {
   kind: 'next' | 'first';
   date: Date;
+  exactInstant: boolean;
 }
+
+// An exact-instant anchor yields a true instant, so it must be shown on the server's clock.
+export const formatSyncDateInZone = (d: Date, timeZone: string): string => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value])
+  );
+  return `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}`;
+};
 
 // Runs the same reconcile the server runs on save, so the preview matches what will be stored.
 export const getSyncRunInfo = (
@@ -45,5 +64,9 @@ export const getSyncRunInfo = (
     !!saved?.enabled &&
     saved.anchorAt === schedule.anchorAt &&
     JSON.stringify(toSpec(saved)) === JSON.stringify(spec);
-  return { kind: unchanged ? 'next' : 'first', date };
+  return {
+    kind: unchanged ? 'next' : 'first',
+    date,
+    exactInstant: spec.kind === 'ms' && schedule.anchorAt.endsWith('Z'),
+  };
 };

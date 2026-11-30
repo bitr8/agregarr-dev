@@ -1,3 +1,4 @@
+import { useServerTimezone } from '@app/components/OverlayEditor/useServerTimezone';
 import type {
   CollectionFormConfig,
   CustomSyncSchedule,
@@ -5,6 +6,7 @@ import type {
 import { SYNC_SCHEDULE_PRESETS } from '@app/types/collections';
 import {
   formatSyncDate,
+  formatSyncDateInZone,
   getSyncRunInfo,
 } from '@app/utils/collections/syncScheduleValidation';
 import { getTimeRestrictionErrors } from '@app/utils/collections/timeRestrictionValidation';
@@ -49,7 +51,7 @@ const messages = defineMessages({
   customSyncFirstSync: 'First sync: {when}',
   customSyncNextSync: 'Next sync: {when}',
   customSyncLeapNote:
-    'On 29-02 the schedule runs on 28-02 in years without a leap day.',
+    'On 29-02 the first sync waits for the next 29 February, then runs on 28-02 in years without one.',
   to: 'to',
   customCronExpression: 'Custom Cron Expression',
   dateFormatHint: 'DD-MM format',
@@ -114,6 +116,7 @@ const TimeRestrictionsSection = ({
   isPreExisting = false,
 }: TimeRestrictionsSectionProps) => {
   const intl = useIntl();
+  const serverTz = useServerTimezone();
   const { initialValues } = useFormikContext<CollectionFormConfig>();
 
   const timeRestriction: TimeRestriction = values.timeRestriction
@@ -532,7 +535,11 @@ const TimeRestrictionsSection = ({
                                 info.kind === 'next'
                                   ? messages.customSyncNextSync
                                   : messages.customSyncFirstSync,
-                                { when: formatSyncDate(info.date) }
+                                {
+                                  when: info.exactInstant
+                                    ? formatSyncDateInZone(info.date, serverTz)
+                                    : formatSyncDate(info.date),
+                                }
                               )}
                             </p>
                           ) : null;

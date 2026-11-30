@@ -2,6 +2,7 @@ import type { CustomSyncSchedule } from '@server/lib/settings';
 import { describe, expect, it } from 'vitest';
 import {
   formatSyncDate,
+  formatSyncDateInZone,
   getSyncRunInfo,
   isRealDayMonth,
 } from './syncScheduleValidation';
@@ -100,5 +101,39 @@ describe('getSyncRunInfo', () => {
     expect(
       getSyncRunInfo(sched({ startNow: true }), undefined, now)
     ).toBeNull();
+  });
+});
+
+describe('server clock for exact-instant schedules', () => {
+  it('formats an instant on the given zone, not the browser zone', () => {
+    const d = new Date('2026-11-30T00:28:34.706Z');
+    expect(formatSyncDateInZone(d, 'Australia/Sydney')).toBe(
+      '30/11/2026 11:28'
+    );
+    expect(formatSyncDateInZone(d, 'UTC')).toBe('30/11/2026 00:28');
+    expect(formatSyncDateInZone(d, 'America/New_York')).toBe(
+      '29/11/2026 19:28'
+    );
+  });
+
+  it('flags a saved start-now 6h schedule as an exact instant', () => {
+    const saved = sched({
+      preset: '6h',
+      startNow: true,
+      startDate: undefined,
+      startTime: undefined,
+      anchorAt: '2026-08-10T12:28:34.706Z',
+    });
+    const info = getSyncRunInfo(saved, saved, new Date('2026-11-29T12:02:00Z'));
+    expect(info?.kind).toBe('next');
+    expect(info?.date.toISOString()).toBe('2026-11-29T12:28:34.706Z');
+    expect(info?.exactInstant).toBe(true);
+  });
+
+  it('keeps calendar and dated schedules on local digits', () => {
+    expect(getSyncRunInfo(sched(), undefined, now)?.exactInstant).toBe(false);
+    expect(
+      getSyncRunInfo(sched({ preset: '6h' }), undefined, now)?.exactInstant
+    ).toBe(false);
   });
 });
