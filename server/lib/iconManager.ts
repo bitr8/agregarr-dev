@@ -1,7 +1,8 @@
 import logger from '@server/logger';
+import { userIconUrl } from '@server/utils/templateAssets';
 import { validateExternalUrl } from '@server/utils/urlValidator';
 import axios from 'axios';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
@@ -284,6 +285,58 @@ export async function uploadIcon(
     logger.error('Failed to upload icon:', error);
     throw error;
   }
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+};
+
+/**
+ * Store an icon under a content-addressed name; identical bytes never rewrite.
+ */
+export async function ensureIcon(
+  fileBuffer: Buffer,
+  ext: string
+): Promise<string> {
+  const mimeType = MIME_BY_EXT[ext.replace(/^\./, '').toLowerCase()];
+  if (!mimeType) {
+    throw new Error(`Unsupported file type: ${ext}`);
+  }
+  if (fileBuffer.length > MAX_ICON_SIZE) {
+    throw new Error(
+      `File too large. Maximum size: ${MAX_ICON_SIZE / (1024 * 1024)}MB`
+    );
+  }
+
+  let stored = fileBuffer;
+  if (mimeType === 'image/svg+xml') {
+    await assertSafeSvg(fileBuffer);
+  } else {
+    stored = await sharp(fileBuffer)
+      .resize(750, 750, { fit: 'inside', withoutEnlargement: true })
+      .png({ quality: 90 })
+      .toBuffer();
+  }
+
+  const hash = createHash('sha256').update(stored).digest('hex').slice(0, 16);
+  const filename = `set-${hash}${getFileExtension(mimeType)}`;
+  await fs.promises.mkdir(ICONS_STORAGE_DIR, { recursive: true });
+  try {
+    await fs.promises.writeFile(
+      path.join(ICONS_STORAGE_DIR, filename),
+      stored,
+      {
+        flag: 'wx',
+      }
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  return userIconUrl(filename);
 }
 
 /**
