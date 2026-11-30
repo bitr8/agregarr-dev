@@ -14,7 +14,12 @@ vi.mock('@server/lib/iconManager', () => ({
   }),
 }));
 
-import { importTemplateAssets, remapTemplateAssets } from './templateAssets';
+import {
+  collectTemplateAssetPaths,
+  importTemplateAssets,
+  remapTemplateAssets,
+  sanitizeImportedTags,
+} from './templateAssets';
 
 const RENDERER_PATTERN = /\/api\/v1\/posters\/icons\/(\w+)\/(.+)/;
 
@@ -117,5 +122,93 @@ describe('template asset import', () => {
       await zip.close();
       fs.unlinkSync(zipPath);
     }
+  });
+
+  it('remaps user icons inside mapped-icon mappings and leaves system icons alone', () => {
+    const mapping = new Map([
+      ['assets/icons/flag.svg', '/api/v1/posters/icons/user/new-flag.svg'],
+      ['assets/icons/rt.svg', '/api/v1/posters/icons/user/wrong.svg'],
+      ['assets/images/fr.svg', '/api/v1/posters/icons/user/wrong.svg'],
+    ]);
+    const data = makeData([
+      {
+        type: 'mapped-icon',
+        properties: {
+          mappings: [
+            { value: 'eng', iconPath: '/api/v1/posters/icons/user/flag.svg' },
+            { value: 'fr', iconPath: '/assets/flags/fr.svg' },
+          ],
+        },
+      },
+      {
+        type: 'svg',
+        properties: { iconPath: '/api/v1/posters/icons/system/rt.svg' },
+      },
+    ]);
+    remapTemplateAssets(data, mapping);
+    const [mapped, svg] = data.elements as unknown as {
+      properties: {
+        mappings: { iconPath: string }[];
+        iconPath: string;
+      };
+    }[];
+    expect(mapped.properties.mappings[0].iconPath).toBe(
+      '/api/v1/posters/icons/user/new-flag.svg'
+    );
+    expect(mapped.properties.mappings[1].iconPath).toBe('/assets/flags/fr.svg');
+    expect(svg.properties.iconPath).toBe('/api/v1/posters/icons/system/rt.svg');
+  });
+});
+
+describe('template asset collection', () => {
+  it('collects svg, raster and user mapped-icon paths only', () => {
+    const paths = collectTemplateAssetPaths(
+      makeData([
+        {
+          type: 'svg',
+          properties: { iconPath: '/api/v1/posters/icons/user/a.svg' },
+        },
+        {
+          type: 'raster',
+          properties: { imagePath: '/api/v1/posters/icons/user/b.png' },
+        },
+        {
+          type: 'mapped-icon',
+          properties: {
+            mappings: [
+              { value: 'x', iconPath: '/api/v1/posters/icons/user/c.svg' },
+              { value: 'y', iconPath: '/api/v1/posters/icons/system/d.svg' },
+              { value: 'z', iconPath: '/assets/e.svg' },
+            ],
+          },
+        },
+        { type: 'text', properties: { iconPath: '/ignored' } },
+      ])
+    );
+    expect([...paths].sort()).toEqual([
+      '/api/v1/posters/icons/user/a.svg',
+      '/api/v1/posters/icons/user/b.png',
+      '/api/v1/posters/icons/user/c.svg',
+    ]);
+  });
+});
+
+describe('imported tags', () => {
+  it('trims, dedupes, drops junk and caps count and length', () => {
+    expect(sanitizeImportedTags(undefined)).toBeUndefined();
+    expect(
+      sanitizeImportedTags([' season ', 'season', '', 3, 'x'.repeat(101), 'ep'])
+    ).toEqual(['season', 'ep']);
+    const many = Array.from({ length: 80 }, (_, i) => `t${i}`);
+    expect(sanitizeImportedTags(many)).toHaveLength(50);
+  });
+
+  it('ignores malformed mapped-icon mappings', () => {
+    const data = makeData([
+      { type: 'mapped-icon', properties: { mappings: 'nope' } },
+      { type: 'mapped-icon', properties: { mappings: [null, 4] } },
+    ]);
+    expect(() => remapTemplateAssets(data, new Map())).not.toThrow();
+    expect(collectTemplateAssetPaths(data).size).toBe(0);
   });
 });
