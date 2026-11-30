@@ -295,13 +295,12 @@ const MIME_BY_EXT: Record<string, string> = {
   webp: 'image/webp',
 };
 
-/**
- * Store an icon under a content-addressed name; identical bytes never rewrite.
- */
-export async function ensureIcon(
+const MAX_SET_ICON_DIMENSION = 750;
+
+export async function prepareIcon(
   fileBuffer: Buffer,
   ext: string
-): Promise<string> {
+): Promise<{ bytes: Buffer; filename: string }> {
   const mimeType = MIME_BY_EXT[ext.replace(/^\./, '').toLowerCase()];
   if (!mimeType) {
     throw new Error(`Unsupported file type: ${ext}`);
@@ -312,29 +311,63 @@ export async function ensureIcon(
     );
   }
 
-  let stored = fileBuffer;
+  let bytes = fileBuffer;
+  let extension = '.svg';
   if (mimeType === 'image/svg+xml') {
     await assertSafeSvg(fileBuffer);
   } else {
-    stored = await sharp(fileBuffer)
-      .resize(750, 750, { fit: 'inside', withoutEnlargement: true })
-      .png({ quality: 90 })
-      .toBuffer();
+    extension = '.png';
+    const {
+      format,
+      width = 0,
+      height = 0,
+    } = await sharp(fileBuffer).metadata();
+    const alreadyStored =
+      format === 'png' &&
+      width <= MAX_SET_ICON_DIMENSION &&
+      height <= MAX_SET_ICON_DIMENSION;
+    if (!alreadyStored) {
+      bytes = await sharp(fileBuffer)
+        .resize(MAX_SET_ICON_DIMENSION, MAX_SET_ICON_DIMENSION, {
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .png({ quality: 90 })
+        .toBuffer();
+    }
   }
 
-  const hash = createHash('sha256').update(stored).digest('hex').slice(0, 16);
-  const filename = `set-${hash}${getFileExtension(mimeType)}`;
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  return { bytes, filename: `set-${hash}${extension}` };
+}
+
+/**
+ * Store an icon under a content-addressed name; identical bytes never rewrite.
+ */
+export async function ensureIcon(
+  fileBuffer: Buffer,
+  ext: string
+): Promise<string> {
+  const { bytes, filename } = await prepareIcon(fileBuffer, ext);
   await fs.promises.mkdir(ICONS_STORAGE_DIR, { recursive: true });
+  const finalPath = path.join(ICONS_STORAGE_DIR, filename);
+  const tmpPath = path.join(ICONS_STORAGE_DIR, `.tmp-${randomUUID()}`);
   try {
-    await fs.promises.writeFile(
-      path.join(ICONS_STORAGE_DIR, filename),
-      stored,
-      {
-        flag: 'wx',
+    await fs.promises.writeFile(tmpPath, bytes);
+    try {
+      await fs.promises.link(tmpPath, finalPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const existing = await fs.promises.readFile(finalPath);
+      const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+      if (sha(existing) !== sha(bytes)) {
+        throw new Error(
+          `Stored icon ${filename} does not match its content hash`
+        );
       }
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  } finally {
+    await fs.promises.unlink(tmpPath).catch(() => undefined);
   }
   return userIconUrl(filename);
 }
