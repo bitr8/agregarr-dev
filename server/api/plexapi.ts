@@ -3292,8 +3292,11 @@ class PlexAPI {
   /**
    * Get current poster URL for a Plex item
    */
-  public async getCurrentPosterUrl(ratingKey: string): Promise<string | null> {
-    return this.posterManager.getCurrentPosterUrl(ratingKey);
+  public async getCurrentPosterUrl(
+    ratingKey: string,
+    options?: { allowThumbFallback?: boolean }
+  ): Promise<string | null> {
+    return this.posterManager.getCurrentPosterUrl(ratingKey, options);
   }
 
   /**

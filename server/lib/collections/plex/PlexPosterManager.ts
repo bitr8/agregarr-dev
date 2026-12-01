@@ -208,9 +208,13 @@ class PlexPosterManager {
   /**
    * Get current poster URL for a Plex item
    * @param ratingKey The rating key of the item
+   * @param options.allowThumbFallback false for strict URL comparisons: the thumb URL changes with updatedAt
    * @returns The current poster URL or null if none
    */
-  public async getCurrentPosterUrl(ratingKey: string): Promise<string | null> {
+  public async getCurrentPosterUrl(
+    ratingKey: string,
+    { allowThumbFallback = true }: { allowThumbFallback?: boolean } = {}
+  ): Promise<string | null> {
     try {
       // Get all available posters to find the selected one
       const response = await this.plexApi['plexClient'].query(
@@ -232,7 +236,7 @@ class PlexPosterManager {
       return this.getAuthenticatedImageUrl(
         selectedPoster?.thumb ||
           selectedPoster?.key ||
-          (await this.getOwnThumb(ratingKey))
+          (allowThumbFallback ? await this.getOwnThumb(ratingKey) : undefined)
       );
     } catch (error) {
       logger.error(`Error getting current poster for ${ratingKey}`, {

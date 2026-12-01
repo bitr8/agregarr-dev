@@ -63,7 +63,31 @@ describe('PlexPosterManager.getCurrentPosterUrl', () => {
     await expect(posterManager.getCurrentPosterUrl('7')).resolves.toBeNull();
   });
 
+  it('returns null when the item metadata query throws', async () => {
+    const { posterManager, query } = manager([]);
+    query.mockImplementation(async (path: string) => {
+      if (path.endsWith('/posters')) {
+        return { MediaContainer: { Metadata: [] } };
+      }
+      throw new Error('plex down');
+    });
+
+    await expect(posterManager.getCurrentPosterUrl('7')).resolves.toBeNull();
+  });
+
+  it('returns null without querying the item when the fallback is disabled', async () => {
+    const { posterManager, query } = manager([], {
+      thumb: '/library/metadata/7/thumb/111',
+    });
+
+    await expect(
+      posterManager.getCurrentPosterUrl('7', { allowThumbFallback: false })
+    ).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
+    ['a sibling rating key thumb', '/library/metadata/70/thumb/123'],
     ['a parent show thumb', '/library/metadata/3/thumb/222'],
     ['a collection composite', '/library/collections/7/composite/333'],
   ])('does not fall back to %s', async (_label, thumb) => {
