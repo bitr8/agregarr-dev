@@ -3485,7 +3485,8 @@ export const PRESET_TEMPLATES: {
     description:
       'Bottom banner showing countdown for items marked for deletion by Maintainerr',
     type: 'status',
-    tags: ['Status', 'Maintainerr'],
+    // Preset tags are rewritten on every start, so the Season target must live here.
+    tags: ['Status', 'Maintainerr', 'target:main', 'target:season'],
     applicationCondition: {
       sections: [
         {
