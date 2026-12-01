@@ -56,17 +56,11 @@ export class OverlayLibraryConfig {
   @Column({ type: 'boolean', default: false })
   public qualityMonitoredSeasonsOnly: boolean;
 
-  @Column({ type: 'boolean', default: false })
-  public enableMaintainerrSeasonOverlays: boolean;
-
-  // "Show poster countdown": hold the show poster's countdown back until every
-  // season of the show is scheduled to leave. Independent of
-  // enableMaintainerrSeasonOverlays, which governs the season posters.
+  // Default off keeps existing rows as they were; new configs are created with it on.
   @Column({ type: 'boolean', default: false })
   public requireAllSeasonsLeaving: boolean;
 
-  // Only consulted when requireAllSeasonsLeaving is on: date the show by the
-  // last season to leave (true) or the first (false).
+  // With requireAllSeasonsLeaving: date by the last child to leave (true) or the first (false).
   @Column({ type: 'boolean', default: true })
   public useLatestSeasonDate: boolean;
 

@@ -215,7 +215,6 @@ interface LibraryConfig {
   tmdbLanguage?: string;
   enableEpisodeScanning?: boolean;
   qualityMonitoredSeasonsOnly?: boolean;
-  enableMaintainerrSeasonOverlays?: boolean;
   requireAllSeasonsLeaving?: boolean;
   useLatestSeasonDate?: boolean;
   maintainerrConfigured?: boolean;
@@ -399,10 +398,9 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
   const [enableEpisodeScanning, setEnableEpisodeScanning] = useState(false);
   const [qualityMonitoredSeasonsOnly, setQualityMonitoredSeasonsOnly] =
     useState(false);
-  const [enableMaintainerrSeasonOverlays, setEnableMaintainerrSeasonOverlays] =
-    useState(false);
+  // A library with no saved config starts on "All (latest)".
   const [requireAllSeasonsLeaving, setRequireAllSeasonsLeaving] =
-    useState(false);
+    useState(true);
   const [useLatestSeasonDate, setUseLatestSeasonDate] = useState(true);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -473,11 +471,6 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
     }
     if (configData?.qualityMonitoredSeasonsOnly !== undefined) {
       setQualityMonitoredSeasonsOnly(configData.qualityMonitoredSeasonsOnly);
-    }
-    if (configData?.enableMaintainerrSeasonOverlays !== undefined) {
-      setEnableMaintainerrSeasonOverlays(
-        configData.enableMaintainerrSeasonOverlays
-      );
     }
     if (configData?.requireAllSeasonsLeaving !== undefined) {
       setRequireAllSeasonsLeaving(configData.requireAllSeasonsLeaving);
@@ -737,7 +730,6 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
             tmdbLanguage: tmdbLanguage || undefined,
             enableEpisodeScanning,
             qualityMonitoredSeasonsOnly,
-            enableMaintainerrSeasonOverlays,
             requireAllSeasonsLeaving,
             useLatestSeasonDate,
           }),
@@ -759,13 +751,13 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
   };
 
   // Derived so the dropdown can never drift from the two stored booleans.
-  const showPosterCountdown = !requireAllSeasonsLeaving
+  const maintainerrCountdown = !requireAllSeasonsLeaving
     ? 'any'
     : useLatestSeasonDate
     ? 'all-latest'
     : 'all-earliest';
 
-  const handleShowPosterCountdownChange = (value: string) => {
+  const handleMaintainerrCountdownChange = (value: string) => {
     setRequireAllSeasonsLeaving(value !== 'any');
     if (value !== 'any') {
       setUseLatestSeasonDate(value === 'all-latest');
@@ -942,7 +934,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
               })}
             </div>
             {missingTemplateWarnings.length > 0 && (
-              <div className="mt-3 rounded-md border border-amber-700 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+              <div className="bg-amber-950/40 mt-3 rounded-md border border-amber-700 px-3 py-2 text-xs text-amber-200">
                 {intl.formatMessage(messages.missingSyncTemplates, {
                   targets: missingTemplateWarnings.join('; '),
                 })}
@@ -1009,26 +1001,26 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
             </div>
           )}
 
-          {/* Show Poster Countdown Mode - Only for show libraries */}
+          {/* Maintainerr Countdown Mode - Only for show libraries */}
           {detectedLibraryType === 'show' && (
             <div className="mt-4 border-t border-stone-700 pt-4">
               <div className="flex items-center gap-4">
                 <label
-                  htmlFor="showPosterCountdown"
+                  htmlFor="maintainerrCountdown"
                   className={`text-sm font-medium ${
                     configData?.maintainerrConfigured
                       ? 'text-white'
                       : 'text-stone-400'
                   }`}
                 >
-                  Show poster countdown
+                  Maintainerr countdown
                 </label>
                 <select
-                  id="showPosterCountdown"
-                  value={showPosterCountdown}
+                  id="maintainerrCountdown"
+                  value={maintainerrCountdown}
                   disabled={!configData?.maintainerrConfigured}
                   onChange={(e) =>
-                    handleShowPosterCountdownChange(e.target.value)
+                    handleMaintainerrCountdownChange(e.target.value)
                   }
                   className={`rounded-md border-stone-600 bg-stone-700 px-3 py-1.5 text-sm text-white ${
                     configData?.maintainerrConfigured
@@ -1036,9 +1028,9 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
                       : 'cursor-not-allowed opacity-50'
                   }`}
                 >
-                  <option value="any">Any season</option>
-                  <option value="all-earliest">All seasons (earliest)</option>
-                  <option value="all-latest">All seasons (latest)</option>
+                  <option value="any">Any</option>
+                  <option value="all-earliest">All (earliest)</option>
+                  <option value="all-latest">All (latest)</option>
                 </select>
               </div>
               {!configData?.maintainerrConfigured && (
@@ -1047,58 +1039,16 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
                 </p>
               )}
               <p className="mt-1 text-xs text-stone-400">
-                When a show&apos;s seasons are in Maintainerr collections, this
-                decides when the show poster gets a countdown and which date it
-                shows. Any season shows the soonest date. All seasons only marks
-                a show once every season is scheduled to leave. A show directly
-                in a Maintainerr collection always uses its own date.
+                Decides when a poster gets a countdown from what is under it in
+                Maintainerr, and which date it shows: a show poster from its
+                seasons, a season poster from its episodes. Any shows the
+                soonest date. All waits until every season, Specials included
+                (or every episode), is scheduled to leave, then shows the
+                earliest or latest date. A show or season directly in a
+                Maintainerr collection always uses its own date. Season posters
+                also need Season posters in the sync scope and a countdown
+                template set to the Season target.
               </p>
-            </div>
-          )}
-
-          {/* Maintainerr Season Countdown Toggle - Only for show libraries */}
-          {detectedLibraryType === 'show' && (
-            <div className="mt-4 border-t border-stone-700 pt-4">
-              <div className="flex items-center gap-3">
-                <label
-                  aria-label="Season deletion countdown"
-                  className={`relative inline-flex items-center ${
-                    configData?.maintainerrConfigured
-                      ? 'cursor-pointer'
-                      : 'cursor-not-allowed opacity-50'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={enableMaintainerrSeasonOverlays}
-                    disabled={!configData?.maintainerrConfigured}
-                    onChange={(e) =>
-                      setEnableMaintainerrSeasonOverlays(e.target.checked)
-                    }
-                    className="peer sr-only"
-                  />
-                  <div className="peer h-5 w-9 rounded-full bg-stone-600 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all after:content-[''] peer-checked:bg-indigo-500 peer-checked:after:translate-x-full" />
-                </label>
-                <div>
-                  <span
-                    className={`text-sm font-medium ${
-                      configData?.maintainerrConfigured
-                        ? 'text-white'
-                        : 'text-stone-400'
-                    }`}
-                  >
-                    Season deletion countdown
-                  </span>
-                  <p className="text-xs text-stone-400">
-                    Applies deletion-countdown overlays to seasons in
-                    Maintainerr collections. Requires: a Maintainerr connection,
-                    a Maintainerr collection of type Season with a deletion
-                    schedule, and a countdown template enabled for this library.
-                    Season collections trigger a full-library scan in
-                    Maintainerr.
-                  </p>
-                </div>
-              </div>
             </div>
           )}
 

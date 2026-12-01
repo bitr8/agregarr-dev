@@ -193,7 +193,6 @@ describe('collection rank cache refresh', () => {
           undefined,
           undefined,
           undefined,
-          undefined,
           false,
           membership
         )

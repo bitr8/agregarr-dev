@@ -17,7 +17,7 @@ import { getRecognizedPosterOwnershipMarker } from './posterOwnershipMetadata';
  * any failure of the critical restore path (missing backup, image processing,
  * or upload).
  *
- * Used by the Maintainerr season-overlay cleanup lifecycle: the caller deletes
+ * Used by the season poster cleanup lifecycle: the caller deletes
  * the tracked metadata row + stored base poster ONLY when this resolves, so a
  * transient failure must throw to preserve recovery data for the next run.
  *
@@ -131,7 +131,7 @@ export async function restoreSeasonBasePoster(
       logger.warn(
         'Season poster restored but Overlay label removal failed - the label is now orphaned',
         {
-          label: 'MaintainerrSeasonOverlay',
+          label: 'SeasonPosterRestore',
           ratingKey,
           error:
             labelError instanceof Error
@@ -142,7 +142,7 @@ export async function restoreSeasonBasePoster(
     }
 
     logger.info('Restored season base poster', {
-      label: 'MaintainerrSeasonOverlay',
+      label: 'SeasonPosterRestore',
       ratingKey,
       title,
     });

@@ -272,8 +272,7 @@ async function load(
       quickSyncTargets: ['main'],
       enableEpisodeScanning: false,
       qualityMonitoredSeasonsOnly: false,
-      enableMaintainerrSeasonOverlays: false,
-      requireAllSeasonsLeaving: false,
+      requireAllSeasonsLeaving: true,
       useLatestSeasonDate: true,
     });
 

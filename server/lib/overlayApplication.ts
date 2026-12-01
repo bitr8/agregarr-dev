@@ -210,7 +210,7 @@ class OverlayApplication {
 
       // A library whose config was deleted, or whose overlays were all switched
       // off, drops out of activeConfigs and would never be visited again - so the
-      // season countdown posters it still carries would stay on Plex forever.
+      // overlaid season posters it still carries would stay on Plex forever.
       // Visiting it lets processLibraryOverlays reach its config-driven cleanup.
       //
       // Failing this lookup must never take the whole overlay job down with it:

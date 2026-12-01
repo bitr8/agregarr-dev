@@ -19,17 +19,19 @@ export interface MaintainerrCountdown {
 }
 
 /**
- * How a show poster may inherit a countdown from its seasons, when the show's own
- * ratingKey is in no collection.
+ * How a poster may inherit a countdown from its children, when its own ratingKey
+ * is in no collection: a show from its seasons, a season from its episodes.
  *
  * - `'off'` - never. Not a user setting: it is what a caller with no library config
  *   to read names, so a code path that never consulted the library cannot put a
- *   season's deletion date on a show poster.
- * - `'any'` - one leaving season is enough, and the show shows the SOONEST season's
- *   date. Every collection type contributes. This is the default a library gets.
- * - `'all'` - the show only gets a countdown once every one of its seasons is
- *   scheduled, dated by the last or the first season to go (see `SeasonFallback`).
- *   Season-typed collections only.
+ *   child's deletion date on a parent poster.
+ * - `'any'` - one leaving child is enough, and the poster shows the SOONEST date.
+ *   For a show every collection type contributes; for a season, episode-typed
+ *   collections.
+ * - `'all'` - the poster only gets a countdown once every one of its children is
+ *   scheduled, dated by the last or the first to go (see `SeasonFallback`).
+ *   Episode-typed collections for a season; for a show, each season counts through
+ *   its own season-typed row or, failing that, through all of its episodes.
  */
 export type SeasonFallbackMode = 'off' | 'any' | 'all';
 
@@ -50,6 +52,16 @@ export interface SeasonFallback {
    * the distinct count hit `totalSeasons` exactly and forge the proof.
    */
   librarySectionId?: number | string;
+  /** Episode -> season ratingKey from Plex; Maintainerr's episode rows don't name their season. */
+  episodeSeasonKeys?: ReadonlyMap<string, string>;
+  /** Seasons that have scheduled episodes, from Plex; lets a show under 'all' count them. */
+  seasonDetails?: ReadonlyMap<string, SeasonDetails>;
+}
+
+/** A season's show ratingKey and episode count, as Plex reports them. */
+export interface SeasonDetails {
+  showKey?: string;
+  leafCount?: number;
 }
 
 /** The fallback a caller with no library config may use: none. */
@@ -59,16 +71,11 @@ export const NO_SEASON_FALLBACK: SeasonFallback = {
 };
 
 /**
- * Read a library's "Show poster countdown" dropdown as a `SeasonFallback`.
+ * Read a library's "Maintainerr countdown" dropdown as a `SeasonFallback`, for both levels.
  *
- * One setting, not two: the "Season deletion countdown" toggle gates the
- * season-poster subpass and departed-season cleanup only. A user who wants the
- * show poster marked without season posters being touched must be able to have
- * that, so the show-level fallback answers to its own control.
- *
- * Every caller that builds a show's render context goes through here, so the
- * dropdown cannot be honoured on one code path and ignored on another. An unset
- * config reads as 'any' with the latest date, which is the dropdown's default.
+ * Every caller that builds a render context goes through here, so the dropdown
+ * cannot be honoured on one code path and ignored on another. A config with the
+ * fields unset reads as 'any' with the latest date.
  */
 export function seasonFallbackFor(config: {
   requireAllSeasonsLeaving?: boolean;
@@ -91,9 +98,8 @@ const MS_PER_DAY = 1000 * 60 * 60 * 24;
  * that can produce a real countdown rather than a NaN or a never-expiring one.
  *
  * `computeDaysUntilAction` applies this to every collection it considers, so
- * callers that pre-filter collections before doing expensive work (the season
- * subpass fetches Plex metadata for candidate keys) share the exact same test and
- * cannot select an item the countdown would then reject.
+ * callers that pre-filter collections before doing expensive work share the
+ * exact same test and cannot select an item the countdown would then reject.
  */
 export function hasDeletionSchedule(
   collection: MaintainerrCollection
@@ -106,68 +112,33 @@ export function hasDeletionSchedule(
   );
 }
 
-/** What `collectSeasonCandidateKeys` found in a Maintainerr payload. */
-export interface SeasonCandidateSelection {
-  /** Plex season ratingKeys to resolve. */
-  keys: Set<string>;
-  /** Season collections with a usable deletion schedule. */
-  seasonCollections: number;
-  /** Collections whose `type` was not a string (Maintainerr <3.4.0), all excluded. */
-  legacyTypedCollections: number;
-  /**
-   * Media entries in a season collection that carried neither `mediaServerId` nor
-   * `plexId`. Each is a season we know Maintainerr is tracking but cannot identify,
-   * so the selection is ambiguous rather than empty.
-   */
-  mediaWithoutKey: number;
-}
-
-/**
- * Select the Plex season ratingKeys a Maintainerr payload nominates for a deletion
- * countdown.
- *
- * Only collections that are typed `'season'` AND carry a usable deletion schedule
- * contribute - the same test `computeDaysUntilAction` applies, so nothing is
- * fetched that the countdown would then reject.
- *
- * `mediaWithoutKey` matters more than it looks: an empty key set means "every
- * tracked season has departed", which is exactly the signal that authorises
- * restoring posters and dropping rows. A payload whose media entries all lack ids
- * would otherwise be indistinguishable from that. Counting them lets the caller
- * treat an unjoinable entry as ambiguity instead of a departure.
- */
-export function collectSeasonCandidateKeys(
-  collections: MaintainerrCollection[]
-): SeasonCandidateSelection {
+/** A collection with no libraryId (legacy Maintainerr) is kept; Plex parentage decides. */
+export function collectEpisodeRowKeys(
+  collections: MaintainerrCollection[],
+  librarySectionId: number | string
+): Set<string> {
   const keys = new Set<string>();
-  let seasonCollections = 0;
-  let legacyTypedCollections = 0;
-  let mediaWithoutKey = 0;
 
   for (const collection of collections) {
-    // Maintainerr <3.4.0 sent a numeric type whose season value was never
-    // verified. Excluded rather than guessed at.
-    if (typeof collection.type !== 'string') {
-      legacyTypedCollections++;
+    if (collection.type !== 'episode' || !hasDeletionSchedule(collection)) {
+      continue;
+    }
+    if (
+      collection.libraryId != null &&
+      String(collection.libraryId) !== String(librarySectionId)
+    ) {
       continue;
     }
 
-    if (collection.type !== 'season' || !hasDeletionSchedule(collection)) {
-      continue;
-    }
-
-    seasonCollections++;
     for (const media of collection.media) {
       const key = mediaKey(media);
       if (key) {
         keys.add(key);
-      } else {
-        mediaWithoutKey++;
       }
     }
   }
 
-  return { keys, seasonCollections, legacyTypedCollections, mediaWithoutKey };
+  return keys;
 }
 
 /**
@@ -217,20 +188,24 @@ function mediaKey(media: MaintainerrMedia): string | undefined {
  * `addDate` gets no countdown at all, rather than quietly falling through to a
  * season's date that describes something else.
  *
+ * A season in a collection uses its own date, since that row covers every episode.
+ *
  * This is the single source of truth for the countdown: `buildRenderContext`
- * calls it to set `context.daysUntilAction`, and the season subpass calls it to
- * decide which seasons are still "active" — the render predicate and the
- * active-set predicate cannot drift.
+ * calls it to set `context.daysUntilAction`.
  */
 export function computeDaysUntilAction(
   collections: MaintainerrCollection[],
   ratingKey: string,
   opts?: {
     mediaType?: string;
+    /** The Plex item type. `'season'` selects the episode rollup. */
+    itemType?: string;
     tmdbId?: number;
     seasonFallback?: SeasonFallback;
     /** The show's Plex `childCount`. Required by `'all'`, ignored otherwise. */
     totalSeasons?: number;
+    /** The season's Plex `leafCount`. Required by `'all'` on a season. */
+    totalEpisodes?: number;
   }
 ): MaintainerrCountdown | null {
   const direct: { collection: MaintainerrCollection; days: number }[] = [];
@@ -270,19 +245,41 @@ export function computeDaysUntilAction(
   }
 
   const fallback = opts?.seasonFallback ?? NO_SEASON_FALLBACK;
-  if (fallback.mode === 'off' || opts?.mediaType !== 'show' || !opts?.tmdbId) {
+  if (fallback.mode === 'off') {
     return null;
   }
 
-  return fallback.mode === 'all'
-    ? allSeasonsCountdown(collections, opts.tmdbId, opts.totalSeasons, fallback)
-    : anySeasonCountdown(collections, opts.tmdbId);
+  if (opts?.itemType === 'season') {
+    return seasonEpisodesCountdown(
+      collections,
+      ratingKey,
+      opts.totalEpisodes,
+      fallback
+    );
+  }
+
+  // An episode has nothing under it; without this it would take its show's rollup.
+  if (opts?.itemType === 'episode' || opts?.mediaType !== 'show') {
+    return null;
+  }
+
+  // The episode rollup joins on Plex parentage, so 'all' can run without a tmdbId.
+  if (fallback.mode === 'all') {
+    return allSeasonsCountdown(
+      collections,
+      ratingKey,
+      opts.tmdbId,
+      opts.totalSeasons,
+      fallback
+    );
+  }
+  return opts.tmdbId ? anySeasonCountdown(collections, opts.tmdbId) : null;
 }
 
 /**
  * `'any'` fallback: the soonest date among every row Maintainerr tags with this
- * show's tmdbId, across all collection types (episode-typed collections included,
- * as they were before the sub-toggle existed).
+ * show's tmdbId, across all collection types (episode-typed collections
+ * included).
  *
  * `childItemsMatched` counts DISTINCT keys from season-typed collections only,
  * so a season sitting in two collections is one departing season, not two, and
@@ -338,8 +335,10 @@ function anySeasonCountdown(
  * or the first (the day it starts getting shorter). Both answer real questions, so
  * the library chooses.
  *
- * Only season-typed collections count (same filter as `collectSeasonCandidateKeys`);
- * an episode-typed collection says nothing about whether a season is going.
+ * A season counts through its row in a season-typed collection or, when it has
+ * none, through its episodes: every one scheduled in episode-typed collections,
+ * dated exactly as its own poster would be (`seasonEpisodesCountdown`). A season
+ * with a row of its own never falls back to its episodes, as on the season poster.
  * Within a season the soonest collection wins, exactly as for a directly matched
  * item; across seasons the chosen end of those wins.
  *
@@ -357,7 +356,8 @@ function anySeasonCountdown(
  */
 function allSeasonsCountdown(
   collections: MaintainerrCollection[],
-  tmdbId: number,
+  showKey: string,
+  tmdbId: number | undefined,
   totalSeasons: number | undefined,
   fallback: SeasonFallback
 ): MaintainerrCountdown | null {
@@ -375,6 +375,9 @@ function allSeasonsCountdown(
   for (const collection of collections) {
     if (collection.type !== 'season' || !hasDeletionSchedule(collection)) {
       continue;
+    }
+    if (!tmdbId) {
+      break;
     }
     if (
       librarySectionId != null &&
@@ -408,6 +411,27 @@ function allSeasonsCountdown(
     }
   }
 
+  // Plex parentage, not tmdbId, picks the seasons: another library's copy shares the tmdbId.
+  for (const [seasonKey, season] of fallback.seasonDetails ?? []) {
+    if (
+      season.showKey !== showKey ||
+      bySeason.has(seasonKey) ||
+      hasScheduledRow(collections, seasonKey)
+    ) {
+      continue;
+    }
+
+    const rolledUp = seasonEpisodesCountdown(
+      collections,
+      seasonKey,
+      season.leafCount,
+      fallback
+    );
+    if (rolledUp) {
+      bySeason.set(seasonKey, rolledUp);
+    }
+  }
+
   if (bySeason.size !== totalSeasons) {
     // A libraryId mismatch (legacy Maintainerr omitting it, or a numbering-space
     // drift) filters everything and reads as "nothing scheduled" — leave a trace
@@ -429,4 +453,73 @@ function allSeasonsCountdown(
     return beats ? curr : best;
   });
   return { ...chosen, childItemsMatched: bySeason.size };
+}
+
+/** True when the item has a row of its own, whether or not its date is readable. */
+function hasScheduledRow(
+  collections: MaintainerrCollection[],
+  ratingKey: string
+): boolean {
+  return collections.some(
+    (collection) =>
+      hasDeletionSchedule(collection) &&
+      collection.media.some((media) => mediaKey(media) === ratingKey)
+  );
+}
+
+/** Matches episodes by Plex parentage, never tmdbId, so another library's copy can't contribute. */
+function seasonEpisodesCountdown(
+  collections: MaintainerrCollection[],
+  seasonKey: string,
+  totalEpisodes: number | undefined,
+  fallback: SeasonFallback
+): MaintainerrCountdown | null {
+  const { episodeSeasonKeys } = fallback;
+  if (!episodeSeasonKeys || episodeSeasonKeys.size === 0) {
+    return null;
+  }
+
+  const byEpisode = new Map<
+    string,
+    { collection: MaintainerrCollection; days: number }
+  >();
+
+  for (const collection of collections) {
+    if (collection.type !== 'episode' || !hasDeletionSchedule(collection)) {
+      continue;
+    }
+
+    for (const media of collection.media) {
+      const key = mediaKey(media);
+      if (!key || episodeSeasonKeys.get(key) !== seasonKey) {
+        continue;
+      }
+
+      const days = rowDays(collection, media);
+      if (days === null) {
+        continue;
+      }
+
+      const soonest = byEpisode.get(key);
+      if (!soonest || days < soonest.days) {
+        byEpisode.set(key, { collection, days });
+      }
+    }
+  }
+
+  if (byEpisode.size === 0) {
+    return null;
+  }
+
+  const all = fallback.mode === 'all';
+  if (all && byEpisode.size !== totalEpisodes) {
+    return null;
+  }
+
+  const latest = all && fallback.useLatestSeasonDate;
+  const chosen = [...byEpisode.values()].reduce((best, curr) => {
+    const beats = latest ? curr.days > best.days : curr.days < best.days;
+    return beats ? curr : best;
+  });
+  return { ...chosen, childItemsMatched: 0 };
 }

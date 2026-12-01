@@ -92,7 +92,7 @@ router.get('/:libraryId', async (req, res, next) => {
       where: { libraryId },
     });
 
-    // The season overlay toggle is meaningless without a Maintainerr connection,
+    // The countdown setting is meaningless without a Maintainerr connection,
     // so the client needs to know whether one exists. Send a boolean, never the
     // hostname or apiKey.
     const { maintainerr } = getSettings();
@@ -194,10 +194,6 @@ router.post('/:libraryId', async (req, res, next) => {
         config.qualityMonitoredSeasonsOnly =
           !!req.body.qualityMonitoredSeasonsOnly;
       }
-      if ('enableMaintainerrSeasonOverlays' in req.body) {
-        config.enableMaintainerrSeasonOverlays =
-          !!req.body.enableMaintainerrSeasonOverlays;
-      }
       if ('requireAllSeasonsLeaving' in req.body) {
         config.requireAllSeasonsLeaving = !!req.body.requireAllSeasonsLeaving;
       }
@@ -216,10 +212,11 @@ router.post('/:libraryId', async (req, res, next) => {
         tmdbLanguage: tmdbLanguage || undefined,
         enableEpisodeScanning: !!req.body.enableEpisodeScanning,
         qualityMonitoredSeasonsOnly: !!req.body.qualityMonitoredSeasonsOnly,
-        enableMaintainerrSeasonOverlays:
-          !!req.body.enableMaintainerrSeasonOverlays,
-        requireAllSeasonsLeaving: !!req.body.requireAllSeasonsLeaving,
-        // Defaults to true, so an absent field must not coerce to false.
+        // A new library starts on "All (latest)", so absent fields must not coerce to false.
+        requireAllSeasonsLeaving:
+          'requireAllSeasonsLeaving' in req.body
+            ? !!req.body.requireAllSeasonsLeaving
+            : true,
         useLatestSeasonDate:
           'useLatestSeasonDate' in req.body
             ? !!req.body.useLatestSeasonDate

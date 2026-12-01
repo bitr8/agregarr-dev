@@ -16,6 +16,7 @@ import {
   type ReleaseDateInfo,
 } from '@server/lib/overlays/OverlayContextBuilder';
 import { overlayLibraryService } from '@server/lib/overlays/OverlayLibraryService';
+import { getOverlayLibraryType } from '@server/lib/overlays/overlayLibraryType';
 import {
   normalizeOverlayJpegQuality,
   overlayOutputFormat,
@@ -321,6 +322,27 @@ overlayTestRouter.post('/', async (req, res) => {
       };
     }
 
+    // A season reads its episodes, and a show under "all" its seasons' episodes, as in a real run.
+    const rollup =
+      maintainerrCollections &&
+      requiredContextFields.has('daysUntilAction') &&
+      (target === 'season' ||
+        (target === 'main' &&
+          getOverlayLibraryType(libraryId, config.mediaType) === 'show' &&
+          config.requireAllSeasonsLeaving))
+        ? await overlayLibraryService.loadSeasonMaintainerrData(
+            plexApi,
+            libraryId,
+            { status: 'ok', collections: maintainerrCollections }
+          )
+        : undefined;
+    if (rollup?.rollupFailed) {
+      logger.warn(
+        'Could not resolve Maintainerr episodes in Plex; the test may show no countdown where a sync would',
+        { label: 'OverlayTest', ratingKey, target }
+      );
+    }
+
     // Build the selected item's context using the same target-aware metadata
     // and parent fallback policy as a real sync.
     const contextResult = await buildRenderContext(
@@ -332,7 +354,11 @@ overlayTestRouter.post('/', async (req, res) => {
       requiredContextFields,
       // Same derivation as a real library run, so a test never shows a
       // season-derived countdown the library itself would withhold.
-      seasonFallbackFor(config)
+      {
+        ...seasonFallbackFor(config),
+        episodeSeasonKeys: rollup?.episodeSeasonKeys,
+        seasonDetails: rollup?.seasonDetails,
+      }
     );
 
     // For test endpoint, log warning but continue even if APIs failed

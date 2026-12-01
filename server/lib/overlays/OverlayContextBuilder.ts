@@ -312,7 +312,7 @@ const rtInflightRequests = new Map<string, Promise<RTRating | null>>();
  *                               null means "checked, no rating available" (avoids redundant API calls).
  * @param seasonFallback - Whether a show with no Maintainerr schedule of its own may
  *                         inherit one from its seasons, and which season's date it takes,
- *                         per the library's "Show poster countdown" setting. Defaults to
+ *                         per the library's "Maintainerr countdown" setting. Defaults to
  *                         NO_SEASON_FALLBACK: a caller that has not read the config cannot
  *                         put a season's deletion date on a show poster.
  * @returns Object containing the context and a flag indicating if critical APIs failed.
@@ -1198,9 +1198,7 @@ export async function buildRenderContext(
     context.edition = edition;
   }
 
-  // Maintainerr integration - calculate daysUntilAction via the shared predicate
-  // (single source of truth so the render context and the season subpass
-  // active-set cannot drift).
+  // Maintainerr integration - calculate daysUntilAction via the shared predicate.
   if (
     item.ratingKey &&
     maintainerrCollections &&
@@ -1212,13 +1210,15 @@ export async function buildRenderContext(
         item.ratingKey,
         {
           mediaType,
+          itemType: item.type,
           tmdbId,
           seasonFallback,
           // Plex counts Specials in childCount, which is what 'all' needs: the
           // show only leaves once every season including season 0 does. Read
           // from the item itself so it cannot disagree with seasonsAvailable.
-          // Absent on a season item, where 'all' has no meaning anyway.
           totalSeasons: item.type === 'show' ? item.childCount : undefined,
+          // The season-level equivalent: every episode Plex holds for it.
+          totalEpisodes: item.type === 'season' ? item.leafCount : undefined,
         }
       );
 

@@ -4,7 +4,7 @@ import type {
 } from '@server/api/maintainerr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  collectSeasonCandidateKeys,
+  collectEpisodeRowKeys,
   computeDaysUntilAction,
   hasDeletionSchedule,
   seasonFallbackFor,
@@ -12,10 +12,10 @@ import {
 
 /**
  * `computeDaysUntilAction` is the single source of truth for the Maintainerr
- * deletion countdown: `buildRenderContext` uses it to set `context.daysUntilAction`
- * and the season subpass (Phase 3) uses it to decide which seasons are still
- * "active". These tests lock in the join, the math, the soonest-collection
- * tie-break, and the guards that keep bad data from producing a NaN countdown.
+ * deletion countdown: `buildRenderContext` uses it to set
+ * `context.daysUntilAction`. These tests lock in the join, the math, the
+ * soonest-collection tie-break, and the guards that keep bad data from producing
+ * a NaN countdown.
  */
 
 const NOW = new Date('2026-01-31T00:00:00.000Z');
@@ -728,14 +728,8 @@ describe('computeDaysUntilAction show-level season fallback', () => {
 });
 
 /**
- * One input, and pointedly not two: the "Season deletion countdown" toggle is not
- * consulted here. It gates the season-poster subpass and the departed-season
- * cleanup, and a user is entitled to want the show poster marked without every
- * season poster being overlaid as well. Wiring that toggle back in would silently
- * take the show countdown away from those libraries.
- *
- * Which leaves the show-level fallback answering to its own control, whose default
- * - an unset config - is "Any season", develop's behavior.
+ * The "Maintainerr countdown" dropdown is the only input. A config with the
+ * fields unset reads as "Any"; new libraries are created with them set.
  */
 describe('seasonFallbackFor', () => {
   it('is all when the library asks for every season', () => {
@@ -780,10 +774,9 @@ describe('seasonFallbackFor', () => {
 });
 
 /**
- * The season subpass pre-filters collections with `hasDeletionSchedule` before
- * fetching Plex metadata for their members. It must accept exactly the collections
- * `computeDaysUntilAction` would go on to accept, or the subpass would fetch
- * metadata for seasons that can never render a countdown.
+ * Callers pre-filter collections with `hasDeletionSchedule` before fetching Plex
+ * metadata for their members. It must accept exactly the collections
+ * `computeDaysUntilAction` would go on to accept.
  */
 describe('hasDeletionSchedule', () => {
   it('accepts a finite positive deleteAfterDays', () => {
@@ -834,136 +827,397 @@ describe('hasDeletionSchedule', () => {
 });
 
 /**
- * The season subpass turns this selection into a Plex fetch, and the cleanup pass
- * reads an empty key set as "every tracked season departed" - the signal that
- * authorises restoring posters and deleting rows. So the distinction between
- * "no seasons" and "seasons we could not identify" is load-bearing.
+ * A season poster rolls up its episodes from episode-typed collections, under
+ * the same any / all-earliest / all-latest setting a show poster rolls up its
+ * seasons with. Dates below: an episode added on Jan N of a 30-day collection
+ * has N - 1 days left on Jan 31.
  */
-describe('collectSeasonCandidateKeys', () => {
-  it('collects keys from season collections with a deletion schedule', () => {
-    const selection = collectSeasonCandidateKeys([
-      makeCollection({
-        type: 'season',
-        deleteAfterDays: 30,
-        media: [
-          makeMedia({ mediaServerId: '25417' }),
-          makeMedia({ mediaServerId: '25431' }),
-        ],
-      }),
-    ]);
+describe('season poster countdown from its episodes', () => {
+  const SEASON = 's1';
+  // Plex parentage: three episodes of s1, one of another season.
+  const episodeSeasonKeys = new Map([
+    ['e1', SEASON],
+    ['e2', SEASON],
+    ['e3', SEASON],
+    ['x1', 's2'],
+  ]);
+  const episode = (key: string, day: number) =>
+    makeMedia({
+      mediaServerId: key,
+      addDate: `2026-01-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+    });
+  const episodes = (
+    media: MaintainerrMedia[],
+    partial: Partial<MaintainerrCollection> = {}
+  ) => makeCollection({ type: 'episode', media, ...partial });
 
-    expect(selection.keys).toEqual(new Set(['25417', '25431']));
-    expect(selection.seasonCollections).toBe(1);
-    expect(selection.mediaWithoutKey).toBe(0);
-    expect(selection.legacyTypedCollections).toBe(0);
+  const seasonDays = (
+    collections: MaintainerrCollection[],
+    dropdown: 'any' | 'all-earliest' | 'all-latest',
+    totalEpisodes: number | undefined = 3
+  ) =>
+    computeDaysUntilAction(collections, SEASON, {
+      mediaType: 'show',
+      itemType: 'season',
+      totalEpisodes,
+      seasonFallback: {
+        mode: dropdown === 'any' ? 'any' : 'all',
+        useLatestSeasonDate: dropdown === 'all-latest',
+        episodeSeasonKeys,
+      },
+    })?.days ?? null;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
   });
 
-  it('falls back to the v2 plexId when mediaServerId is absent', () => {
-    const selection = collectSeasonCandidateKeys([
-      makeCollection({
-        type: 'season',
-        media: [makeMedia({ mediaServerId: undefined, plexId: 25417 })],
-      }),
-    ]);
-
-    expect(selection.keys).toEqual(new Set(['25417']));
-    expect(selection.mediaWithoutKey).toBe(0);
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it('excludes non-season collections', () => {
-    const selection = collectSeasonCandidateKeys([
-      makeCollection({
-        type: 'movie',
-        media: [makeMedia({ mediaServerId: '111' })],
-      }),
-      makeCollection({
-        type: 'show',
-        media: [makeMedia({ mediaServerId: '222' })],
-      }),
-    ]);
+  const full = [
+    episodes([episode('e1', 6), episode('e2', 11), episode('e3', 21)]),
+  ];
+  const partial = [episodes([episode('e1', 6), episode('e2', 11)])];
 
-    expect(selection.keys.size).toBe(0);
-    expect(selection.seasonCollections).toBe(0);
-    expect(selection.mediaWithoutKey).toBe(0);
+  it('any: the soonest episode date, even for a partly scheduled season', () => {
+    expect(seasonDays(full, 'any')).toBe(5);
+    expect(seasonDays(partial, 'any')).toBe(5);
   });
 
-  it('excludes a season collection without a usable deletion schedule', () => {
-    const selection = collectSeasonCandidateKeys([
-      makeCollection({
-        type: 'season',
-        deleteAfterDays: 0,
-        media: [makeMedia({ mediaServerId: '25417' })],
-      }),
-    ]);
-
-    expect(selection.keys.size).toBe(0);
-    expect(selection.seasonCollections).toBe(0);
-    // Its media are never inspected, so they cannot read as ambiguous.
-    expect(selection.mediaWithoutKey).toBe(0);
+  it('all: earliest or latest once every episode is scheduled', () => {
+    expect(seasonDays(full, 'all-earliest')).toBe(5);
+    expect(seasonDays(full, 'all-latest')).toBe(20);
   });
 
-  it('counts a legacy numeric-typed collection and takes no keys from it', () => {
-    const selection = collectSeasonCandidateKeys([
-      makeCollection({
-        type: 3 as unknown as string,
-        media: [makeMedia({ mediaServerId: '25417' })],
-      }),
-    ]);
-
-    expect(selection.keys.size).toBe(0);
-    expect(selection.legacyTypedCollections).toBe(1);
-    expect(selection.seasonCollections).toBe(0);
+  it('all: nothing while an episode of the season is staying', () => {
+    expect(seasonDays(partial, 'all-earliest')).toBeNull();
+    expect(seasonDays(partial, 'all-latest')).toBeNull();
   });
 
-  it('counts an unidentifiable media entry rather than silently dropping it', () => {
-    const selection = collectSeasonCandidateKeys([
-      makeCollection({
-        type: 'season',
-        media: [
-          makeMedia({ mediaServerId: '25417' }),
-          makeMedia({ mediaServerId: undefined, plexId: undefined }),
-        ],
-      }),
-    ]);
-
-    expect(selection.keys).toEqual(new Set(['25417']));
-    expect(selection.mediaWithoutKey).toBe(1);
+  it('all: nothing when the episode count cannot be proven', () => {
+    // No leafCount from Plex.
+    expect(
+      computeDaysUntilAction(full, SEASON, {
+        itemType: 'season',
+        seasonFallback: {
+          mode: 'all',
+          useLatestSeasonDate: true,
+          episodeSeasonKeys,
+        },
+      })
+    ).toBeNull();
+    // More rows than Plex has episodes: a stale row inflated the join.
+    expect(seasonDays(full, 'all-latest', 2)).toBeNull();
   });
 
-  it('distinguishes an all-unidentifiable payload from a genuinely empty one', () => {
-    const malformed = collectSeasonCandidateKeys([
-      makeCollection({
-        type: 'season',
-        media: [makeMedia({ mediaServerId: undefined, plexId: undefined })],
-      }),
-    ]);
-    const empty = collectSeasonCandidateKeys([
-      makeCollection({ type: 'season', media: [] }),
-    ]);
+  it('ignores episodes of other seasons and episodes Plex could not place', () => {
+    const collections = [
+      episodes([episode('x1', 2), episode('unknown', 2), episode('e2', 11)]),
+    ];
 
-    // Both yield zero keys; only the malformed one signals ambiguity.
-    expect(malformed.keys.size).toBe(0);
-    expect(malformed.mediaWithoutKey).toBe(1);
-
-    expect(empty.keys.size).toBe(0);
-    expect(empty.mediaWithoutKey).toBe(0);
+    expect(seasonDays(collections, 'any')).toBe(10);
+    expect(seasonDays(collections, 'all-latest', 1)).toBe(10);
   });
 
-  it('dedupes a season present in two collections', () => {
-    const selection = collectSeasonCandidateKeys([
-      makeCollection({
-        id: 1,
-        type: 'season',
-        media: [makeMedia({ mediaServerId: '25417' })],
-      }),
-      makeCollection({
-        id: 2,
-        type: 'season',
-        media: [makeMedia({ mediaServerId: '25417' })],
-      }),
-    ]);
+  it('only episode-typed collections with a schedule contribute', () => {
+    const collections = [
+      episodes([episode('e1', 2)], { type: 'show' }),
+      episodes([episode('e1', 3)], { type: 4 as unknown as string }),
+      episodes([episode('e1', 4)], { deleteAfterDays: 0 }),
+      episodes([episode('e2', 11)]),
+    ];
 
-    expect(selection.keys).toEqual(new Set(['25417']));
-    expect(selection.seasonCollections).toBe(2);
+    expect(seasonDays(collections, 'any')).toBe(10);
+  });
+
+  it('an episode in several collections counts once, at its soonest date', () => {
+    const collections = [
+      episodes([episode('e1', 6), episode('e2', 11), episode('e3', 21)]),
+      // e3 again, on a 10-day schedule: 10 - 10 = 0 days left.
+      episodes([episode('e3', 21)], { id: 2, deleteAfterDays: 10 }),
+    ];
+
+    expect(seasonDays(collections, 'any')).toBe(0);
+    // Still three distinct episodes, so "all" is proven; e3 goes first now.
+    expect(seasonDays(collections, 'all-earliest')).toBe(0);
+    expect(seasonDays(collections, 'all-latest')).toBe(10);
+  });
+
+  it('a season in a season collection uses its own date, whatever its episodes say', () => {
+    const collections = [
+      makeCollection({ type: 'season', media: [episode(SEASON, 16)] }),
+      episodes([episode('e1', 6)]),
+    ];
+
+    for (const dropdown of ['any', 'all-earliest', 'all-latest'] as const) {
+      expect(seasonDays(collections, dropdown)).toBe(15);
+    }
+  });
+
+  it('a season in several season collections takes the soonest', () => {
+    const collections = [
+      makeCollection({ type: 'season', media: [episode(SEASON, 16)] }),
+      makeCollection({ id: 2, type: 'season', media: [episode(SEASON, 9)] }),
+    ];
+
+    expect(seasonDays(collections, 'all-latest')).toBe(8);
+  });
+
+  it('inherits nothing without the episode parentage or without a config', () => {
+    expect(
+      computeDaysUntilAction(full, SEASON, {
+        itemType: 'season',
+        totalEpisodes: 3,
+        seasonFallback: { mode: 'any', useLatestSeasonDate: true },
+      })
+    ).toBeNull();
+    expect(
+      computeDaysUntilAction(full, SEASON, {
+        itemType: 'season',
+        totalEpisodes: 3,
+      })
+    ).toBeNull();
+  });
+
+  it('never reports episodes as leaving seasons', () => {
+    expect(
+      computeDaysUntilAction(full, SEASON, {
+        itemType: 'season',
+        totalEpisodes: 3,
+        seasonFallback: {
+          mode: 'any',
+          useLatestSeasonDate: true,
+          episodeSeasonKeys,
+        },
+      })?.childItemsMatched
+    ).toBe(0);
+  });
+});
+
+describe("show poster 'all' countdown through its seasons' episodes", () => {
+  const SHOW = 'show-1';
+  // Plex parentage: s1 has two episodes, s2 one; f1 belongs to another library's copy.
+  const episodeSeasonKeys = new Map([
+    ['e1', 's1'],
+    ['e2', 's1'],
+    ['e3', 's2'],
+    ['f1e1', 'f1'],
+  ]);
+  const seasonDetails = new Map([
+    ['s1', { showKey: SHOW, leafCount: 2 }],
+    ['s2', { showKey: SHOW, leafCount: 1 }],
+    ['f1', { showKey: 'foreign-show', leafCount: 1 }],
+  ]);
+  // deleteAfterDays 30, so a row added on January `day` has `day - 1` days left.
+  const row = (key: string, day: number) =>
+    makeMedia({
+      mediaServerId: key,
+      addDate: `2026-01-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+    });
+  const episodes = (media: MaintainerrMedia[]) =>
+    makeCollection({ type: 'episode', title: 'Episodes', media });
+  const seasons = (media: MaintainerrMedia[]) =>
+    makeCollection({ id: 2, type: 'season', title: 'Seasons', media });
+
+  const show = (
+    collections: MaintainerrCollection[],
+    dropdown: 'any' | 'all-earliest' | 'all-latest',
+    totalSeasons = 2
+  ) =>
+    computeDaysUntilAction(collections, SHOW, {
+      mediaType: 'show',
+      itemType: 'show',
+      tmdbId: 100,
+      totalSeasons,
+      seasonFallback: {
+        mode: dropdown === 'any' ? 'any' : 'all',
+        useLatestSeasonDate: dropdown === 'all-latest',
+        episodeSeasonKeys,
+        seasonDetails,
+      },
+    });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const everyEpisode = [episodes([row('e1', 6), row('e2', 11), row('e3', 21)])];
+
+  it('counts a season once every one of its episodes is scheduled', () => {
+    // s1 is 5 (earliest) or 10 (latest), s2 is 20.
+    expect(show(everyEpisode, 'all-earliest')?.days).toBe(5);
+    expect(show(everyEpisode, 'all-latest')?.days).toBe(20);
+    expect(show(everyEpisode, 'all-latest')?.childItemsMatched).toBe(2);
+  });
+
+  it('dates each season as its own poster would be dated', () => {
+    // Only s1 in the show: latest must be its last episode, earliest its first.
+    const s1Only = [episodes([row('e1', 6), row('e2', 11)])];
+
+    expect(show(s1Only, 'all-latest', 1)?.days).toBe(10);
+    expect(show(s1Only, 'all-earliest', 1)?.days).toBe(5);
+  });
+
+  it('stays silent while one episode of one season is staying', () => {
+    const missing = [episodes([row('e1', 6), row('e3', 21)])];
+
+    expect(show(missing, 'all-earliest')).toBeNull();
+    expect(show(missing, 'all-latest')).toBeNull();
+  });
+
+  it('stays silent while a season has nothing scheduled at all', () => {
+    expect(show(everyEpisode, 'all-latest', 3)).toBeNull();
+  });
+
+  it('mixes seasons in a season collection with seasons covered by episodes', () => {
+    const mixed = [
+      seasons([row('s2', 16)]),
+      episodes([row('e1', 6), row('e2', 11)]),
+    ];
+
+    expect(show(mixed, 'all-earliest')?.days).toBe(5);
+    const latest = show(mixed, 'all-latest');
+    expect(latest?.days).toBe(15);
+    expect(latest?.collection.title).toBe('Seasons');
+    expect(latest?.childItemsMatched).toBe(2);
+  });
+
+  it("a season's own row wins over its episodes", () => {
+    const both = [seasons([row('s2', 16)]), ...everyEpisode];
+
+    // s2's episode says 20; its season row says 15.
+    expect(show(both, 'all-latest')?.days).toBe(15);
+  });
+
+  it("a season's own row wins even when its date is unreadable", () => {
+    const unreadable = [
+      seasons([makeMedia({ mediaServerId: 's2', addDate: 'not-a-date' })]),
+      ...everyEpisode,
+    ];
+
+    // The season poster shows nothing, so the show poster must not either.
+    expect(show(unreadable, 'all-latest')).toBeNull();
+  });
+
+  it("ignores another library's episodes that share the tmdbId", () => {
+    // s2 is staying; the foreign season is fully scheduled and would make two.
+    const foreign = [episodes([row('e1', 6), row('e2', 11), row('f1e1', 21)])];
+
+    expect(show(foreign, 'all-latest')).toBeNull();
+  });
+
+  it('needs the season details from Plex', () => {
+    expect(
+      computeDaysUntilAction(everyEpisode, SHOW, {
+        mediaType: 'show',
+        tmdbId: 100,
+        totalSeasons: 2,
+        seasonFallback: {
+          mode: 'all',
+          useLatestSeasonDate: true,
+          episodeSeasonKeys,
+        },
+      })
+    ).toBeNull();
+  });
+
+  it('does not need a tmdbId, since the episodes join on Plex parentage', () => {
+    expect(
+      computeDaysUntilAction(everyEpisode, SHOW, {
+        mediaType: 'show',
+        totalSeasons: 2,
+        seasonFallback: {
+          mode: 'all',
+          useLatestSeasonDate: true,
+          episodeSeasonKeys,
+          seasonDetails,
+        },
+      })?.days
+    ).toBe(20);
+  });
+
+  it("leaves 'any' as it was: soonest row, episodes not counted as seasons", () => {
+    const partial = [episodes([row('e2', 11)])];
+
+    expect(show(partial, 'any')?.days).toBe(10);
+    expect(show(partial, 'any')?.childItemsMatched).toBe(0);
+  });
+
+  it('gives an episode its own date and never a rollup', () => {
+    const episode = (key: string) =>
+      computeDaysUntilAction(everyEpisode, key, {
+        mediaType: 'show',
+        itemType: 'episode',
+        tmdbId: 100,
+        seasonFallback: { mode: 'any', useLatestSeasonDate: true },
+      });
+
+    expect(episode('e2')?.days).toBe(10);
+    expect(episode('unscheduled')).toBeNull();
+  });
+});
+
+describe('collectEpisodeRowKeys', () => {
+  it('collects keyed rows of scheduled episode collections in the library', () => {
+    const keys = collectEpisodeRowKeys(
+      [
+        makeCollection({
+          type: 'episode',
+          libraryId: 2,
+          media: [
+            makeMedia({ mediaServerId: 'e1' }),
+            makeMedia({ mediaServerId: undefined, plexId: 7 }),
+            makeMedia({ mediaServerId: undefined, plexId: undefined }),
+          ],
+        }),
+        // Same episode in a second collection.
+        makeCollection({
+          type: 'episode',
+          libraryId: 2,
+          media: [makeMedia({ mediaServerId: 'e1' })],
+        }),
+        makeCollection({
+          type: 'season',
+          libraryId: 2,
+          media: [makeMedia({ mediaServerId: 'season' })],
+        }),
+        makeCollection({
+          type: 'episode',
+          libraryId: 2,
+          deleteAfterDays: 0,
+          media: [makeMedia({ mediaServerId: 'unscheduled' })],
+        }),
+        makeCollection({
+          type: 'episode',
+          libraryId: 3,
+          media: [makeMedia({ mediaServerId: 'other-library' })],
+        }),
+      ],
+      '2'
+    );
+
+    expect(keys).toEqual(new Set(['e1', '7']));
+  });
+
+  it('keeps a collection that names no library', () => {
+    const keys = collectEpisodeRowKeys(
+      [
+        makeCollection({
+          type: 'episode',
+          libraryId: undefined as unknown as number,
+          media: [makeMedia({ mediaServerId: 'e1' })],
+        }),
+      ],
+      '2'
+    );
+
+    expect(keys).toEqual(new Set(['e1']));
   });
 });
