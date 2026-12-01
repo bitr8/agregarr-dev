@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   canonicalPayload,
   detokeniseAssetPaths,
+  MAX_CONDITION_RULES,
+  MAX_CONDITION_SECTIONS,
+  MAX_ELEMENTS,
   NEWER_FORMAT_MESSAGE,
   NOT_OVERLAY_FILE_MESSAGE,
   payloadHash,
@@ -426,8 +429,18 @@ describe('validateManifest', () => {
       { sections: [{ rules: [3] }] },
       { sections: [{ sectionOperator: 'xor', rules: [rule] }] },
       { sections: [{ rules: [{ ...rule, ruleOperator: 'xor' }] }] },
-      { sections: Array.from({ length: 51 }, () => ({ rules: [] })) },
-      { sections: [{ rules: Array.from({ length: 101 }, () => rule) }] },
+      {
+        sections: Array.from({ length: MAX_CONDITION_SECTIONS + 1 }, () => ({
+          rules: [],
+        })),
+      },
+      {
+        sections: [
+          {
+            rules: Array.from({ length: MAX_CONDITION_RULES + 1 }, () => rule),
+          },
+        ],
+      },
     ];
     for (const condition of bad) {
       expect(invalid(withApp(condition))).toMatch(/applicationCondition/);
@@ -442,8 +455,17 @@ describe('validateManifest', () => {
           { sectionOperator: 'and', rules: [{ field: 'b', operator: 'gt' }] },
         ],
       },
-      { sections: Array.from({ length: 50 }, () => ({ rules: [] })) },
-      { sections: [{ rules: Array.from({ length: 100 }, () => rule) }] },
+      { sections: Array.from({ length: 84 }, () => ({ rules: [rule] })) },
+      {
+        sections: Array.from({ length: MAX_CONDITION_SECTIONS }, () => ({
+          rules: [],
+        })),
+      },
+      {
+        sections: [
+          { rules: Array.from({ length: MAX_CONDITION_RULES }, () => rule) },
+        ],
+      },
     ];
     for (const condition of good) {
       expect(() => validateManifest(withApp(condition), names)).not.toThrow();
@@ -532,7 +554,7 @@ describe('validateManifest', () => {
       invalid(manifest({ templates: [entry({ tags: ['x'.repeat(101)] })] }))
     ).toMatch(/tags/);
     const many = entry();
-    many.templateData.elements = Array(501).fill({
+    many.templateData.elements = Array(MAX_ELEMENTS + 1).fill({
       type: 'tile',
       x: 0,
       y: 0,
@@ -541,7 +563,7 @@ describe('validateManifest', () => {
       properties: {},
     });
     expect(invalid(manifest({ templates: [redo(many)], assets: [] }))).toMatch(
-      /more than 500/
+      new RegExp(`more than ${MAX_ELEMENTS}`)
     );
     const maps = entry();
     maps.templateData.elements = [

@@ -67,11 +67,11 @@ export const MAX_TEMPLATES = 100;
 export const MAX_ASSETS = 99;
 export const MAX_TAGS = 50;
 export const MAX_TAG_LENGTH = 100;
-export const MAX_ELEMENTS = 500;
+export const MAX_ELEMENTS = 2000;
 export const MAX_MAPPINGS = 1000;
 export const MAX_NAME_LENGTH = 200;
-export const MAX_CONDITION_SECTIONS = 50;
-export const MAX_CONDITION_RULES = 100;
+export const MAX_CONDITION_SECTIONS = 1000;
+export const MAX_CONDITION_RULES = 1000;
 
 const TEMPLATE_TYPES: readonly OverlayTemplateType[] = [
   'rating',
