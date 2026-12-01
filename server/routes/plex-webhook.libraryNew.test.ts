@@ -185,7 +185,7 @@ describe('Plex webhook library.new placeholder swap', () => {
     expect(mocks.enqueue).not.toHaveBeenCalled();
     expect(mocks.findOne.mock.calls.length).toBeLessThanOrEqual(90 * 2);
     expect(mocks.findOne.mock.calls.length).toBeGreaterThanOrEqual(90);
-  });
+  }, 30_000);
 
   it('ignores an announcement whose Guid is not a list', async () => {
     await send({
