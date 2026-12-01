@@ -11,6 +11,7 @@ import {
   buildResolveChoices,
   canImport,
   defaultTicked,
+  mergeResolvedRow,
   outcomeLabelKey,
   statusHasCheckbox,
 } from './logic';
@@ -97,7 +98,7 @@ const ImportSetDialog: React.FC<ImportSetDialogProps> = ({
   const handleResolve = async (key: string, mode: 'replace' | 'copy') => {
     setBusy(true);
     try {
-      await importSetFile(
+      const response = await importSetFile(
         file,
         buildResolveChoices({
           rows: inspect.rows,
@@ -106,6 +107,11 @@ const ImportSetDialog: React.FC<ImportSetDialogProps> = ({
           manifestHash: inspect.manifestHash,
           direction: inspect.direction,
         })
+      );
+      setResult((prev) =>
+        prev
+          ? { ...prev, rows: mergeResolvedRow(prev.rows, response.rows, key) }
+          : prev
       );
       setResolved((prev) => ({ ...prev, [key]: mode }));
       onChanged();
@@ -197,9 +203,10 @@ const ImportSetDialog: React.FC<ImportSetDialogProps> = ({
             okText={intl.formatMessage(messages.replaceButton)}
             okButtonType="danger"
             okDisabled={busy}
+            cancelDisabled={busy}
           >
             {intl.formatMessage(messages.replaceBody, {
-              template: confirmRow.name,
+              template: confirmRow.currentName ?? confirmRow.name,
               revision: inspect.set.revision,
             })}
           </Modal>
@@ -213,6 +220,7 @@ const ImportSetDialog: React.FC<ImportSetDialogProps> = ({
       title={intl.formatMessage(messages.importTitle)}
       onCancel={onClose}
       cancelText={intl.formatMessage(globalMessages.cancel)}
+      cancelDisabled={busy}
       onOk={handleImport}
       okText={intl.formatMessage(
         isOlder ? messages.importOlder : messages.importButton

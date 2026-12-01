@@ -143,13 +143,17 @@ const parseError = async (
   response: Response,
   fallback: string
 ): Promise<ApiError> => {
-  let body: { error?: string; code?: string } = {};
+  let body: { error?: string; message?: string; code?: string } = {};
   try {
     body = await response.json();
   } catch {
     // non-JSON error body
   }
-  return new ApiError(response.status, body.error || fallback, body.code);
+  return new ApiError(
+    response.status,
+    body.error || body.message || fallback,
+    body.code
+  );
 };
 
 const requestJson = async <T>(

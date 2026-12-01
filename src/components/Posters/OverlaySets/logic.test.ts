@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InspectRow, OverlaySetSummary, SetMember } from './api';
 import {
+  applyResultParts,
   buildImportChoices,
   buildResolveChoices,
   canExport,
@@ -11,7 +12,9 @@ import {
   exportFileName,
   librariesForSet,
   librariesWithMembers,
+  mergeResolvedRow,
   needsTargetsKind,
+  orderByPrefill,
   orderedSetMembers,
   outcomeLabelKey,
   slugify,
@@ -114,7 +117,8 @@ describe('import rows', () => {
     });
     expect(replace.replace).toEqual(['d']);
     expect(replace.copy).toEqual([]);
-    expect(replace.skip).toEqual(['a', 'b', 'c', 'e']);
+    expect(replace.skip).toEqual(['a', 'b', 'c']);
+    expect(replace.skip).not.toContain('e');
     const copy = buildResolveChoices({
       rows,
       key: 'd',
@@ -283,5 +287,86 @@ describe('export', () => {
   it('toggles media types in a stable order', () => {
     expect(toggleMediaType(['show'], 'movie')).toEqual(['movie', 'show']);
     expect(toggleMediaType(['movie', 'show'], 'movie')).toEqual(['show']);
+  });
+});
+
+describe('resolve with an edited and a retired row', () => {
+  const mixed: InspectRow[] = [
+    { key: 'x', name: 'X', status: 'edited', templateId: 1, currentName: 'X' },
+    { key: 'y', name: 'Y', status: 'update', templateId: 2, currentName: 'Y' },
+    { key: 'r', name: 'R', status: 'retired', templateId: 3, currentName: 'R' },
+  ];
+
+  it('never sends retired keys, and skips only the other file rows', () => {
+    const choices = buildResolveChoices({
+      rows: mixed,
+      key: 'x',
+      mode: 'copy',
+      manifestHash: 'h',
+      direction: 'newer',
+    });
+    expect(choices.skip).toEqual(['y']);
+    expect(choices.copy).toEqual(['x']);
+    const all = [...choices.skip, ...choices.replace, ...choices.copy];
+    expect(all).not.toContain('r');
+  });
+});
+
+describe('mergeResolvedRow', () => {
+  const prev = [
+    { key: 'a', name: 'A', templateId: 1, outcome: 'kept' },
+    { key: 'b', name: 'B', templateId: 2, outcome: 'updated' },
+  ];
+
+  it('swaps in only the resolved row from the response', () => {
+    const response = [
+      { key: 'a', name: 'A (set r4)', templateId: 9, outcome: 'copied' },
+      { key: 'b', name: 'B', templateId: 2, outcome: 'skipped' },
+    ];
+    const merged = mergeResolvedRow(prev, response, 'a');
+    expect(merged[0]).toEqual(response[0]);
+    expect(merged[1]).toEqual(prev[1]);
+  });
+
+  it('keeps the rows when the response lacks the key', () => {
+    expect(mergeResolvedRow(prev, [], 'a')).toEqual(prev);
+  });
+});
+
+describe('orderByPrefill', () => {
+  const sug = (templateId: number, stackOrder: number) => ({
+    templateId,
+    stackOrder,
+    mediaTypes: ['movie' as const],
+    defaultEnabled: true,
+  });
+
+  it('sorts ascending by stackOrder with ties in selection order', () => {
+    const items = [{ templateId: 1 }, { templateId: 2 }, { templateId: 3 }];
+    const out = orderByPrefill(items, [sug(1, 5), sug(2, 1), sug(3, 5)]);
+    expect(out.map((i) => i.templateId)).toEqual([2, 1, 3]);
+  });
+
+  it('puts templates without a suggestion last in selection order', () => {
+    const items = [{ templateId: 7 }, { templateId: 1 }, { templateId: 8 }];
+    const out = orderByPrefill(items, [sug(1, 0)]);
+    expect(out.map((i) => i.templateId)).toEqual([1, 7, 8]);
+  });
+});
+
+describe('applyResultParts', () => {
+  it('drops zero parts', () => {
+    expect(
+      applyResultParts({ enabled: 3, optInOff: 0, othersTurnedOff: 2 })
+    ).toEqual([
+      { part: 'enabled', count: 3 },
+      { part: 'others', count: 2 },
+    ]);
+  });
+
+  it('is empty when everything is zero', () => {
+    expect(
+      applyResultParts({ enabled: 0, optInOff: 0, othersTurnedOff: 0 })
+    ).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@ import { useToasts } from 'react-toast-notifications';
 import useSWR from 'swr';
 import type { ApplyResponse, OverlaySetSummary } from './api';
 import { applySet, previewApply } from './api';
-import { librariesForSet, needsTargetsKind } from './logic';
+import { applyResultParts, librariesForSet, needsTargetsKind } from './logic';
 import messages from './messages';
 
 interface PlexLibrary {
@@ -19,13 +19,19 @@ interface ApplySetDialogProps {
   set: OverlaySetSummary;
   onClose: () => void;
   onFineTune: (libraryId: string) => void;
-  onApplied: () => void;
+  onApplied: (libraryId: string) => void;
 }
 
 const needsMessages = {
   season: messages.needsSeason,
   episode: messages.needsEpisode,
   both: messages.needsSeasonEpisode,
+} as const;
+
+const partMessages = {
+  enabled: messages.appliedEnabled,
+  optIn: messages.appliedOptIn,
+  others: messages.appliedOthers,
 } as const;
 
 const ApplySetDialog: React.FC<ApplySetDialogProps> = ({
@@ -36,7 +42,7 @@ const ApplySetDialog: React.FC<ApplySetDialogProps> = ({
 }) => {
   const intl = useIntl();
   const { addToast } = useToasts();
-  const { data: allLibraries } = useSWR<PlexLibrary[]>(
+  const { data: allLibraries, error: librariesError } = useSWR<PlexLibrary[]>(
     '/api/v1/settings/plex/libraries'
   );
   const libraries = useMemo(
@@ -90,7 +96,7 @@ const ApplySetDialog: React.FC<ApplySetDialogProps> = ({
           libraries.find((l) => l.key === selectedLibraryId)?.name ?? '',
         result,
       });
-      onApplied();
+      onApplied(selectedLibraryId);
     } catch (error) {
       addToast(error instanceof Error ? error.message : 'Apply failed', {
         appearance: 'error',
@@ -104,6 +110,7 @@ const ApplySetDialog: React.FC<ApplySetDialogProps> = ({
   const title = intl.formatMessage(messages.applyTitle, { set: set.name });
 
   if (applied) {
+    const parts = applyResultParts(applied.result);
     return (
       <Modal
         title={title}
@@ -113,13 +120,17 @@ const ApplySetDialog: React.FC<ApplySetDialogProps> = ({
         secondaryText={intl.formatMessage(messages.fineTune)}
         backgroundClickable={false}
       >
-        {intl.formatMessage(messages.applied, {
-          set: set.name,
-          library: applied.libraryName,
-          enabled: applied.result.enabled,
-          optIn: applied.result.optInOff,
-          others: applied.result.othersTurnedOff,
-        })}
+        {parts.length === 0
+          ? intl.formatMessage(messages.estimateNone)
+          : intl.formatMessage(messages.applied, {
+              set: set.name,
+              library: applied.libraryName,
+              parts: parts
+                .map(({ part, count }) =>
+                  intl.formatMessage(partMessages[part], { count })
+                )
+                .join(', '),
+            })}
       </Modal>
     );
   }
@@ -131,12 +142,17 @@ const ApplySetDialog: React.FC<ApplySetDialogProps> = ({
       title={title}
       onCancel={onClose}
       cancelText={intl.formatMessage(globalMessages.cancel)}
+      cancelDisabled={busy}
       onOk={handleApply}
       okText={intl.formatMessage(messages.apply)}
       okDisabled={busy || !preview || !selectedLibraryId}
       backgroundClickable={false}
     >
-      {allLibraries && libraries.length === 0 ? (
+      {librariesError ? (
+        <p className="text-red-400">
+          {intl.formatMessage(messages.librariesLoadFailed)}
+        </p>
+      ) : allLibraries && libraries.length === 0 ? (
         <p>{intl.formatMessage(messages.noLibraries)}</p>
       ) : (
         <div className="flex flex-col gap-4">

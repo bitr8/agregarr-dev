@@ -49,8 +49,13 @@ const messages = defineMessages({
   estimate: 'Re-renders about {count} posters on the next sync.',
   estimateNone: 'Nothing changes on this library.',
   apply: 'Apply',
-  applied:
-    'Applied {set} to {library}: {enabled} enabled, {optIn} opt-in templates added but left off, {others} others turned off.',
+  applied: 'Applied {set} to {library}: {parts}.',
+  appliedEnabled: '{count} enabled',
+  appliedOptIn: '{count} opt-in templates added but left off',
+  appliedOthers: '{count} others turned off',
+  setsLoadFailed: 'Failed to load overlay sets',
+  librariesLoadFailed: 'Failed to load libraries',
+  exportDefaultsFailed: 'Failed to load export defaults',
   fineTune: 'Fine-tune order',
   done: 'Done',
 

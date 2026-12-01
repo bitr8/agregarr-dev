@@ -9,6 +9,7 @@ interface SetBarProps {
   onExport: () => void;
   onExportAsNew: () => void;
   onImportNewer: () => void;
+  importDisabled?: boolean;
   onRemove: () => void;
 }
 
@@ -18,6 +19,7 @@ const SetBar: React.FC<SetBarProps> = ({
   onExport,
   onExportAsNew,
   onImportNewer,
+  importDisabled = false,
   onRemove,
 }) => {
   const intl = useIntl();
@@ -44,7 +46,12 @@ const SetBar: React.FC<SetBarProps> = ({
         <Button buttonType="ghost" buttonSize="sm" onClick={onExportAsNew}>
           {intl.formatMessage(messages.exportAsNewSet)}
         </Button>
-        <Button buttonType="ghost" buttonSize="sm" onClick={onImportNewer}>
+        <Button
+          buttonType="ghost"
+          buttonSize="sm"
+          disabled={importDisabled}
+          onClick={onImportNewer}
+        >
           {intl.formatMessage(messages.importNewer)}
         </Button>
         <Button buttonType="ghost" buttonSize="sm" onClick={onRemove}>

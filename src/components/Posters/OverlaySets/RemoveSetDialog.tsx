@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
 import useSWR from 'swr';
-import type { OverlaySetSummary, RemoveRequest } from './api';
+import type { OverlaySetSummary, RemoveRequest, RemoveResponse } from './api';
 import { removeSet } from './api';
 import { librariesWithMembers, setTemplateIds } from './logic';
 import messages from './messages';
@@ -18,7 +18,7 @@ interface PlexLibrary {
 interface RemoveSetDialogProps {
   set: OverlaySetSummary;
   onClose: () => void;
-  onRemoved: (uninstalled: boolean) => void;
+  onRemoved: (response: RemoveResponse, request: RemoveRequest) => void;
 }
 
 const radioClass =
@@ -31,10 +31,10 @@ const RemoveSetDialog: React.FC<RemoveSetDialogProps> = ({
 }) => {
   const intl = useIntl();
   const { addToast } = useToasts();
-  const { data: libraries } = useSWR<PlexLibrary[]>(
+  const { data: libraries, error: librariesError } = useSWR<PlexLibrary[]>(
     '/api/v1/settings/plex/libraries'
   );
-  const { data: configsData } = useSWR<{
+  const { data: configsData, error: configsError } = useSWR<{
     configs: { libraryId: string; enabledOverlays: { templateId: number }[] }[];
   }>('/api/v1/overlay-library-configs');
   const [mode, setMode] = useState<'libraries' | 'uninstall'>('libraries');
@@ -56,8 +56,8 @@ const RemoveSetDialog: React.FC<RemoveSetDialogProps> = ({
         : { mode: 'uninstall', templates };
     setBusy(true);
     try {
-      await removeSet(set.uuid, request);
-      onRemoved(mode === 'uninstall');
+      const response = await removeSet(set.uuid, request);
+      onRemoved(response, request);
     } catch (error) {
       addToast(error instanceof Error ? error.message : 'Remove failed', {
         appearance: 'error',
@@ -80,6 +80,7 @@ const RemoveSetDialog: React.FC<RemoveSetDialogProps> = ({
       title={intl.formatMessage(messages.removeTitle, { set: set.name })}
       onCancel={onClose}
       cancelText={intl.formatMessage(globalMessages.cancel)}
+      cancelDisabled={busy}
       onOk={handleRemove}
       okText={intl.formatMessage(messages.remove)}
       okButtonType="danger"
@@ -87,6 +88,11 @@ const RemoveSetDialog: React.FC<RemoveSetDialogProps> = ({
       backgroundClickable={false}
     >
       <div className="flex flex-col gap-4">
+        {(librariesError || configsError) && (
+          <p className="text-red-400">
+            {intl.formatMessage(messages.librariesLoadFailed)}
+          </p>
+        )}
         <div>
           <label className="flex items-center gap-3">
             <input

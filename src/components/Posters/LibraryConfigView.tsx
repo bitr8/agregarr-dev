@@ -430,11 +430,13 @@ const LibraryConfigView: React.FC = () => {
       setSelectedLibraryName(library.name);
       setSelectedLibraryType(library.type);
     }
-    router.replace(
-      { pathname: router.pathname, query: { tab: 'libraries' } },
-      undefined,
-      { shallow: true }
-    );
+    router
+      .replace(
+        { pathname: router.pathname, query: { tab: 'libraries' } },
+        undefined,
+        { shallow: true }
+      )
+      .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [configureQuery, librariesData]);
 

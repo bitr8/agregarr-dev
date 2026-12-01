@@ -18,7 +18,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Bars3Icon } from '@heroicons/react/24/solid';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
 import type { OverlaySetSummary } from './api';
@@ -28,6 +28,7 @@ import {
   canExport,
   exportDisabledReason,
   exportFileName,
+  orderByPrefill,
   orderedSetMembers,
   toggleMediaType,
 } from './logic';
@@ -153,6 +154,9 @@ const ExportSetDialog: React.FC<ExportSetDialogProps> = ({
   const [pending, setPending] = useState<Set<number>>(new Set());
   const [fonts, setFonts] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const touchedRef = useRef<Set<number>>(new Set());
+  const reorderedRef = useRef(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -161,7 +165,10 @@ const ExportSetDialog: React.FC<ExportSetDialogProps> = ({
     })
   );
 
-  const idsKey = items.map((i) => i.templateId).join(',');
+  const idsKey = items
+    .map((i) => i.templateId)
+    .sort((a, b) => a - b)
+    .join(',');
 
   useEffect(() => {
     if (!idsKey) {
@@ -176,29 +183,43 @@ const ExportSetDialog: React.FC<ExportSetDialogProps> = ({
         if (reuseUuid && prefill.set) {
           setRevision(prefill.set.nextRevision);
         }
-        setItems((prev) =>
-          prev.map((item) => {
+        setItems((prev) => {
+          const filled = prev.map((item) => {
             const suggestion = prefill.templates.find(
               (t) => t.templateId === item.templateId
             );
-            return pending.has(item.templateId) && suggestion
+            return pending.has(item.templateId) &&
+              !touchedRef.current.has(item.templateId) &&
+              suggestion
               ? {
                   ...item,
                   mediaTypes: suggestion.mediaTypes,
                   defaultEnabled: suggestion.defaultEnabled,
                 }
               : item;
-          })
-        );
+          });
+          return !sourceSet && !reorderedRef.current
+            ? orderByPrefill(filled, prefill.templates)
+            : filled;
+        });
         setPending(new Set());
+        setLoadedKey(idsKey);
       })
-      .catch(() => {
-        if (!cancelled) setFonts([]);
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setFonts([]);
+        addToast(
+          error instanceof Error && error.message
+            ? error.message
+            : intl.formatMessage(messages.exportDefaultsFailed),
+          { appearance: 'error', autoDismiss: true }
+        );
+        setLoadedKey(idsKey);
       });
     return () => {
       cancelled = true;
     };
-    // pending is read when the response lands, it must not retrigger the fetch
+    // pending, sourceSet and the toast helpers are read when the response lands
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idsKey, reuseUuid]);
 
@@ -209,6 +230,7 @@ const ExportSetDialog: React.FC<ExportSetDialogProps> = ({
 
   const toggleTemplate = (id: number) => {
     if (items.some((i) => i.templateId === id)) {
+      touchedRef.current.delete(id);
       setItems((prev) => prev.filter((i) => i.templateId !== id));
       return;
     }
@@ -219,6 +241,7 @@ const ExportSetDialog: React.FC<ExportSetDialogProps> = ({
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
+    reorderedRef.current = true;
     setItems((prev) => {
       const from = prev.findIndex((i) => i.templateId === active.id);
       const to = prev.findIndex((i) => i.templateId === over.id);
@@ -261,9 +284,10 @@ const ExportSetDialog: React.FC<ExportSetDialogProps> = ({
       title={intl.formatMessage(messages.exportTitle)}
       onCancel={onClose}
       cancelText={intl.formatMessage(globalMessages.cancel)}
+      cancelDisabled={busy}
       onOk={handleExport}
       okText={intl.formatMessage(messages.export)}
-      okDisabled={busy || !canExport(name, items)}
+      okDisabled={busy || loadedKey !== idsKey || !canExport(name, items)}
       backgroundClickable={false}
       customMaxWidth="sm:max-w-3xl"
     >
@@ -365,13 +389,14 @@ const ExportSetDialog: React.FC<ExportSetDialogProps> = ({
                       key={item.templateId}
                       item={item}
                       name={nameById.get(item.templateId) ?? ''}
-                      onChange={(next) =>
+                      onChange={(next) => {
+                        touchedRef.current.add(next.templateId);
                         setItems((prev) =>
                           prev.map((i) =>
                             i.templateId === next.templateId ? next : i
                           )
-                        )
-                      }
+                        );
+                      }}
                     />
                   ))}
                 </div>

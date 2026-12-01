@@ -21,7 +21,7 @@ import { useRouter } from 'next/router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
-import useSWR from 'swr';
+import useSWR, { mutate as globalMutate } from 'swr';
 import LibraryConfigView from './LibraryConfigView';
 import type { InspectSetResult, OverlaySetSummary } from './OverlaySets/api';
 import { fetchSets, inspectFile, SETS_KEY } from './OverlaySets/api';
@@ -103,6 +103,7 @@ const OverlaysPageView: React.FC = () => {
   const [exportMode, setExportMode] = useState<ExportMode | null>(null);
   const [applyOpen, setApplyOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
   const expectSetUuidRef = useRef<string | null>(null);
   const [gridSize, setGridSize] = useState<'xs' | 'small' | 'medium' | 'large'>(
     () => {
@@ -205,10 +206,11 @@ const OverlaysPageView: React.FC = () => {
     }[];
   }>('/api/v1/overlay-library-configs');
 
-  const { data: setsData, mutate: mutateSets } = useSWR<OverlaySetSummary[]>(
-    SETS_KEY,
-    fetchSets
-  );
+  const {
+    data: setsData,
+    error: setsError,
+    mutate: mutateSets,
+  } = useSWR<OverlaySetSummary[]>(SETS_KEY, fetchSets);
   const sets = useMemo(() => setsData ?? [], [setsData]);
   const setChips = useMemo(() => chipLabels(sets), [sets]);
   const setInfo = useMemo(() => templateSetInfo(sets), [sets]);
@@ -320,8 +322,9 @@ const OverlaysPageView: React.FC = () => {
     if (event.target) {
       event.target.value = '';
     }
-    if (!file) return;
+    if (!file || importing) return;
 
+    setImporting(true);
     try {
       if (!file.name.endsWith('.zip')) {
         throw new Error(
@@ -360,6 +363,8 @@ const OverlaysPageView: React.FC = () => {
       });
     } catch (error) {
       showImportError(error instanceof Error ? error.message : undefined);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -373,16 +378,30 @@ const OverlaysPageView: React.FC = () => {
     mutateSets();
   };
 
+  const exportedSet = () => {
+    refreshSetData();
+    setTimeout(() => mutateSets(), 1500);
+  };
+
+  const refreshLibraryConfigs = (libraryIds: string[]) => {
+    mutateLibraryConfigs();
+    libraryIds.forEach((id) =>
+      globalMutate(`/api/v1/overlay-library-configs/${id}`)
+    );
+  };
+
   const handleFineTune = (libraryId: string) => {
     setApplyOpen(false);
-    router.push(
-      {
-        pathname: router.pathname,
-        query: { tab: 'libraries', configure: libraryId },
-      },
-      undefined,
-      { shallow: true }
-    );
+    router
+      .push(
+        {
+          pathname: router.pathname,
+          query: { tab: 'libraries', configure: libraryId },
+        },
+        undefined,
+        { shallow: true }
+      )
+      .catch(() => undefined);
   };
 
   const handleSave = async (data: {
@@ -601,6 +620,7 @@ const OverlaysPageView: React.FC = () => {
             <Button
               buttonType="ghost"
               onClick={handleImportTemplate}
+              disabled={importing}
               className="flex items-center space-x-2"
             >
               <ArrowUpTrayIcon className="h-4 w-4" />
@@ -680,6 +700,11 @@ const OverlaysPageView: React.FC = () => {
       {/* Tab content */}
       {activeTab === 'templates' && (
         <>
+          {setsError && (
+            <div className="mb-3 text-sm text-red-400">
+              {intl.formatMessage(setMessages.setsLoadFailed)}
+            </div>
+          )}
           {/* Set and tag filter chips */}
           {(uniqueTags.length > 0 || sets.length > 0) && (
             <div className="mb-4 flex flex-wrap gap-2">
@@ -743,6 +768,7 @@ const OverlaysPageView: React.FC = () => {
                 setExportMode({ kind: 'set', set: selectedSet, asNew: true })
               }
               onImportNewer={handleImportNewer}
+              importDisabled={importing}
               onRemove={() => setRemoveOpen(true)}
             />
           )}
@@ -754,7 +780,7 @@ const OverlaysPageView: React.FC = () => {
             <OverlayTemplateGrid
               templates={gridTemplates}
               setInfo={setInfo}
-              onTemplateUpdate={mutateTemplates}
+              onTemplateUpdate={refreshSetData}
               selectedTag={selectedTag}
               gridSize={gridSize}
             />
@@ -785,6 +811,7 @@ const OverlaysPageView: React.FC = () => {
 
       {setImport && (
         <ImportSetDialog
+          key={setImport.inspect.manifestHash}
           file={setImport.file}
           inspect={setImport.inspect}
           onClose={() => setSetImport(null)}
@@ -798,7 +825,7 @@ const OverlaysPageView: React.FC = () => {
           templates={templates}
           sets={sets}
           onClose={() => setExportMode(null)}
-          onExported={refreshSetData}
+          onExported={exportedSet}
         />
       )}
 
@@ -807,7 +834,7 @@ const OverlaysPageView: React.FC = () => {
           set={selectedSet}
           onClose={() => setApplyOpen(false)}
           onFineTune={handleFineTune}
-          onApplied={() => mutateLibraryConfigs()}
+          onApplied={(libraryId) => refreshLibraryConfigs([libraryId])}
         />
       )}
 
@@ -815,11 +842,24 @@ const OverlaysPageView: React.FC = () => {
         <RemoveSetDialog
           set={selectedSet}
           onClose={() => setRemoveOpen(false)}
-          onRemoved={(uninstalled) => {
+          onRemoved={(response, request) => {
+            const uninstalled = request.mode === 'uninstall';
             setRemoveOpen(false);
             if (uninstalled) setSelectedSetUuid(null);
             refreshSetData();
-            mutateLibraryConfigs();
+            refreshLibraryConfigs(
+              uninstalled
+                ? [
+                    ...(libraryConfigsData?.configs ?? []).map(
+                      (c) => c.libraryId
+                    ),
+                    ...response.removedFrom.map((r) => r.libraryId),
+                  ]
+                : [
+                    ...request.libraryIds,
+                    ...response.removedFrom.map((r) => r.libraryId),
+                  ]
+            );
           }}
         />
       )}

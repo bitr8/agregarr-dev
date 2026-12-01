@@ -1,6 +1,8 @@
 import type {
+  ExportPrefillTemplate,
   ImportChoices,
   ImportDirection,
+  ImportResultRow,
   ImportRowStatus,
   InspectRow,
   OverlaySetSummary,
@@ -80,7 +82,9 @@ export const buildResolveChoices = (args: {
   manifestHash: string;
   direction: ImportDirection;
 }): ImportChoices => ({
-  skip: args.rows.filter((r) => r.key !== args.key).map((r) => r.key),
+  skip: args.rows
+    .filter((r) => r.status !== 'retired' && r.key !== args.key)
+    .map((r) => r.key),
   replace: args.mode === 'replace' ? [args.key] : [],
   copy: args.mode === 'copy' ? [args.key] : [],
   ...(args.direction === 'older' ? { allowOlder: true } : {}),
@@ -208,3 +212,40 @@ export const outcomeLabelKey = (outcome: string): OutcomeLabelKey => {
       return null;
   }
 };
+
+export const mergeResolvedRow = (
+  rows: ImportResultRow[],
+  response: ImportResultRow[],
+  key: string
+): ImportResultRow[] => {
+  const next = response.find((r) => r.key === key);
+  return next ? rows.map((r) => (r.key === key ? next : r)) : rows;
+};
+
+export const orderByPrefill = <T extends { templateId: number }>(
+  items: T[],
+  suggestions: ExportPrefillTemplate[]
+): T[] => {
+  const rank = (item: T) =>
+    suggestions.find((s) => s.templateId === item.templateId)?.stackOrder ??
+    Number.POSITIVE_INFINITY;
+  return items
+    .map((item, index) => ({ item, index, rank: rank(item) }))
+    .sort((a, b) =>
+      a.rank === b.rank ? a.index - b.index : a.rank < b.rank ? -1 : 1
+    )
+    .map((x) => x.item);
+};
+
+export type ApplyPart = 'enabled' | 'optIn' | 'others';
+
+export const applyResultParts = (result: {
+  enabled: number;
+  optInOff: number;
+  othersTurnedOff: number;
+}): { part: ApplyPart; count: number }[] =>
+  [
+    { part: 'enabled' as const, count: result.enabled },
+    { part: 'optIn' as const, count: result.optInOff },
+    { part: 'others' as const, count: result.othersTurnedOff },
+  ].filter((p) => p.count > 0);
