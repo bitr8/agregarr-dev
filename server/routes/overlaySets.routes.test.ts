@@ -112,7 +112,7 @@ describe('overlay set routes', () => {
   });
 
   it.each(['998,999', '998%2C999'])(
-    'prefill accepts several template ids (%s)',
+    'prefill accepts a list of template ids (%s)',
     async (ids) => {
       const res = await fetch(
         `${base}/overlay-sets/export/prefill?templateIds=${ids}`,
