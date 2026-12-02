@@ -1,5 +1,7 @@
 import type PlexAPI from '@server/api/plexapi';
 import type { PlexLibraryItem } from '@server/api/plexapi';
+import type { SonarrSeries } from '@server/api/servarr/sonarr';
+import { checkMonitoringStatus } from '@server/lib/overlays/OverlayContextBuilder';
 import { placeholderContextService } from '@server/lib/placeholders/services/PlaceholderContextService';
 
 export const PLACEHOLDER_SEASON_SKIP_MESSAGE =
@@ -19,6 +21,24 @@ export function shouldSkipPlaceholderSeason(
   parentIsPlaceholder: boolean
 ): boolean {
   return parentIsPlaceholder && !hasOwnSeasonPoster(season);
+}
+
+/** A placeholder show's Specials season is a placeholder too; Plex can't tell from the season alone. */
+export async function isPlaceholderSpecialsSeason(
+  item: Pick<
+    PlexLibraryItem,
+    'type' | 'index' | 'leafCount' | 'parentRatingKey'
+  >,
+  isPlaceholderShow: (showRatingKey: string) => Promise<boolean>
+): Promise<boolean> {
+  return (
+    item.type === 'season' &&
+    item.index === 0 &&
+    // A placeholder's Specials holds only the trailer
+    (item.leafCount ?? 0) <= 1 &&
+    !!item.parentRatingKey &&
+    isPlaceholderShow(item.parentRatingKey)
+  );
 }
 
 export function findPlaceholderShowKeys(
@@ -82,6 +102,32 @@ export function plexPlaceholderShowResolver(
         includeChildren: true,
       });
       return placeholderContextService.isPlaceholderItem(show);
+    } catch {
+      return false;
+    }
+  };
+}
+
+/** The show poster's verdict: the placeholder check, overridden when Sonarr has a file. */
+export function showPosterPlaceholderResolver(
+  plexApi: Pick<PlexAPI, 'getMetadata'>,
+  sonarrCache?: Map<string, SonarrSeries[]>
+): (showRatingKey: string) => Promise<boolean> {
+  return async (showRatingKey) => {
+    try {
+      const show = await plexApi.getMetadata(showRatingKey, {
+        includeChildren: true,
+      });
+      if (!placeholderContextService.isPlaceholderItem(show)) return false;
+      const tmdbGuid = show.Guid?.find((g) => g.id?.startsWith('tmdb://'));
+      if (!tmdbGuid) return true;
+      const { hasFile } = await checkMonitoringStatus(
+        Number(tmdbGuid.id.slice('tmdb://'.length)),
+        'show',
+        undefined,
+        sonarrCache
+      );
+      return hasFile !== true;
     } catch {
       return false;
     }

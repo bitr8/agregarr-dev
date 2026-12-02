@@ -31,6 +31,10 @@ import {
   overlayTemplateRenderer,
 } from '@server/lib/overlays/OverlayTemplateRenderer';
 import {
+  isPlaceholderSpecialsSeason,
+  showPosterPlaceholderResolver,
+} from '@server/lib/overlays/placeholderSeasons';
+import {
   deriveReleaseDateContext,
   preferRadarrReleaseDate,
   type RadarrReleaseDates,
@@ -196,8 +200,7 @@ overlayTestRouter.post('/', async (req, res) => {
           : item.Guid,
     } as unknown as PlexLibraryItem;
 
-    // Check if this is a placeholder. Child artwork is always real Plex media;
-    // the placeholder heuristic is only meaningful for root movie/show items.
+    // Of child artwork, only a placeholder show's Specials season is a placeholder
     const { placeholderContextService } = await import(
       '@server/lib/placeholders/services/PlaceholderContextService'
     );
@@ -226,7 +229,10 @@ overlayTestRouter.post('/', async (req, res) => {
               }>;
             }
           )
-        : false;
+        : await isPlaceholderSpecialsSeason(
+            renderItem,
+            showPosterPlaceholderResolver(plexApi)
+          );
 
     logger.debug('Placeholder detection result', {
       label: 'OverlayTest',

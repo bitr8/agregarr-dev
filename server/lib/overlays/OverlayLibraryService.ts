@@ -88,9 +88,11 @@ import {
 } from './OverlayTemplateRenderer';
 import {
   findPlaceholderShowKeys,
+  isPlaceholderSpecialsSeason,
   partitionPlaceholderSeasons,
   PLACEHOLDER_SEASON_SKIP_MESSAGE,
   plexPlaceholderShowResolver,
+  showPosterPlaceholderResolver,
 } from './placeholderSeasons';
 import { resolveBasePosterSourceWithTrail } from './PlexBasePosterManager';
 import {
@@ -3436,14 +3438,18 @@ class OverlayLibraryService {
       });
 
       const isPlaceholder =
-        await placeholderContextService.isPlaceholderItemAsync(
+        (await isPlaceholderSpecialsSeason(
+          item,
+          showPosterPlaceholderResolver(plexApi, this.sonarrSeriesCache)
+        )) ||
+        (await placeholderContextService.isPlaceholderItemAsync(
           plexMetadata,
           plexApi['plexClient'] as {
             query: (path: string) => Promise<{
               MediaContainer?: { Directory?: unknown[]; Metadata?: unknown[] };
             }>;
           }
-        );
+        ));
 
       logger.debug('Async placeholder detection result', {
         label: 'OverlayLibrary',
@@ -4365,6 +4371,7 @@ class OverlayLibraryService {
           // number. Leaving it out means a missing seasonNumber rather than a
           // silently wrong one if the override below is ever dropped.
           index: meta.index,
+          leafCount: meta.leafCount,
           Label: meta.Label,
           Media: [],
         };
