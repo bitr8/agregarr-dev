@@ -547,7 +547,7 @@ export async function createPlaceholderFile(
     createPlaceholder,
     resolvePlaceholderPaths,
     wantsTmdbFolderHint,
-    wantsTvdbFolderHint,
+    wantsTvFolderId,
     readPlaceholderMarker,
     clearMarkerOrphaned,
   } = await import('@server/lib/placeholders/placeholderManager');
@@ -568,11 +568,11 @@ export async function createPlaceholderFile(
     sonarrFolderName,
   };
   const tmdbFolderHint = await wantsTmdbFolderHint(pathOptions);
-  const tvdbFolderHint = await wantsTvdbFolderHint(pathOptions);
+  const tvFolderId = await wantsTvFolderId(pathOptions);
   const { destinationPath } = resolvePlaceholderPaths({
     ...pathOptions,
     tmdbFolderHint,
-    tvdbFolderHint,
+    tvFolderId,
   });
   const markerDir = path.dirname(destinationPath);
   const relativePath = path.relative(libraryPath, destinationPath);
@@ -673,7 +673,7 @@ export async function createPlaceholderFile(
     trailerPath,
     sonarrFolderName,
     tmdbFolderHint,
-    tvdbFolderHint,
+    tvFolderId,
   });
 
   markPlaceholderWanted(libraryKey, sourceItem.mediaType, relativePath);

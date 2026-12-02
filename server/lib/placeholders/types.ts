@@ -5,6 +5,8 @@
 /**
  * Options for creating placeholder files
  */
+export type TvFolderId = 'tvdb' | 'tmdb';
+
 export interface PlaceholderOptions {
   /** TMDB ID for metadata matching */
   tmdbId: number;
@@ -24,8 +26,8 @@ export interface PlaceholderOptions {
   sonarrFolderName?: string;
   /** Movies only: append Plex's {tmdb-ID} hint to the folder name */
   tmdbFolderHint?: boolean;
-  /** TV only, no Sonarr folder: append Plex's {tvdb-ID} hint to the show folder name */
-  tvdbFolderHint?: boolean;
+  /** TV only, no Sonarr folder: append Plex's {tvdb-ID} or {tmdb-ID} hint to the show folder name */
+  tvFolderId?: TvFolderId;
 }
 
 /**

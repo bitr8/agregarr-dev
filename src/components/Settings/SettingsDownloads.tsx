@@ -67,9 +67,14 @@ const messages = defineMessages({
   placeholderFolderTmdbId: 'Add TMDB ID to movie placeholder folders',
   placeholderFolderTmdbIdDescription:
     "Name new movie placeholder folders like Title (Year) '{'tmdb-12345'}' so different movies with the same title and year get separate folders. Existing folders are not renamed.",
-  placeholderFolderTvdbId: 'Add TVDB ID to TV placeholder folders',
+  placeholderFolderTvdbId: 'Add ID to TV placeholder folders',
   placeholderFolderTvdbIdDescription:
-    "Name new TV placeholder folders for shows that are not in Sonarr like Title (Year) '{'tvdb-12345'}'. Shows already in Sonarr keep Sonarr's folder name. Existing folders are not renamed.",
+    "Name new TV placeholder folders for shows that are not in Sonarr like Title (Year) '{'tmdb-12345'}' or Title (Year) '{'tvdb-12345'}'. Shows already in Sonarr keep Sonarr's folder name. Existing folders are not renamed.",
+  placeholderFolderTvIdType: 'TV folder ID',
+  placeholderFolderTvIdTypeDescription:
+    'Which ID to add. Shows without that ID keep the Title (Year) name. Plex no longer uses TheTVDB as a metadata source from 3 December 2026.',
+  placeholderFolderTvIdTypeTmdb: 'TMDB',
+  placeholderFolderTvIdTypeTvdb: 'TVDB',
   browse: 'Browse',
   toastPlaceholderSettingsSuccess: 'Placeholder settings saved successfully!',
   toastPlaceholderSettingsFailure:
@@ -674,6 +679,8 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
             placeholderTVRootFolders: dataMain?.placeholderTVRootFolders || {},
             placeholderFolderTmdbId: dataMain?.placeholderFolderTmdbId || false,
             placeholderFolderTvdbId: dataMain?.placeholderFolderTvdbId || false,
+            placeholderFolderTvIdType:
+              dataMain?.placeholderFolderTvIdType ?? 'tvdb',
           }}
           enableReinitialize
           onSubmit={async (values) => {
@@ -702,6 +709,7 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
                 ),
                 placeholderFolderTmdbId: values.placeholderFolderTmdbId,
                 placeholderFolderTvdbId: values.placeholderFolderTvdbId,
+                placeholderFolderTvIdType: values.placeholderFolderTvIdType,
               });
 
               addToast(
@@ -920,6 +928,42 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
                   />
                 </div>
               </div>
+
+              {values.placeholderFolderTvdbId && (
+                <div className="form-row">
+                  <label
+                    htmlFor="placeholderFolderTvIdType"
+                    className="text-label"
+                  >
+                    {intl.formatMessage(messages.placeholderFolderTvIdType)}
+                    <span className="label-tip">
+                      {intl.formatMessage(
+                        messages.placeholderFolderTvIdTypeDescription
+                      )}
+                    </span>
+                  </label>
+                  <div className="form-input-area">
+                    <div className="form-input-field">
+                      <Field
+                        as="select"
+                        id="placeholderFolderTvIdType"
+                        name="placeholderFolderTvIdType"
+                      >
+                        <option value="tmdb">
+                          {intl.formatMessage(
+                            messages.placeholderFolderTvIdTypeTmdb
+                          )}
+                        </option>
+                        <option value="tvdb">
+                          {intl.formatMessage(
+                            messages.placeholderFolderTvIdTypeTvdb
+                          )}
+                        </option>
+                      </Field>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="actions">
                 <div className="flex justify-end">
