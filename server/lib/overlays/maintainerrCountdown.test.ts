@@ -286,6 +286,63 @@ describe('computeDaysUntilAction show-level season fallback', () => {
     expect(result?.childItemsMatched).toBe(1);
   });
 
+  describe("'any' scoping", () => {
+    const scoped = {
+      mediaType: 'show',
+      tmdbId: 100,
+      seasonFallback: {
+        mode: 'any' as const,
+        useLatestSeasonDate: true,
+        librarySectionId: '1',
+      },
+    };
+
+    it("ignores another library's season collection for the same tmdbId", () => {
+      const foreign = makeCollection({
+        libraryId: 2,
+        media: [makeMedia({ mediaServerId: 'season-1-other-library' })],
+      });
+
+      expect(computeDaysUntilAction([foreign], SHOW_KEY, scoped)).toBeNull();
+    });
+
+    it('ignores a movie collection whose movie shares the numeric tmdbId', () => {
+      const movies = makeCollection({
+        libraryId: 1,
+        type: 'movie',
+        media: [makeMedia({ mediaServerId: 'movie-1' })],
+      });
+
+      expect(computeDaysUntilAction([movies], SHOW_KEY, scoped)).toBeNull();
+    });
+
+    it('still counts this library and lets episode rows drive the date', () => {
+      const foreign = makeCollection({
+        id: 1,
+        libraryId: 2,
+        deleteAfterDays: 31,
+        media: [makeMedia({ mediaServerId: 'season-1-other-library' })],
+      });
+      const episodes = makeCollection({
+        id: 2,
+        title: 'Episodes',
+        libraryId: 1,
+        type: 'episode',
+        deleteAfterDays: 35,
+        media: [makeMedia({ mediaServerId: 'episode-1' })],
+      });
+
+      const result = computeDaysUntilAction(
+        [foreign, episodes],
+        SHOW_KEY,
+        scoped
+      );
+      expect(result?.days).toBe(5);
+      expect(result?.collection.title).toBe('Episodes');
+      expect(result?.childItemsMatched).toBe(0);
+    });
+  });
+
   it("'all' dates the show by the season that leaves LAST", () => {
     const collection = makeCollection({
       deleteAfterDays: 45, // season 1 => 15, season 2 => 25
