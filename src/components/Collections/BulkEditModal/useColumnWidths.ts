@@ -47,10 +47,32 @@ function createMeasure(): Measure {
   };
 }
 
-function readSaved(): Record<string, number> {
+/** Keeps known columns with finite widths, each clamped to its minimum, so a corrupted value can't undo the Name minimum. */
+export function sanitizeSavedWidths(
+  raw: unknown,
+  columns: ColumnFit[]
+): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {};
+  const values = raw as Record<string, unknown>;
+  const widths: Record<string, number> = {};
+  for (const column of columns) {
+    const value = values[column.key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      widths[column.key] = Math.max(
+        column.min ?? DEFAULT_MIN_WIDTH,
+        Math.round(value)
+      );
+    }
+  }
+  return widths;
+}
+
+function readSaved(columns: ColumnFit[]): Record<string, number> {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    return sanitizeSavedWidths(
+      JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}'),
+      columns
+    );
   } catch {
     return {};
   }
@@ -64,15 +86,20 @@ export function useColumnWidths(columns: ColumnFit[]) {
       columns.map((column) => [column.key, fitColumnWidth(column, measure)])
     );
   }, [columns]);
-  const [saved, setSaved] = useState<Record<string, number>>(readSaved);
+  const [saved, setSaved] = useState<Record<string, number>>(() =>
+    readSaved(columns)
+  );
+  const [dragging, setDragging] = useState(false);
 
+  // Written once a drag ends, not on every pointer move.
   useEffect(() => {
+    if (dragging) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
     } catch {
       // Storage blocked: widths still apply for this session.
     }
-  }, [saved]);
+  }, [saved, dragging]);
 
   const widthOf = useCallback(
     (key: string) => saved[key] ?? fitted[key] ?? DEFAULT_MIN_WIDTH,
@@ -89,12 +116,14 @@ export function useColumnWidths(columns: ColumnFit[]) {
         const startX = event.clientX;
         const startWidth = widthOf(key);
         handle.setPointerCapture(event.pointerId);
+        setDragging(true);
         const move = (e: PointerEvent) =>
           setSaved((prev) => ({
             ...prev,
             [key]: Math.max(min, Math.round(startWidth + e.clientX - startX)),
           }));
         const end = () => {
+          setDragging(false);
           handle.removeEventListener('pointermove', move);
           handle.removeEventListener('pointerup', end);
           handle.removeEventListener('pointercancel', end);
