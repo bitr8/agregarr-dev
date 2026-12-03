@@ -159,11 +159,12 @@ const AllCollectionsView: React.FC = () => {
   }, [collectionData, hubConfigs]);
 
   // Revalidate all data sources
-  const revalidateAll = () => {
-    revalidateCollections();
-    revalidateDefaultHubs();
-    revalidatePreExisting();
-  };
+  const revalidateAll = () =>
+    Promise.all([
+      revalidateCollections(),
+      revalidateDefaultHubs(),
+      revalidatePreExisting(),
+    ]);
 
   // Wrapper for saveCollectionConfig to match linking handler signature
   const saveCollectionConfigs = async (configs: CollectionFormConfig[]) => {

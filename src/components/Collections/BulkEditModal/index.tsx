@@ -1,5 +1,4 @@
 import Button from '@app/components/Common/Button';
-import ConfirmButton from '@app/components/Common/ConfirmButton';
 import Modal from '@app/components/Common/Modal';
 import RotationBadge from '@app/components/Rotation/RotationBadge';
 import useRotationMembership from '@app/hooks/rotation/useRotationMembership';
@@ -89,7 +88,8 @@ const messages = defineMessages({
   collectionSuffixStrip: 'Remove " Collection"',
   collectionSuffixAdd: 'Add " Collection"',
   resetSortTitles: 'Reset Sort Titles ({count})',
-  resetSortTitlesConfirm: 'Reset {count}?',
+  resetSortTitlesConfirm:
+    'Reset {count} sort titles? Sort titles set in Plex or by another tool on pre-existing collections will be replaced.',
   resetSortTitlesToast:
     'Sort titles reset for {count} collection(s). Plex updates on the next sync.',
   suffixCellLeave: 'Leave',
@@ -114,7 +114,7 @@ interface BulkEditModalProps {
   hubs: PlexHubConfig[];
   preExisting: PreExistingCollectionConfig[];
   onClose: () => void;
-  onSave: () => void; // Callback to revalidate data
+  onSave: () => void | Promise<unknown>; // Callback to revalidate data
 }
 
 type UnifiedCollection = {
@@ -210,8 +210,6 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
 
   // Saving state
   const [isSaving, setIsSaving] = useState(false);
-  // Remounts the reset button so each reset asks for its own confirmation.
-  const [resetRound, setResetRound] = useState(0);
 
   // Transform all collections into unified format
   const unifiedCollections = useMemo((): UnifiedCollection[] => {
@@ -864,16 +862,52 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
     }
   };
 
-  const sortTitleResetTargets = unifiedCollections.filter(
-    (c) => selectedIds.has(c.id) && isFieldApplicable('sortTitle', c.type)
-  );
+  // Same skips as the sync, so the count is what will actually change.
+  const sortTitleResetTargets = unifiedCollections.filter((c) => {
+    if (!selectedIds.has(c.id) || !isFieldApplicable('sortTitle', c.type)) {
+      return false;
+    }
+    if (c.type !== 'preExisting') return true;
+    const pre = c.originalConfig as PreExistingCollectionConfig;
+    return !!pre.collectionRatingKey && !pre.excludeFromOrdering;
+  });
 
   // Agregarr collections get the form's cleared Sort Title request; pre-existing ones resetSortTitle, which also covers a title set in Plex.
   const handleResetSortTitles = async () => {
+    if (
+      !window.confirm(
+        intl.formatMessage(messages.resetSortTitlesConfirm, {
+          count: sortTitleResetTargets.length,
+        })
+      )
+    ) {
+      return;
+    }
     setIsSaving(true);
     let resetCount = 0;
+    // The pre-existing route merges the body over the stored row, so send it fresh rather than as the table loaded it.
+    let freshPreExisting: PreExistingCollectionConfig[] | undefined;
+    if (sortTitleResetTargets.some((c) => c.type === 'preExisting')) {
+      try {
+        freshPreExisting = (
+          await axios.get<PreExistingCollectionConfig[]>('/api/v1/preexisting')
+        ).data;
+      } catch (error) {
+        addToast(
+          intl.formatMessage(messages.errorToast, {
+            name: intl.formatMessage(messages.preExistingCollections),
+            error: error instanceof Error ? error.message : 'Unknown error',
+          }),
+          { appearance: 'error', autoDismiss: true }
+        );
+      }
+    }
     for (const collection of sortTitleResetTargets) {
-      const config = collection.originalConfig;
+      const config =
+        collection.type === 'preExisting'
+          ? freshPreExisting?.find((c) => c.id === collection.originalConfig.id)
+          : collection.originalConfig;
+      if (!config) continue;
       try {
         if (collection.type === 'collection') {
           await axios.put(`/api/v1/collections/${config.id}/settings`, {
@@ -903,8 +937,6 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
         );
       }
     }
-    setIsSaving(false);
-    setResetRound((round) => round + 1);
     if (resetCount > 0) {
       addToast(
         intl.formatMessage(messages.resetSortTitlesToast, {
@@ -912,8 +944,14 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
         }),
         { appearance: 'success', autoDismiss: true }
       );
-      onSave();
+      // Save stays disabled until fresh rows arrive, or it would resend the old override.
+      try {
+        await onSave();
+      } catch {
+        // A failed refresh only leaves the table as it was.
+      }
     }
+    setIsSaving(false);
   };
 
   const suffixLabels: Record<CollectionSuffixMode, string> = {
@@ -1044,20 +1082,15 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               })}
             </span>
             {sortTitleResetTargets.length > 0 && !isSaving && (
-              <ConfirmButton
-                key={resetRound}
+              <Button
                 buttonSize="sm"
                 buttonType="warning"
                 onClick={handleResetSortTitles}
-                confirmText={intl.formatMessage(
-                  messages.resetSortTitlesConfirm,
-                  { count: sortTitleResetTargets.length }
-                )}
               >
                 {intl.formatMessage(messages.resetSortTitles, {
                   count: sortTitleResetTargets.length,
                 })}
-              </ConfirmButton>
+              </Button>
             )}
           </div>
 

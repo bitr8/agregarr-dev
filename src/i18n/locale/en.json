@@ -43,7 +43,7 @@
   "components.Collections.BulkEditModal.randomizeHomeOrder": "Randomize Home Order",
   "components.Collections.BulkEditModal.resetColumnWidths": "Reset Column Widths",
   "components.Collections.BulkEditModal.resetSortTitles": "Reset Sort Titles ({count})",
-  "components.Collections.BulkEditModal.resetSortTitlesConfirm": "Reset {count}?",
+  "components.Collections.BulkEditModal.resetSortTitlesConfirm": "Reset {count} sort titles? Sort titles set in Plex or by another tool on pre-existing collections will be replaced.",
   "components.Collections.BulkEditModal.resetSortTitlesToast": "Sort titles reset for {count} collection(s). Plex updates on the next sync.",
   "components.Collections.BulkEditModal.resizeColumn": "Drag to resize, double-click to fit",
   "components.Collections.BulkEditModal.reverseSort": "Reverse",
