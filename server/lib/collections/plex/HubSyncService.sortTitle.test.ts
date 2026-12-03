@@ -79,6 +79,66 @@ describe('syncPreExistingCollectionSortTitles', () => {
   });
 });
 
+describe('sort title write result', () => {
+  const run = async (configs: object[], writeResult: boolean) => {
+    const { getSettings } = await import('@server/lib/settings');
+    const settings = getSettings();
+    settings.plex.sortTitleArticleHandling = 'off';
+    settings.plex.collectionConfigs = [];
+    settings.plex.preExistingCollectionConfigs = configs as never;
+    const updateCollectionSortTitle = vi.fn().mockResolvedValue(writeResult);
+    const { default: HubSyncService } = await import('./HubSyncService');
+    await new HubSyncService().syncPreExistingCollectionSortTitles({
+      updateCollectionSortTitle,
+    } as unknown as PlexAPI);
+    const byId = (id: string) =>
+      settings.plex.preExistingCollectionConfigs?.find((c) => c.id === id);
+    return { byId };
+  };
+
+  const reset = {
+    ...base,
+    id: 'reset',
+    name: 'Heat',
+    collectionRatingKey: '30',
+    titleSort: 'ZZZ Heat',
+    sortTitleResetRequested: true,
+  };
+  const override = {
+    ...base,
+    id: 'override',
+    name: 'Ronin',
+    collectionRatingKey: '31',
+    titleSort: 'Ronin',
+    sortTitleOverride: 'ZZZ_Ronin',
+    sortTitleOverrideIsFullTitle: false,
+  };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('keeps the reset request and stored sort title when Plex rejects the write', async () => {
+    const { byId } = await run([reset], false);
+    expect(byId('reset')?.sortTitleResetRequested).toBe(true);
+    expect(byId('reset')?.titleSort).toBe('ZZZ Heat');
+  });
+
+  it('consumes the reset request and records the sort title when the write lands', async () => {
+    const { byId } = await run([reset], true);
+    expect(byId('reset')?.sortTitleResetRequested).toBe(false);
+    expect(byId('reset')?.titleSort).toBe('Heat');
+  });
+
+  it('does not record an override sort title Plex rejected', async () => {
+    const { byId } = await run([override], false);
+    expect(byId('override')?.titleSort).toBe('Ronin');
+  });
+
+  it('records an override sort title when the write lands', async () => {
+    const { byId } = await run([override], true);
+    expect(byId('override')?.titleSort).toBe('ZZZ_RoninRonin');
+  });
+});
+
 describe('" Collection" suffix rename', () => {
   const run = async (
     configs: object[],

@@ -1769,11 +1769,12 @@ export class HubSyncService {
             );
             // An override is always Agregarr imposing a value, so this
             // path always locks.
-            await plexClient.updateCollectionSortTitle(
+            const written = await plexClient.updateCollectionSortTitle(
               config.collectionRatingKey,
               overrideSortTitle,
               config.titleSort ?? config.name
             );
+            if (written === false) continue;
             // Same reason as the computed branch below: the stored copy is
             // what the UI reads until discovery runs, so leaving it behind
             // means the panel keeps reporting a sort title that was just
@@ -1866,11 +1867,12 @@ export class HubSyncService {
           // collections have none stored, and the skip is gated on the value
           // being defined. Absent means "currently sorts by its name", which
           // is exactly what needs comparing against.
-          await plexClient.updateCollectionSortTitle(
+          const written = await plexClient.updateCollectionSortTitle(
             config.collectionRatingKey,
             sortTitle,
             config.titleSort ?? config.name
           );
+          if (written === false) continue;
 
           // Keep the stored copy in step with what was just written.
           // Discovery refreshes it on its own pass, but until that runs the

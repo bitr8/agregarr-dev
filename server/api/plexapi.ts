@@ -2039,13 +2039,13 @@ class PlexAPI {
     collectionRatingKey: string,
     sortTitle: string,
     currentTitleSort?: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (
       currentTitleSort !== undefined &&
       sortTitle === currentTitleSort &&
       this.shouldSkipUnchangedWrites()
     ) {
-      return;
+      return true;
     }
     try {
       const params = {
@@ -2063,6 +2063,7 @@ class PlexAPI {
 
       await this.safePutQuery(editUrl);
       this.recordWrite('sortTitle');
+      return true;
     } catch (error) {
       logger.error(
         `Error updating sort title for collection ${collectionRatingKey}`,
@@ -2071,6 +2072,7 @@ class PlexAPI {
           error,
         }
       );
+      return false;
     }
   }
 
