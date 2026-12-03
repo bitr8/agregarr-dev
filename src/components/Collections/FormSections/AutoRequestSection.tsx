@@ -49,6 +49,9 @@ const messages = defineMessages({
     'Only grab movies/TV shows with at least this many IMDb votes (0 = no limit). Items with no IMDb vote data are skipped when set.',
   minimumImdbRatingHelp:
     'Only grab movies/TV shows with an IMDb rating >= this value (0 = no limit). Items without ratings will be allowed.',
+  minimumRuntime: 'Minimum runtime (minutes)',
+  minimumRuntimeHelp:
+    "Missing movies shorter than this aren't requested. Leave at 0 to request any length. Movies with no runtime on TMDB are still requested. Doesn't apply to TV shows.",
   minimumRottenTomatoesRating: 'Minimum Rotten Tomatoes rating',
   minimumRottenTomatoesRatingHelp:
     'Only grab movies/TV shows with a Rotten Tomatoes critics score >= this value (0 = no limit). Items without ratings will be allowed.',
@@ -1009,6 +1012,31 @@ const AutoRequestSection = ({
               {intl.formatMessage(messages.minimumImdbVotesHelp)}
             </div>
           </div>
+
+          {/* Minimum Runtime */}
+          {shouldShowMovieSettings() && (
+            <div className="mb-6">
+              <div className="mb-2 text-sm font-medium text-gray-200">
+                {intl.formatMessage(messages.minimumRuntime)}
+              </div>
+              <div className="form-input-field">
+                <Field
+                  type="text"
+                  inputMode="numeric"
+                  id="minimumRuntime"
+                  name="minimumRuntime"
+                  placeholder="0"
+                  className="short"
+                />
+              </div>
+              {errors.minimumRuntime && touched.minimumRuntime && (
+                <div className="error">{errors.minimumRuntime}</div>
+              )}
+              <div className="label-tip mt-2">
+                {intl.formatMessage(messages.minimumRuntimeHelp)}
+              </div>
+            </div>
+          )}
 
           {/* Minimum Rotten Tomatoes Rating */}
           <div className="mb-6">

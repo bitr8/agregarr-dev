@@ -207,6 +207,7 @@ export const linkCollectionConfig = async (
             minimumYear: masterConfig.minimumYear,
             minimumImdbRating: masterConfig.minimumImdbRating,
             minimumImdbVotes: masterConfig.minimumImdbVotes,
+            minimumRuntime: masterConfig.minimumRuntime ?? 0,
             minimumRottenTomatoesRating:
               masterConfig.minimumRottenTomatoesRating,
             filterSettings: masterConfig.filterSettings,

@@ -756,6 +756,9 @@ const CollectionSettings = ({
           ...(config.minimumImdbVotes !== undefined && {
             minimumImdbVotes: config.minimumImdbVotes,
           }),
+          ...(config.minimumRuntime !== undefined && {
+            minimumRuntime: config.minimumRuntime,
+          }),
           ...(config.minimumRottenTomatoesRating !== undefined && {
             minimumRottenTomatoesRating: config.minimumRottenTomatoesRating,
           }),

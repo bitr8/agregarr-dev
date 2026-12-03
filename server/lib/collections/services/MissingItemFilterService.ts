@@ -1,7 +1,10 @@
 import ImdbRatingsAPI from '@server/api/imdbRatings';
 import RottenTomatoes from '@server/api/rottentomatoes';
 import TheMovieDb from '@server/api/themoviedb';
-import type { TmdbTvEpisodeResult } from '@server/api/themoviedb/interfaces';
+import type {
+  TmdbMovieDetails,
+  TmdbTvEpisodeResult,
+} from '@server/api/themoviedb/interfaces';
 import type { MissingItem } from '@server/lib/collections/core/types';
 import type { CollectionConfig } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -29,6 +32,8 @@ export interface FilteredMissingItemsResult {
   lowRatedRTItems: string[];
   /** Items filtered by low Rotten Tomatoes audience rating */
   lowRatedRTAudienceItems: string[];
+  /** Movies filtered by minimum runtime */
+  shortRuntimeItems: string[];
   /** Items filtered by excluded genres */
   excludedGenreItems: string[];
   /** Items filtered by excluded countries */
@@ -68,6 +73,7 @@ export function buildPlaceholderFilterConfig(
     minimumYear: config.placeholderMinimumYear ?? 0,
     minimumImdbRating: config.placeholderMinimumImdbRating ?? 0,
     minimumImdbVotes: 0,
+    minimumRuntime: 0,
     minimumRottenTomatoesRating:
       config.placeholderMinimumRottenTomatoesRating ?? 0,
     minimumRottenTomatoesAudienceRating:
@@ -113,6 +119,7 @@ export class MissingItemFilterService {
     const lowVotedItems: string[] = [];
     const lowRatedRTItems: string[] = [];
     const lowRatedRTAudienceItems: string[] = [];
+    const shortRuntimeItems: string[] = [];
     const excludedGenreItems: string[] = [];
     const excludedCountryItems: string[] = [];
     const excludedLanguageItems: string[] = [];
@@ -373,12 +380,29 @@ export class MissingItemFilterService {
         }
       }
 
+      // Movies only; unknown runtime is kept (unknown is not short)
+      let movieDetails: TmdbMovieDetails | null | undefined;
+      const minRuntime = config.minimumRuntime ?? 0;
+      if (minRuntime > 0 && item.mediaType === 'movie') {
+        try {
+          movieDetails = await this.tmdbAPI.getMovie({ movieId: item.tmdbId });
+        } catch {
+          movieDetails = null;
+        }
+        const runtime = movieDetails?.runtime;
+        if (runtime && runtime > 0 && runtime < minRuntime) {
+          shortRuntimeItems.push(item.title);
+          continue;
+        }
+      }
+
       // Check genre filter (supports both include and exclude modes)
       const genreFilter = this.getGenreFilter(config);
       if (genreFilter && genreFilter.values.length > 0) {
         const itemGenres = await this.getItemGenres(
           item.tmdbId,
-          item.mediaType
+          item.mediaType,
+          movieDetails
         );
         const hasMatch = itemGenres.some((genreId) =>
           genreFilter.values.includes(genreId)
@@ -497,6 +521,9 @@ export class MissingItemFilterService {
           `${lowRatedRTAudienceItems.length} due to RT audience rating`
         );
       }
+      if (shortRuntimeItems.length > 0) {
+        filterReasons.push(`${shortRuntimeItems.length} due to runtime`);
+      }
       if (excludedGenreItems.length > 0) {
         filterReasons.push(
           `${excludedGenreItems.length} due to excluded genres`
@@ -561,6 +588,7 @@ export class MissingItemFilterService {
       lowVotedItems,
       lowRatedRTItems,
       lowRatedRTAudienceItems,
+      shortRuntimeItems,
       excludedGenreItems,
       excludedCountryItems,
       excludedLanguageItems,
@@ -825,11 +853,14 @@ export class MissingItemFilterService {
    */
   private async getItemGenres(
     tmdbId: number,
-    mediaType: 'movie' | 'tv'
+    mediaType: 'movie' | 'tv',
+    preloadedMovie?: TmdbMovieDetails | null
   ): Promise<number[]> {
     try {
       if (mediaType === 'movie') {
-        const movie = await this.tmdbAPI.getMovie({ movieId: tmdbId });
+        if (preloadedMovie === null) return [];
+        const movie =
+          preloadedMovie ?? (await this.tmdbAPI.getMovie({ movieId: tmdbId }));
         return movie.genres.map((g) => g.id);
       } else {
         const tvShow = await this.tmdbAPI.getTvShow({ tvId: tmdbId });
@@ -1193,6 +1224,22 @@ export class MissingItemFilterService {
           titles: result.includedKeywordItems.slice(0, 10),
           ...(result.includedKeywordItems.length > 10 && {
             additionalCount: result.includedKeywordItems.length - 10,
+          }),
+        }
+      );
+    }
+
+    if (result.shortRuntimeItems.length > 0) {
+      logger.info(
+        `Items skipped due to runtime below ${config.minimumRuntime} minutes`,
+        {
+          label: `${sourceLabel} Collections`,
+          collection: config.name,
+          minimumRuntime: config.minimumRuntime,
+          count: result.shortRuntimeItems.length,
+          titles: result.shortRuntimeItems.slice(0, 10),
+          ...(result.shortRuntimeItems.length > 10 && {
+            additionalCount: result.shortRuntimeItems.length - 10,
           }),
         }
       );

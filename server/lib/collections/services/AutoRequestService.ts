@@ -433,6 +433,7 @@ export class AutoRequestService {
         filterResult.lowRatedItems.length +
         filterResult.lowVotedItems.length +
         filterResult.lowRatedRTItems.length +
+        filterResult.shortRuntimeItems.length +
         filterResult.excludedGenreItems.length +
         filterResult.excludedCountryItems.length +
         filterResult.excludedLanguageItems.length +

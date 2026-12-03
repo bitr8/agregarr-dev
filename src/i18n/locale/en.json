@@ -232,6 +232,8 @@
   "components.Collections.FormSections.minimumRottenTomatoesAudienceRatingHelp": "Only grab movies/TV shows with a Rotten Tomatoes audience score >= this value (0 = no limit). Items without ratings will be allowed.",
   "components.Collections.FormSections.minimumRottenTomatoesRating": "Minimum Rotten Tomatoes rating",
   "components.Collections.FormSections.minimumRottenTomatoesRatingHelp": "Only grab movies/TV shows with a Rotten Tomatoes critics score >= this value (0 = no limit). Items without ratings will be allowed.",
+  "components.Collections.FormSections.minimumRuntime": "Minimum runtime (minutes)",
+  "components.Collections.FormSections.minimumRuntimeHelp": "Missing movies shorter than this aren't requested. Leave at 0 to request any length. Movies with no runtime on TMDB are still requested. Doesn't apply to TV shows.",
   "components.Collections.FormSections.minimumYear": "Minimum release year",
   "components.Collections.FormSections.minimumYearHelp": "Only grab movies/TV shows released on or after this year (0 = no limit)",
   "components.Collections.FormSections.mixedContentWarning": "Warning: Conflicting episodes/TV show lists detected across sources. Only \"Cycle Lists\" mode is available to prevent collection type conflicts.",

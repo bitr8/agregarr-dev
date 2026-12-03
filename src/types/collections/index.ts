@@ -361,6 +361,7 @@ export interface CollectionFormConfig {
   readonly minimumYear?: number; // Only process movies/TV shows released on or after this year (0 = no limit)
   readonly minimumImdbRating?: number; // Only process movies/TV shows with IMDb rating >= this value (0 = no limit)
   readonly minimumImdbVotes?: number; // Only process movies/TV shows with at least this many IMDb votes (0 = no limit)
+  readonly minimumRuntime?: number; // Only grab movies with a TMDB runtime of at least this many minutes (0 = no limit)
   readonly minimumRottenTomatoesRating?: number; // Only process movies/TV shows with Rotten Tomatoes critics score >= this value (0 = no limit)
   readonly minimumRottenTomatoesAudienceRating?: number; // Only process movies/TV shows with Rotten Tomatoes audience score >= this value (0 = no limit)
   readonly filterSettings?: {
@@ -603,6 +604,7 @@ export interface CollectionConfigCreateRequest {
   readonly minimumYear?: number;
   readonly minimumImdbRating?: number;
   readonly minimumImdbVotes?: number;
+  readonly minimumRuntime?: number;
   readonly minimumRottenTomatoesRating?: number;
   readonly minimumRottenTomatoesAudienceRating?: number;
   readonly filterSettings?: {
@@ -785,6 +787,7 @@ export const toCollectionCreateRequest = (
     minimumYear: config.minimumYear,
     minimumImdbRating: config.minimumImdbRating,
     minimumImdbVotes: config.minimumImdbVotes,
+    minimumRuntime: config.minimumRuntime,
     minimumRottenTomatoesRating: config.minimumRottenTomatoesRating,
     minimumRottenTomatoesAudienceRating:
       config.minimumRottenTomatoesAudienceRating,

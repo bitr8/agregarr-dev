@@ -2153,6 +2153,7 @@ const CollectionFormConfigForm = ({
             (config as CollectionFormConfig).minimumImdbRating || 0,
           minimumImdbVotes:
             (config as CollectionFormConfig).minimumImdbVotes || 0,
+          minimumRuntime: (config as CollectionFormConfig).minimumRuntime || 0,
           minimumRottenTomatoesRating:
             (config as CollectionFormConfig).minimumRottenTomatoesRating || 0,
           minimumRottenTomatoesAudienceRating:
@@ -2748,6 +2749,11 @@ const CollectionFormConfigForm = ({
             minimumImdbVotes: values.enableGrabMissingItems
               ? values.minimumImdbVotes
                 ? Number(values.minimumImdbVotes)
+                : 0
+              : undefined,
+            minimumRuntime: values.enableGrabMissingItems
+              ? values.minimumRuntime
+                ? Number(values.minimumRuntime)
                 : 0
               : undefined,
             minimumRottenTomatoesRating: values.enableGrabMissingItems

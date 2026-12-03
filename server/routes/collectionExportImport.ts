@@ -67,6 +67,7 @@ const portableFields = [
   'minimumYear',
   'minimumImdbRating',
   'minimumImdbVotes',
+  'minimumRuntime',
   'minimumRottenTomatoesRating',
   'minimumRottenTomatoesAudienceRating',
   'sortOrder',

@@ -882,6 +882,11 @@ components:
           description: 'Only process movies/TV shows with at least this many IMDb votes (0 = no limit)'
           example: 1000
           minimum: 0
+        minimumRuntime:
+          type: integer
+          description: 'Only grab movies with a TMDB runtime of at least this many minutes (0 = no limit; movies with unknown runtime are kept)'
+          example: 40
+          minimum: 0
         minimumRottenTomatoesRating:
           type: number
           format: float
@@ -1652,6 +1657,11 @@ components:
           type: integer
           description: 'Only process movies/TV shows with at least this many IMDb votes (0 = no limit)'
           example: 1000
+          minimum: 0
+        minimumRuntime:
+          type: integer
+          description: 'Only grab movies with a TMDB runtime of at least this many minutes (0 = no limit; movies with unknown runtime are kept)'
+          example: 40
           minimum: 0
         minimumRottenTomatoesRating:
           type: number
@@ -2611,6 +2621,11 @@ components:
           type: integer
           description: 'Only process movies/TV shows with at least this many IMDb votes (0 = no limit)'
           example: 1000
+          minimum: 0
+        minimumRuntime:
+          type: integer
+          description: 'Only grab movies with a TMDB runtime of at least this many minutes (0 = no limit; movies with unknown runtime are kept)'
+          example: 40
           minimum: 0
         minimumRottenTomatoesRating:
           type: number
