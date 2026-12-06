@@ -3231,6 +3231,7 @@ class OverlayLibraryService {
                 year: (itemMetadata as { year?: number }).year,
                 type: itemMetadata.type,
                 guid: itemMetadata.guid || '',
+                // IMDb only, which also keeps an episode out of its show's season fallback
                 Guid:
                   itemMetadata.type === 'episode'
                     ? itemMetadata.Guid?.filter((guid) =>
