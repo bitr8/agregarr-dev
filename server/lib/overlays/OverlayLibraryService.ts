@@ -49,7 +49,6 @@ import { collectImdbPrefetchCandidates } from './imdbPrefetchCandidates';
 import {
   collectSeasonCandidateKeys,
   computeDaysUntilAction,
-  NO_SEASON_FALLBACK,
   readsMaintainerrFields,
   seasonFallbackFor,
   type SeasonFallback,
@@ -3331,10 +3330,7 @@ class OverlayLibraryService {
                 target !== 'season' && maintainerrResult?.status === 'ok'
                   ? maintainerrResult.collections
                   : undefined,
-                // An episode matches its own ratingKey only, never its show's date
-                target === 'main'
-                  ? seasonFallbackFor(config)
-                  : NO_SEASON_FALLBACK,
+                seasonFallbackFor(config),
                 contextOverrides,
                 aggregatedMedia,
                 undefined,

@@ -146,17 +146,16 @@ const configured = {
 };
 
 const episode = {
+  ...season,
   ratingKey: '30',
   parentRatingKey: '20',
   grandparentRatingKey: '10',
   type: 'episode',
   title: 'Pilot',
   guid: 'plex://episode/1',
-  index: 1,
+  // Plex's episode TMDB id; the show's fallback must never read it
+  Guid: [{ id: 'tmdb://1' }],
   parentIndex: 1,
-  Media: [],
-  addedAt: 1_700_000_000,
-  updatedAt: 1_700_000_100,
 };
 const useEpisode = () => {
   mockFindByIds.mockResolvedValue([
