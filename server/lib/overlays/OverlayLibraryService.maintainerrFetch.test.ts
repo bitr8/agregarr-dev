@@ -74,7 +74,12 @@ type Internals = {
     libraryId: string,
     options?: {
       fetchMaintainerr?: () => Promise<unknown>;
-      onItemComplete?: (outcome: string, item: Item, message?: string) => void;
+      onItemComplete?: (
+        outcome: string,
+        item: Item,
+        message?: string,
+        transient?: boolean
+      ) => void;
     }
   ) => Promise<void>;
 };
@@ -137,11 +142,11 @@ const configured = {
 };
 
 const apply = async (items: (string | Item)[]) => {
-  const outcomes: [string, string, string | undefined][] = [];
+  const outcomes: [string, string, string | undefined, boolean?][] = [];
   await svc
     .applyOverlaysToCollectionItems(items, 'lib', {
-      onItemComplete: (outcome, item, message) =>
-        outcomes.push([item.ratingKey, outcome, message]),
+      onItemComplete: (outcome, item, message, transient) =>
+        outcomes.push([item.ratingKey, outcome, message, transient]),
     })
     .catch(() => undefined);
   return outcomes;
@@ -192,8 +197,9 @@ describe('Maintainerr data on the per-item overlay path', () => {
     const outcomes = await apply(['10']);
 
     expect(mockHash).not.toHaveBeenCalled();
+    // Transient, so quick sync holds its watermark and retries the item
     expect(outcomes).toEqual([
-      ['10', 'skipped', expect.stringContaining('Maintainerr')],
+      ['10', 'skipped', expect.stringContaining('Maintainerr'), true],
     ]);
   });
 

@@ -3282,7 +3282,8 @@ class OverlayLibraryService {
                 reportOutcome(
                   'skipped',
                   outcomeItem,
-                  MAINTAINERR_OUTAGE_SKIP_MESSAGE
+                  MAINTAINERR_OUTAGE_SKIP_MESSAGE,
+                  true
                 );
                 continue;
               }

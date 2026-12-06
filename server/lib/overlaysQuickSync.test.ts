@@ -55,7 +55,10 @@ vi.mock('@server/lib/overlayApplication', () => ({
   default: { status: { running: false } },
 }));
 vi.mock('@server/lib/overlays/OverlayLibraryService', () => ({
-  overlayLibraryService: { applyOverlaysToCollectionItems: applyOverlays },
+  overlayLibraryService: {
+    applyOverlaysToCollectionItems: applyOverlays,
+    maintainerrForJob: () => vi.fn(),
+  },
 }));
 
 import overlaysQuickSync from './overlaysQuickSync';
