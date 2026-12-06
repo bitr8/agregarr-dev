@@ -3157,6 +3157,7 @@ class OverlayLibraryService {
         // Process each item
         let successCount = 0;
         let errorCount = 0;
+        let maintainerrOutageSkips = 0;
 
         for (const overlayItem of normalizedItems) {
           if (options.checkCancelled?.()) break;
@@ -3279,10 +3280,11 @@ class OverlayLibraryService {
                   seasonSubpass
                 )
               ) {
-                logger.info(
+                logger.debug(
                   'Skipping overlay application - Maintainerr unreachable',
                   { label: 'OverlayLibrary', ratingKey, target }
                 );
+                maintainerrOutageSkips++;
                 reportOutcome(
                   'skipped',
                   outcomeItem,
@@ -3376,6 +3378,7 @@ class OverlayLibraryService {
           label: 'OverlayLibrary',
           successCount,
           errorCount,
+          maintainerrOutageSkips,
           totalItems: normalizedItems.length,
         });
       } finally {
