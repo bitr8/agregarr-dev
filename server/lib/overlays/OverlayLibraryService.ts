@@ -135,6 +135,9 @@ export interface OverlayItemInput {
 
 export type OverlayItemOutcome = 'success' | 'skipped' | 'filtered' | 'error';
 
+// An item failure worth retrying, such as a poster upload Plex didn't accept
+export class TransientOverlayError extends Error {}
+
 export interface OverlayItemOutcomeDetail {
   title: string;
   ratingKey: string;
@@ -159,7 +162,8 @@ export interface OverlayBatchOptions {
   onItemComplete?: (
     outcome: OverlayItemOutcome,
     item: OverlayItemInput,
-    message?: string
+    message?: string,
+    transient?: boolean
   ) => void;
 }
 
@@ -240,7 +244,8 @@ export interface LibraryStatus {
  * Result from applying overlays to a single item
  */
 interface OverlayApplyResult {
-  skipped: boolean; // true if nothing changed (hash match)
+  skipped: boolean; // true if nothing was written
+  transient?: boolean; // a source failed, so the item is worth retrying
 }
 
 /**
@@ -2693,8 +2698,9 @@ class OverlayLibraryService {
       const reportOutcome = (
         outcome: OverlayItemOutcome,
         item: OverlayItemInput,
-        message?: string
-      ) => options.onItemComplete?.(outcome, item, message);
+        message?: string,
+        transient?: boolean
+      ) => options.onItemComplete?.(outcome, item, message, transient);
 
       logger.info('Applying overlays to collection items', {
         label: 'OverlayLibrary',
@@ -3244,7 +3250,12 @@ class OverlayLibraryService {
                   !!config.qualityMonitoredSeasonsOnly
               );
               if (result.skipped) {
-                reportOutcome('skipped', outcomeItem);
+                reportOutcome(
+                  'skipped',
+                  outcomeItem,
+                  undefined,
+                  result.transient
+                );
               } else {
                 successCount++;
                 reportOutcome('success', outcomeItem);
@@ -3262,7 +3273,8 @@ class OverlayLibraryService {
             reportOutcome(
               'error',
               outcomeItem,
-              error instanceof Error ? error.message : String(error)
+              error instanceof Error ? error.message : String(error),
+              error instanceof TransientOverlayError
             );
             logger.error('Failed to apply overlays to collection item', {
               label: 'OverlayLibrary',
@@ -3471,7 +3483,7 @@ class OverlayLibraryService {
           itemTitle: item.title,
           ratingKey: item.ratingKey,
         });
-        return { skipped: true };
+        return { skipped: true, transient: true };
       }
 
       const baseContext = contextResult.context;
@@ -3519,7 +3531,7 @@ class OverlayLibraryService {
               ratingKey: item.ratingKey,
             }
           );
-          return { skipped: true };
+          return { skipped: true, transient: true };
         }
 
         if (releaseDateInfo) {
@@ -3570,7 +3582,7 @@ class OverlayLibraryService {
               ratingKey: item.ratingKey,
             }
           );
-          return { skipped: true };
+          return { skipped: true, transient: true };
         }
       }
 
@@ -3609,7 +3621,7 @@ class OverlayLibraryService {
               ratingKey: item.ratingKey,
             }
           );
-          return { skipped: true };
+          return { skipped: true, transient: true };
         }
       }
 
@@ -3982,7 +3994,14 @@ class OverlayLibraryService {
 
       try {
         // Upload modified poster back to Plex
-        await plexApi.uploadPosterFromFile(item.ratingKey, tempFilePath);
+        try {
+          await plexApi.uploadPosterFromFile(item.ratingKey, tempFilePath);
+        } catch (error) {
+          throw new TransientOverlayError(
+            error instanceof Error ? error.message : String(error),
+            { cause: error }
+          );
+        }
 
         // Lock poster to prevent Plex from auto-updating it during library scans
         try {

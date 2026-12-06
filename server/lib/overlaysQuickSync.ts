@@ -13,6 +13,8 @@ import {
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Overlays Quick Sync Job
  * Efficiently applies overlays to recently added items without full library scan
@@ -101,6 +103,7 @@ class OverlaysQuickSync {
     const startTime = Date.now();
     let librariesProcessed = 0;
     let itemsProcessed = 0;
+    let holdWatermark = false;
 
     try {
       logger.info('Starting Overlays Quick Sync', {
@@ -140,7 +143,7 @@ class OverlaysQuickSync {
       const lastRunStr = settings.main.lastOverlaysQuickSyncAt;
       const cutoffTime = lastRunStr
         ? new Date(lastRunStr).getTime()
-        : Date.now() - 24 * 60 * 60 * 1000; // 24 hours default
+        : Date.now() - DAY_MS; // 24 hours default
 
       logger.info('Checking for items added since last run', {
         label: 'Overlays Quick Sync',
@@ -299,7 +302,12 @@ class OverlaysQuickSync {
           // Apply overlays using existing service
           await overlayLibraryService.applyOverlaysToCollectionItems(
             itemsNeedingOverlays,
-            library.key
+            library.key,
+            {
+              onItemComplete: (_outcome, _item, _message, transient) => {
+                if (transient) holdWatermark = true;
+              },
+            }
           );
 
           librariesProcessed++;
@@ -311,12 +319,28 @@ class OverlaysQuickSync {
             libraryName: config.libraryName,
             error: error instanceof Error ? error.message : String(error),
           });
+          holdWatermark = true;
           // Continue with next library
         }
       }
 
-      // Update last run timestamp
-      settings.main.lastOverlaysQuickSyncAt = new Date().toISOString();
+      const held = this.cancelled || holdWatermark;
+      // A hold reaches back at most a day, so an item that always fails can't stall it
+      const oldest = startTime - DAY_MS;
+      if (held) {
+        logger.warn(
+          'Keeping the timestamp up to a day back so missed items retry',
+          {
+            label: 'Overlays Quick Sync',
+            cancelled: this.cancelled,
+            capped: cutoffTime < oldest,
+          }
+        );
+      }
+      // Plex's addedAt filter is a strict "after" in whole seconds
+      settings.main.lastOverlaysQuickSyncAt = new Date(
+        held ? Math.max(cutoffTime, oldest) : startTime - 1000
+      ).toISOString();
       settings.save();
 
       const duration = Date.now() - startTime;
