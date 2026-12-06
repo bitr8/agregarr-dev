@@ -2,6 +2,7 @@ import type {
   MaintainerrCollection,
   MaintainerrMedia,
 } from '@server/api/maintainerr';
+import { MaintainerrArrAction } from '@server/api/maintainerr';
 import logger from '@server/logger';
 
 /**
@@ -87,9 +88,18 @@ export function seasonFallbackFor(config: {
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
+// Actions that remove the item, the only ones Maintainerr draws a countdown for
+const DELETING_ACTIONS: ReadonlySet<MaintainerrArrAction> = new Set([
+  MaintainerrArrAction.DELETE,
+  MaintainerrArrAction.UNMONITOR_DELETE_ALL,
+  MaintainerrArrAction.UNMONITOR_DELETE_EXISTING,
+  MaintainerrArrAction.DELETE_SHOW_IF_EMPTY,
+]);
+
 /**
- * True when a collection has a usable deletion schedule, i.e. a `deleteAfterDays`
- * that can produce a real countdown rather than a NaN or a never-expiring one.
+ * True when a collection has a usable deletion schedule: it is active, its action
+ * removes the item, and its `deleteAfterDays` can produce a real countdown rather
+ * than a NaN or a never-expiring one.
  *
  * `computeDaysUntilAction` applies this to every collection it considers, so
  * callers that pre-filter collections before doing expensive work (the season
@@ -101,6 +111,8 @@ export function hasDeletionSchedule(
 ): boolean {
   const { deleteAfterDays } = collection;
   return (
+    collection.isActive &&
+    DELETING_ACTIONS.has(collection.arrAction) &&
     typeof deleteAfterDays === 'number' &&
     Number.isFinite(deleteAfterDays) &&
     deleteAfterDays > 0
@@ -202,10 +214,10 @@ function mediaKey(media: MaintainerrMedia): string | undefined {
  * schedule, computes `deleteAfterDays - daysSinceAdded`. When the item belongs to
  * multiple collections, the one acting SOONEST (lowest daysUntilAction) wins.
  *
- * A collection only contributes when its `deleteAfterDays` is a finite positive
- * number and the media entry has a parseable `addDate`, so an unusable value can
- * never surface as a NaN countdown. Returns null when the item is in no
- * collection with a countdown.
+ * A collection only contributes when `hasDeletionSchedule` accepts it and the
+ * media entry has a parseable `addDate`, so an unusable value can never surface
+ * as a NaN countdown. Returns null when the item is in no collection with a
+ * countdown.
  *
  * A show whose own ratingKey is in no collection may still inherit a countdown
  * from its seasons: Maintainerr stamps season rows with the parent series'

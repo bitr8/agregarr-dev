@@ -1,4 +1,5 @@
 import type { MaintainerrCollection } from '@server/api/maintainerr';
+import { MaintainerrArrAction } from '@server/api/maintainerr';
 import type PlexAPI from '@server/api/plexapi';
 import type { PlexLibraryItem, PlexMetadata } from '@server/api/plexapi';
 import type { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
@@ -200,6 +201,8 @@ describe('overlay render consistency', () => {
       } as OverlayLibraryConfig;
       const collection = {
         type: 'season',
+        isActive: true,
+        arrAction: MaintainerrArrAction.DELETE,
         deleteAfterDays: 30,
         media: [
           { mediaServerId: 'season-1', addDate: new Date().toISOString() },
@@ -238,6 +241,8 @@ describe('overlay render consistency', () => {
       } as OverlayLibraryConfig;
       const collection = {
         type: 'season',
+        isActive: true,
+        arrAction: MaintainerrArrAction.DELETE,
         deleteAfterDays: 30,
         media: [
           { mediaServerId: 'season-1', addDate: new Date().toISOString() },
@@ -256,4 +261,55 @@ describe('overlay render consistency', () => {
       expect(apply.mock.calls[0][8]).toHaveProperty('imdbRating', 7.4);
     }
   );
+
+  it('only draws the season whose collection is active and removes it', async () => {
+    const apply = vi
+      .spyOn(renderService, 'applyOverlaysToItem')
+      .mockResolvedValue({ skipped: false });
+    const season2 = { ...item, ratingKey: 'season-2', index: 2 };
+    const season3 = { ...item, ratingKey: 'season-3', index: 3 };
+    plex.getMetadataBatch.mockResolvedValueOnce(
+      new Map([
+        ['season-1', item],
+        ['season-2', season2],
+        ['season-3', season3],
+      ])
+    );
+    const config = {
+      libraryId: '2',
+      libraryName: 'Shows',
+      mediaType: 'show',
+      fullSyncTargets: ['main'],
+    } as OverlayLibraryConfig;
+    const addDate = new Date().toISOString();
+    const deleting = {
+      type: 'season',
+      isActive: true,
+      arrAction: MaintainerrArrAction.DELETE,
+      deleteAfterDays: 30,
+      media: [{ mediaServerId: 'season-1', addDate }],
+    } as MaintainerrCollection;
+    const unmonitoring = {
+      ...deleting,
+      arrAction: MaintainerrArrAction.UNMONITOR,
+      media: [{ mediaServerId: 'season-2', addDate }],
+    } as MaintainerrCollection;
+    const inactive = {
+      ...deleting,
+      isActive: false,
+      media: [{ mediaServerId: 'season-3', addDate }],
+    } as MaintainerrCollection;
+    const result = await service['applyMaintainerrSeasonOverlays'](
+      plex as unknown as PlexAPI,
+      '2',
+      config,
+      [template],
+      { status: 'ok', collections: [deleting, unmonitoring, inactive] }
+    );
+    expect(plex.getMetadataBatch).toHaveBeenCalledWith(['season-1']);
+    expect(apply).toHaveBeenCalledOnce();
+    expect(apply.mock.calls[0][1]).toMatchObject({ ratingKey: 'season-1' });
+    expect(result.activeSeasonKeys).toEqual(new Set(['season-1']));
+    expect(result.resolutionComplete).toBe(true);
+  });
 });
