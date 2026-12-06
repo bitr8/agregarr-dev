@@ -1869,7 +1869,10 @@ export class HubSyncService {
           await plexClient.updateCollectionSortTitle(
             config.collectionRatingKey,
             sortTitle,
-            config.titleSort ?? config.name
+            // A reset always writes: the stored copy can predate an edit made in Plex.
+            config.sortTitleResetRequested
+              ? undefined
+              : config.titleSort ?? config.name
           );
 
           // Keep the stored copy in step with what was just written.
