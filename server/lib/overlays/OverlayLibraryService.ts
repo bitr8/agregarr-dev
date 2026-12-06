@@ -3279,6 +3279,10 @@ class OverlayLibraryService {
                   seasonSubpass
                 )
               ) {
+                logger.info(
+                  'Skipping overlay application - Maintainerr unreachable',
+                  { label: 'OverlayLibrary', ratingKey, target }
+                );
                 reportOutcome(
                   'skipped',
                   outcomeItem,

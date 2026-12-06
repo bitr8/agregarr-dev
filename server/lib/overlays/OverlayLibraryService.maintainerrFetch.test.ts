@@ -66,7 +66,11 @@ vi.mock('@server/utils/metadataHashing', async (importOriginal) => ({
 
 import { overlayLibraryService } from './OverlayLibraryService';
 
-type Item = { ratingKey: string; target?: string };
+type Item = {
+  ratingKey: string;
+  target?: string;
+  contextFallbackRatingKey?: string;
+};
 type Internals = {
   maintainerrCache?: unknown;
   applyOverlaysToCollectionItems: (
@@ -293,6 +297,20 @@ describe('Maintainerr data on the per-item overlay path', () => {
 
     expect(mockGetCollections).not.toHaveBeenCalled();
     expect(renderedContext()).toBeDefined();
+  });
+
+  it("keeps a scheduled show's countdown off its season", async () => {
+    mockFindByIds.mockResolvedValue([
+      countdown,
+      templateReading(3, 'daysUntilAction', ['target:season']),
+    ]);
+
+    await apply([
+      { ratingKey: '20', target: 'season', contextFallbackRatingKey: '10' },
+    ]);
+
+    expect(renderedContext()).toBeDefined();
+    expect(renderedContext()?.daysUntilAction).toBeUndefined();
   });
 
   it('holds back a toggle-on season, whose countdown the subpass draws', async () => {
