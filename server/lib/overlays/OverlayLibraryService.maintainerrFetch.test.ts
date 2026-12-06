@@ -73,7 +73,7 @@ type Internals = {
     items: (string | Item)[],
     libraryId: string,
     options?: {
-      maintainerrResult?: () => Promise<unknown>;
+      fetchMaintainerr?: () => Promise<unknown>;
       onItemComplete?: (outcome: string, item: Item, message?: string) => void;
     }
   ) => Promise<void>;
@@ -219,12 +219,24 @@ describe('Maintainerr data on the per-item overlay path', () => {
   it("uses the calling job's fetch instead of its own", async () => {
     await svc
       .applyOverlaysToCollectionItems(['10'], 'lib', {
-        maintainerrResult: () => Promise.resolve({ status: 'ok', collections }),
+        fetchMaintainerr: () => Promise.resolve({ status: 'ok', collections }),
       })
       .catch(() => undefined);
 
     expect(mockGetCollections).not.toHaveBeenCalled();
     expect(renderedContext()?.daysUntilAction).toBe(7);
+  });
+
+  it('makes one fetch for every batch of a job', async () => {
+    const fetchMaintainerr = overlayLibraryService.maintainerrForJob();
+    for (const key of ['10', '10']) {
+      await svc
+        .applyOverlaysToCollectionItems([key], 'lib', { fetchMaintainerr })
+        .catch(() => undefined);
+    }
+
+    expect(mockGetCollections).toHaveBeenCalledTimes(1);
+    expect(mockHash).toHaveBeenCalledTimes(2);
   });
 
   it('asks an unreachable Maintainerr once for queued items', async () => {
@@ -236,27 +248,36 @@ describe('Maintainerr data on the per-item overlay path', () => {
     expect(mockGetCollections).toHaveBeenCalledTimes(1);
   });
 
-  it('retries a failed fetch after a minute, a good one after five', async () => {
-    mockGetCollections.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+  it('retries a minute after a fetch', async () => {
     await apply(['10']);
     vi.advanceTimersByTime(61_000);
     await apply(['10']);
-    expect(mockGetCollections).toHaveBeenCalledTimes(2);
 
-    vi.advanceTimersByTime(4 * 60_000);
-    await apply(['10']);
     expect(mockGetCollections).toHaveBeenCalledTimes(2);
   });
 
-  it('refetches at once when the Maintainerr settings change', async () => {
-    await apply(['10']);
-    mockGetSettings.mockReturnValue({
-      ...configured,
-      maintainerr: { ...configured.maintainerr, port: 6247 },
-    });
+  it('renders as before when Maintainerr rejects the request (4xx)', async () => {
+    mockGetCollections.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 401'), {
+        response: { status: 401 },
+      })
+    );
+
     await apply(['10']);
 
-    expect(mockGetCollections).toHaveBeenCalledTimes(2);
+    expect(renderedContext()).toBeDefined();
+  });
+
+  it('holds back when Maintainerr fails with a 5xx', async () => {
+    mockGetCollections.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 502'), {
+        response: { status: 502 },
+      })
+    );
+
+    const outcomes = await apply(['10']);
+
+    expect(outcomes[0]?.[1]).toBe('skipped');
   });
 
   it('does not fetch when no enabled template reads a countdown', async () => {

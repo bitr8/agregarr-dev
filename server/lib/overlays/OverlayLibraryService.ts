@@ -160,7 +160,7 @@ export interface OverlayBatchOptions {
   checkCancelled?: () => boolean;
   skipRankRefresh?: boolean;
   /** The calling job's fetch (see `maintainerrForJob`); omitted, the short-lived cache. */
-  maintainerrResult?: () => Promise<MaintainerrFetchResult>;
+  fetchMaintainerr?: () => Promise<MaintainerrFetchResult>;
   onItemStart?: (item: OverlayItemInput) => void;
   onItemComplete?: (
     outcome: OverlayItemOutcome,
@@ -252,9 +252,9 @@ interface OverlayApplyResult {
 }
 
 /**
- * Result of fetching Maintainerr collections. `unavailable` covers an
- * unconfigured Maintainerr or a response missing usable media arrays (e.g. the
- * <3.4.0 fallback endpoint); `unreachable` is a failed request. Callers must NOT
+ * Result of fetching Maintainerr collections. `unavailable`: not configured, a 4xx,
+ * or no usable media arrays (e.g. the <3.4.0 fallback endpoint); `unreachable`: a
+ * network error, timeout or 5xx. Callers must NOT
  * treat either as "zero collections" — that would erase every item's deletion
  * countdown.
  */
@@ -265,12 +265,12 @@ export type MaintainerrFetchResult =
 
 /** Whether a poster draws a countdown from data an unreachable Maintainerr withholds. */
 function heldBackByOutage(
-  result: MaintainerrFetchResult | undefined,
+  result: MaintainerrFetchResult,
   target: OverlayArtworkTarget,
   templateFields: ReadonlySet<string>,
   seasonSubpass: boolean
 ): boolean {
-  if (result?.status !== 'unreachable') return false;
+  if (result.status !== 'unreachable') return false;
   return target === 'season'
     ? seasonSubpass
     : target === 'main' && readsMaintainerrFields(templateFields);
@@ -344,14 +344,10 @@ class OverlayLibraryService {
   // enough to cover one sync cycle's worth of per-collection calls.
   private static readonly AGGREGATION_MEMO_TTL_MS = 10 * 60 * 1000;
 
-  // Keyed by the Maintainerr settings, so saving new ones refetches at once
   private maintainerrCache?: {
-    settingsKey: string;
     expiresAt: number;
     result: Promise<MaintainerrFetchResult>;
   };
-  private static readonly MAINTAINERR_CACHE_TTL_MS = 5 * 60 * 1000;
-  private static readonly MAINTAINERR_FAILURE_TTL_MS = 60 * 1000;
 
   // Pre-fetched IMDb ratings for batch optimization (global, keyed by IMDb ID)
   // Maps IMDb ID to rating number (or null if no rating available).
@@ -635,10 +631,9 @@ class OverlayLibraryService {
 
   /**
    * Fetch Maintainerr collections for one overlay job as a discriminated result.
-   * Returns `unavailable` (never an empty list masquerading as success) when
-   * Maintainerr isn't configured, the request fails, or the response is missing
-   * usable media arrays — so downstream code can tell "no collections" apart from
-   * "couldn't reach Maintainerr" and never wipe a countdown on a transient error.
+   * Returns `unavailable` when Maintainerr isn't configured, answers 4xx or sends
+   * no usable media arrays, and `unreachable` on a network error, timeout or 5xx
+   * (never an empty list masquerading as success), so an outage never wipes a countdown.
    */
   private async fetchMaintainerrCollections(
     settings: ReturnType<typeof getSettings>
@@ -680,7 +675,12 @@ class OverlayLibraryService {
         label: 'OverlayLibrary',
         error: error instanceof Error ? error.message : String(error),
       });
-      return { status: 'unreachable' };
+      // A 4xx (bad key, wrong base path) is a setup problem, not an outage
+      const status = (error as { response?: { status?: number } }).response
+        ?.status;
+      return status && status < 500
+        ? { status: 'unavailable' }
+        : { status: 'unreachable' };
     }
   }
 
@@ -692,23 +692,11 @@ class OverlayLibraryService {
 
   /** For one-item jobs: shared so queued triggers don't each wait out a timeout. */
   private cachedMaintainerrCollections(): Promise<MaintainerrFetchResult> {
-    const settings = getSettings();
-    const settingsKey = JSON.stringify(settings.maintainerr ?? null);
     const cached = this.maintainerrCache;
-    if (cached?.settingsKey === settingsKey && Date.now() < cached.expiresAt) {
-      return cached.result;
-    }
+    if (cached && Date.now() < cached.expiresAt) return cached.result;
 
-    const result = this.fetchMaintainerrCollections(settings);
-    const entry = { settingsKey, expiresAt: Infinity, result };
-    this.maintainerrCache = entry;
-    void result.then((r) => {
-      entry.expiresAt =
-        Date.now() +
-        (r.status === 'unreachable'
-          ? OverlayLibraryService.MAINTAINERR_FAILURE_TTL_MS
-          : OverlayLibraryService.MAINTAINERR_CACHE_TTL_MS);
-    });
+    const result = this.fetchMaintainerrCollections(getSettings());
+    this.maintainerrCache = { expiresAt: Date.now() + 60_000, result };
     return result;
   }
 
@@ -1598,7 +1586,7 @@ class OverlayLibraryService {
       this.sonarrSeriesCache = new Map();
     }
     // preloadedImdbRatings is initialized on-demand
-    // (Maintainerr collections are fetched job-locally, not cached on the instance)
+    // (Maintainerr collections are fetched per job; see maintainerrForJob)
     // requiredContextFieldsByLibrary is already initialized as a Map
   }
 
@@ -1721,7 +1709,7 @@ class OverlayLibraryService {
   async applyOverlaysToLibrary(
     libraryId: string,
     checkCancelled?: () => boolean,
-    maintainerrResult = this.maintainerrForJob()
+    fetchMaintainerr = this.maintainerrForJob()
   ): Promise<void> {
     // Mutex: wait for any in-progress job to complete before starting
     // Loop to handle multiple waiters waking up simultaneously
@@ -1806,7 +1794,7 @@ class OverlayLibraryService {
         libraryId,
         config,
         combinedCheckCancelled,
-        maintainerrResult
+        fetchMaintainerr
       );
 
       // Mark completed (stays in map for TTL period)
@@ -2075,9 +2063,7 @@ class OverlayLibraryService {
         syncTargets: fullSyncTargets,
       });
 
-      // Fetch Maintainerr collections once for the entire job. Kept job-local (a
-      // local var, not an instance field) so concurrent library jobs can't read
-      // each other's collections. `unavailable` is distinct from an empty list.
+      // Once per job, never left on the instance. `unavailable` is distinct from an empty list.
       const maintainerrResult = await fetchMaintainerr();
       const maintainerrCollections =
         maintainerrResult.status === 'ok'
@@ -2446,7 +2432,7 @@ class OverlayLibraryService {
           const childBatchOptions: OverlayBatchOptions = {
             checkCancelled,
             skipRankRefresh: true,
-            maintainerrResult: fetchMaintainerr,
+            fetchMaintainerr,
             onItemStart: (item) => {
               this.updateProgress(libraryId, (p) => {
                 p.currentTarget = item.target || 'main';
@@ -3042,8 +3028,8 @@ class OverlayLibraryService {
         await this.templateFields(sortedTemplates)
       );
       const maintainerrResult = libraryReadsCountdown
-        ? await (options.maintainerrResult
-            ? options.maintainerrResult()
+        ? await (options.fetchMaintainerr
+            ? options.fetchMaintainerr()
             : this.cachedMaintainerrCollections())
         : undefined;
       // The season subpass draws countdowns over the season posters this batch renders
@@ -3297,6 +3283,7 @@ class OverlayLibraryService {
                 missingEpisodeImdbRating && templatesToApply.length === 0;
 
               if (
+                maintainerrResult?.status === 'unreachable' &&
                 heldBackByOutage(
                   maintainerrResult,
                   target,

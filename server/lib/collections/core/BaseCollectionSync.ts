@@ -235,7 +235,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
     let mutated = false;
     let warning: string | undefined;
     const errors: CollectionSyncError[] = [];
-    let maintainerrResult: (() => Promise<MaintainerrFetchResult>) | undefined;
+    let fetchMaintainerr: (() => Promise<MaintainerrFetchResult>) | undefined;
 
     // Filter configs for this source
     const sourceConfigs = this.filterConfigsForSource(collectionConfigs);
@@ -393,11 +393,11 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
                 );
 
                 // Apply overlays only to collection items
-                maintainerrResult ??= overlayLibraryService.maintainerrForJob();
+                fetchMaintainerr ??= overlayLibraryService.maintainerrForJob();
                 await overlayLibraryService.applyOverlaysToCollectionItems(
                   itemRatingKeys,
                   effectiveConfig.libraryId,
-                  { maintainerrResult }
+                  { fetchMaintainerr }
                 );
               }
             } catch (overlayError) {
