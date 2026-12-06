@@ -145,6 +145,32 @@ const configured = {
   maintainerr: { hostname: 'maintainerr', port: 6246, apiKey: 'key' },
 };
 
+const episode = {
+  ratingKey: '30',
+  parentRatingKey: '20',
+  grandparentRatingKey: '10',
+  type: 'episode',
+  title: 'Pilot',
+  guid: 'plex://episode/1',
+  index: 1,
+  parentIndex: 1,
+  Media: [],
+  addedAt: 1_700_000_000,
+  updatedAt: 1_700_000_100,
+};
+const useEpisode = () => {
+  mockFindByIds.mockResolvedValue([
+    countdown,
+    templateReading(3, 'daysUntilAction', ['target:episode']),
+  ]);
+  mockGetMetadataBatch.mockResolvedValue(
+    new Map<string, unknown>([
+      ['10', show],
+      ['30', episode],
+    ])
+  );
+};
+
 const apply = async (items: (string | Item)[]) => {
   const outcomes: [string, string, string | undefined, boolean?][] = [];
   await svc
@@ -326,22 +352,14 @@ describe('Maintainerr data on the per-item overlay path', () => {
     expect(outcomes[0]?.[1]).toBe('skipped');
   });
 
-  it('still renders an episode, which gets no Maintainerr data yet', async () => {
+  it('holds back an episode countdown during an outage', async () => {
     mockGetCollections.mockRejectedValue(new Error('connect ECONNREFUSED'));
-    mockFindByIds.mockResolvedValue([
-      countdown,
-      templateReading(3, 'daysUntilAction', ['target:episode']),
-    ]);
-    mockGetMetadataBatch.mockResolvedValue(
-      new Map<string, unknown>([
-        ['10', show],
-        ['30', { ...season, ratingKey: '30', type: 'episode', title: 'Pilot' }],
-      ])
-    );
+    useEpisode();
 
-    await apply([{ ratingKey: '30', target: 'episode' }]);
+    const outcomes = await apply([{ ratingKey: '30', target: 'episode' }]);
 
-    expect(renderedContext()).toBeDefined();
+    expect(mockHash).not.toHaveBeenCalled();
+    expect(outcomes[0]?.[1]).toBe('skipped');
   });
 
   it('still renders a toggle-off season during an outage', async () => {
@@ -350,6 +368,35 @@ describe('Maintainerr data on the per-item overlay path', () => {
     await apply([{ ratingKey: '20', target: 'season' }]);
 
     expect(renderedContext()).toBeDefined();
+  });
+});
+
+describe('Maintainerr data on episode artwork', () => {
+  it('gives an episode in an episode collection its own countdown', async () => {
+    useEpisode();
+    mockGetCollections.mockResolvedValue([
+      ...collections,
+      {
+        ...collections[0],
+        id: 2,
+        type: 'episode',
+        deleteAfterDays: 5,
+        media: [{ mediaServerId: '30', tmdbId: 1, addDate: NOW.toISOString() }],
+      },
+    ]);
+
+    await apply(['30']);
+
+    expect(renderedContext()?.daysUntilAction).toBe(5);
+  });
+
+  it("keeps the show's countdown off an unscheduled episode", async () => {
+    useEpisode();
+
+    await apply(['30']);
+
+    expect(renderedContext()).toBeDefined();
+    expect(renderedContext()?.daysUntilAction).toBeUndefined();
   });
 });
 

@@ -49,6 +49,7 @@ import { collectImdbPrefetchCandidates } from './imdbPrefetchCandidates';
 import {
   collectSeasonCandidateKeys,
   computeDaysUntilAction,
+  NO_SEASON_FALLBACK,
   readsMaintainerrFields,
   seasonFallbackFor,
   type SeasonFallback,
@@ -265,7 +266,7 @@ function heldBackByOutage(
 ): boolean {
   return target === 'season'
     ? seasonSubpass
-    : target === 'main' && readsMaintainerrFields(templateFields);
+    : readsMaintainerrFields(templateFields);
 }
 
 const MAINTAINERR_OUTAGE_SKIP_MESSAGE =
@@ -3326,10 +3327,14 @@ class OverlayLibraryService {
                 mediaType,
                 libraryId,
                 config.libraryName,
-                target === 'main' && maintainerrResult?.status === 'ok'
+                // Season posters keep getting theirs from the subpass for now
+                target !== 'season' && maintainerrResult?.status === 'ok'
                   ? maintainerrResult.collections
                   : undefined,
-                seasonFallbackFor(config),
+                // An episode matches its own ratingKey only, never its show's date
+                target === 'main'
+                  ? seasonFallbackFor(config)
+                  : NO_SEASON_FALLBACK,
                 contextOverrides,
                 aggregatedMedia,
                 undefined,
