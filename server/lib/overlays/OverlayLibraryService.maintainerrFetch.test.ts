@@ -41,6 +41,13 @@ vi.mock('@server/lib/overlays/PlexBasePosterManager', () => ({
   },
 }));
 
+// The episode fixture carries a TMDB id, which would otherwise reach the network
+vi.mock('@server/api/themoviedb', () => ({
+  default: class {
+    getTvShow = () => Promise.resolve({});
+  },
+}));
+
 const mockGetCollections = vi.fn();
 vi.mock('@server/api/maintainerr', () => ({
   default: class {
