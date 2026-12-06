@@ -77,6 +77,24 @@ describe('syncPreExistingCollectionSortTitles', () => {
     ]);
     expect(updateCollectionSortTitle).not.toHaveBeenCalled();
   });
+
+  it('writes a reset even when the stored sort title already matches', async () => {
+    // Set by hand in Plex after the last discovery, so the stored copy is stale.
+    const { updateCollectionSortTitle } = await run([
+      {
+        ...base,
+        id: 'stale',
+        name: 'Heat',
+        collectionRatingKey: '5',
+        sortTitleResetRequested: true,
+      },
+    ]);
+    expect(updateCollectionSortTitle).toHaveBeenCalledWith(
+      '5',
+      'Heat',
+      undefined
+    );
+  });
 });
 
 describe('sort title write result', () => {
