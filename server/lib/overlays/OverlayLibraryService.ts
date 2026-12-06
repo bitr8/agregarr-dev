@@ -251,13 +251,7 @@ interface OverlayApplyResult {
   transient?: boolean; // a source failed, so the item is worth retrying
 }
 
-/**
- * Result of fetching Maintainerr collections. `unavailable`: not configured, a 4xx,
- * or no usable media arrays (e.g. the <3.4.0 fallback endpoint); `unreachable`: a
- * network error, timeout or 5xx. Callers must NOT
- * treat either as "zero collections" — that would erase every item's deletion
- * countdown.
- */
+/** What `fetchMaintainerrCollections` found; neither failure means "zero collections". */
 export type MaintainerrFetchResult =
   | { status: 'ok'; collections: MaintainerrCollection[] }
   | { status: 'unavailable' }
@@ -265,12 +259,10 @@ export type MaintainerrFetchResult =
 
 /** Whether a poster draws a countdown from data an unreachable Maintainerr withholds. */
 function heldBackByOutage(
-  result: MaintainerrFetchResult,
   target: OverlayArtworkTarget,
   templateFields: ReadonlySet<string>,
-  seasonSubpass: boolean
+  seasonSubpass = false
 ): boolean {
-  if (result.status !== 'unreachable') return false;
   return target === 'season'
     ? seasonSubpass
     : target === 'main' && readsMaintainerrFields(templateFields);
@@ -2069,12 +2061,9 @@ class OverlayLibraryService {
         maintainerrResult.status === 'ok'
           ? maintainerrResult.collections
           : undefined;
-      const skipMainOnOutage = heldBackByOutage(
-        maintainerrResult,
-        'main',
-        mainRequiredContextFields,
-        false
-      );
+      const skipMainOnOutage =
+        maintainerrResult.status === 'unreachable' &&
+        heldBackByOutage('main', mainRequiredContextFields);
       if (skipMainOnOutage) {
         logger.warn(
           'Maintainerr unreachable - leaving countdown posters unchanged',
@@ -3285,7 +3274,6 @@ class OverlayLibraryService {
               if (
                 maintainerrResult?.status === 'unreachable' &&
                 heldBackByOutage(
-                  maintainerrResult,
                   target,
                   await this.templateFields(templatesToApply),
                   seasonSubpass
