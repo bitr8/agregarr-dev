@@ -26,9 +26,18 @@ vi.mock('@server/lib/collections/core/CollectionUtilities', () => ({
 }));
 
 const mockGetMetadataBatch = vi.fn();
+const mockGetLibraryContents = vi.fn();
 vi.mock('@server/api/plexapi', () => ({
   default: class {
     getMetadataBatch = mockGetMetadataBatch;
+    getLibraryContents = mockGetLibraryContents;
+  },
+}));
+
+vi.mock('@server/lib/overlays/PlexBasePosterManager', () => ({
+  plexBasePosterManager: {
+    clearTmdbUrlCache: () => undefined,
+    cleanTmdbCache: () => Promise.resolve(),
   },
 }));
 
@@ -64,6 +73,7 @@ type Internals = {
     items: (string | Item)[],
     libraryId: string,
     options?: {
+      maintainerrResult?: () => Promise<unknown>;
       onItemComplete?: (outcome: string, item: Item, message?: string) => void;
     }
   ) => Promise<void>;
@@ -154,7 +164,7 @@ beforeEach(() => {
   });
   mockFindByIds.mockResolvedValue([countdown, seasonTitle]);
   mockGetMetadataBatch.mockResolvedValue(
-    new Map([
+    new Map<string, unknown>([
       ['10', show],
       ['20', season],
     ])
@@ -209,8 +219,8 @@ describe('Maintainerr data on the per-item overlay path', () => {
   it("uses the calling job's fetch instead of its own", async () => {
     await svc
       .applyOverlaysToCollectionItems(['10'], 'lib', {
-        maintainerr: { status: 'ok', collections },
-      } as never)
+        maintainerrResult: () => Promise.resolve({ status: 'ok', collections }),
+      })
       .catch(() => undefined);
 
     expect(mockGetCollections).not.toHaveBeenCalled();
@@ -224,6 +234,29 @@ describe('Maintainerr data on the per-item overlay path', () => {
     await apply(['10']);
 
     expect(mockGetCollections).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a failed fetch after a minute, a good one after five', async () => {
+    mockGetCollections.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+    await apply(['10']);
+    vi.advanceTimersByTime(61_000);
+    await apply(['10']);
+    expect(mockGetCollections).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(4 * 60_000);
+    await apply(['10']);
+    expect(mockGetCollections).toHaveBeenCalledTimes(2);
+  });
+
+  it('refetches at once when the Maintainerr settings change', async () => {
+    await apply(['10']);
+    mockGetSettings.mockReturnValue({
+      ...configured,
+      maintainerr: { ...configured.maintainerr, port: 6247 },
+    });
+    await apply(['10']);
+
+    expect(mockGetCollections).toHaveBeenCalledTimes(2);
   });
 
   it('does not fetch when no enabled template reads a countdown', async () => {
@@ -248,11 +281,82 @@ describe('Maintainerr data on the per-item overlay path', () => {
     expect(outcomes[0]?.[1]).toBe('skipped');
   });
 
+  it('still renders an episode, which gets no Maintainerr data yet', async () => {
+    mockGetCollections.mockRejectedValue(new Error('connect ECONNREFUSED'));
+    mockFindByIds.mockResolvedValue([
+      countdown,
+      templateReading(3, 'daysUntilAction', ['target:episode']),
+    ]);
+    mockGetMetadataBatch.mockResolvedValue(
+      new Map<string, unknown>([
+        ['10', show],
+        ['30', { ...season, ratingKey: '30', type: 'episode', title: 'Pilot' }],
+      ])
+    );
+
+    await apply([{ ratingKey: '30', target: 'episode' }]);
+
+    expect(renderedContext()).toBeDefined();
+  });
+
   it('still renders a toggle-off season during an outage', async () => {
     mockGetCollections.mockRejectedValue(new Error('connect ECONNREFUSED'));
 
     await apply([{ ratingKey: '20', target: 'season' }]);
 
     expect(renderedContext()).toBeDefined();
+  });
+});
+
+describe('Maintainerr outage on a full sync', () => {
+  type Library = {
+    applyOverlaysToItem: () => Promise<{ skipped: boolean }>;
+    cleanupDepartedSeasonOverlays: () => Promise<void>;
+    processLibraryOverlays: (
+      libraryId: string,
+      config: unknown,
+      checkCancelled?: () => boolean,
+      fetchMaintainerr?: () => Promise<unknown>
+    ) => Promise<void>;
+  };
+  const lib = overlayLibraryService as unknown as Library;
+  const movie = { ...show, ratingKey: '40', type: 'movie', title: 'Movie' };
+  const config = {
+    libraryId: 'lib',
+    libraryName: 'Movies',
+    mediaType: 'movie',
+    fullSyncTargets: ['main'],
+    enabledOverlays: [{ templateId: 1, enabled: true, layerOrder: 0 }],
+  };
+  let applyToItem: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    mockFindByIds.mockResolvedValue([countdown]);
+    mockGetLibraryContents.mockResolvedValue({ items: [movie], totalSize: 1 });
+    mockGetMetadataBatch.mockResolvedValue(new Map([['40', movie]]));
+    applyToItem = vi
+      .spyOn(lib, 'applyOverlaysToItem')
+      .mockResolvedValue({ skipped: false });
+    vi.spyOn(lib, 'cleanupDepartedSeasonOverlays').mockResolvedValue();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('leaves countdown posters alone when Maintainerr is unreachable', async () => {
+    await lib.processLibraryOverlays('lib', config, undefined, () =>
+      Promise.resolve({ status: 'unreachable' })
+    );
+
+    expect(applyToItem).not.toHaveBeenCalled();
+  });
+
+  it('renders them when Maintainerr is not configured', async () => {
+    await lib.processLibraryOverlays('lib', config, undefined, () =>
+      Promise.resolve({ status: 'unavailable' })
+    );
+
+    expect(applyToItem).toHaveBeenCalledTimes(1);
   });
 });

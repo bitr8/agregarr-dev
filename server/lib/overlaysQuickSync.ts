@@ -177,6 +177,7 @@ class OverlaysQuickSync {
       const { overlayLibraryService } = await import(
         '@server/lib/overlays/OverlayLibraryService'
       );
+      const maintainerrResult = overlayLibraryService.maintainerrForJob();
       logger.info('Found libraries with overlays configured', {
         label: 'Overlays Quick Sync',
         libraryCount: activeConfigs.length,
@@ -304,6 +305,7 @@ class OverlaysQuickSync {
             itemsNeedingOverlays,
             library.key,
             {
+              maintainerrResult,
               onItemComplete: (_outcome, _item, _message, transient) => {
                 if (transient) holdWatermark = true;
               },
