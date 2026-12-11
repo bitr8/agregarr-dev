@@ -1,11 +1,20 @@
 import type { PlexLibraryItem } from '@server/api/plexapi';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const mockCheckMonitoringStatus = vi.fn();
+vi.mock('@server/lib/overlays/OverlayContextBuilder', () => ({
+  checkMonitoringStatus: (...args: unknown[]) =>
+    mockCheckMonitoringStatus(...args),
+}));
+
 import {
   findPlaceholderShowKeys,
   hasOwnSeasonPoster,
+  isPlaceholderSpecialsSeason,
   partitionPlaceholderSeasons,
   plexPlaceholderShowResolver,
   shouldSkipPlaceholderSeason,
+  showPosterPlaceholderResolver,
 } from './placeholderSeasons';
 
 const season = (
@@ -105,5 +114,68 @@ describe('placeholder season skipping', () => {
       plexPlaceholderShowResolver(plexApi)
     );
     expect(skipped).toEqual([legacy]);
+  });
+});
+
+describe('placeholder Specials season', () => {
+  const specials = season('sp', 'show', '/library/metadata/sp/thumb/1', 0);
+
+  it("takes the show's verdict", async () => {
+    expect(await isPlaceholderSpecialsSeason(specials, async () => true)).toBe(
+      true
+    );
+    expect(await isPlaceholderSpecialsSeason(specials, async () => false)).toBe(
+      false
+    );
+  });
+
+  it.each([
+    ['a regular season', season('s1', 'show', undefined, 1)],
+    [
+      'a Specials season with more than the trailer',
+      { ...specials, leafCount: 2 },
+    ],
+  ])('looks up no show for %s', async (_, item) => {
+    const isPlaceholderShow = vi.fn(async () => true);
+    expect(await isPlaceholderSpecialsSeason(item, isPlaceholderShow)).toBe(
+      false
+    );
+    expect(isPlaceholderShow).not.toHaveBeenCalled();
+  });
+});
+
+describe("the show poster's placeholder verdict", () => {
+  const plexWith = (seasonIndexes: number[]) =>
+    ({
+      getMetadata: async () => ({
+        type: 'show',
+        Guid: [{ id: 'tvdb://1' }, { id: 'tmdb://42' }],
+        Children: { Metadata: seasonIndexes.map((index) => ({ index })) },
+      }),
+    } as never);
+
+  it('stays a placeholder until Sonarr has a file', async () => {
+    mockCheckMonitoringStatus.mockResolvedValueOnce({});
+    expect(await showPosterPlaceholderResolver(plexWith([0]))('show')).toBe(
+      true
+    );
+    mockCheckMonitoringStatus.mockResolvedValueOnce({ hasFile: true });
+    expect(await showPosterPlaceholderResolver(plexWith([0]))('show')).toBe(
+      false
+    );
+    expect(mockCheckMonitoringStatus).toHaveBeenLastCalledWith(
+      42,
+      'show',
+      undefined,
+      undefined
+    );
+  });
+
+  it('asks Sonarr nothing about a real show', async () => {
+    mockCheckMonitoringStatus.mockClear();
+    expect(await showPosterPlaceholderResolver(plexWith([0, 1]))('show')).toBe(
+      false
+    );
+    expect(mockCheckMonitoringStatus).not.toHaveBeenCalled();
   });
 });
