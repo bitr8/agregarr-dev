@@ -85,6 +85,11 @@ export function seasonFallbackFor(config: {
   };
 }
 
+/** Whether templates reading these context fields need Maintainerr's collections. */
+export function readsMaintainerrFields(fields: ReadonlySet<string>): boolean {
+  return fields.has('daysUntilAction') || fields.has('seasonsLeavingCount');
+}
+
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
 /**
