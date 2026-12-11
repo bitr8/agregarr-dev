@@ -2,6 +2,7 @@ import type {
   MaintainerrCollection,
   MaintainerrMedia,
 } from '@server/api/maintainerr';
+import { MaintainerrArrAction } from '@server/api/maintainerr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   collectSeasonCandidateKeys,
@@ -41,7 +42,7 @@ function makeCollection(
     title: 'Collection',
     description: '',
     isActive: true,
-    arrAction: 0,
+    arrAction: MaintainerrArrAction.DELETE,
     visibleOnRecommended: false,
     visibleOnHome: false,
     deleteAfterDays: 30,
@@ -153,6 +154,31 @@ describe('computeDaysUntilAction', () => {
         media: [makeMedia({ mediaServerId: '25417' })],
       });
       expect(computeDaysUntilAction([collection], '25417')).toBeNull();
+    }
+  );
+
+  it.each([
+    ['only unmonitors', { arrAction: MaintainerrArrAction.UNMONITOR }],
+    ['is inactive', { isActive: false }],
+  ] as const)(
+    'ignores a collection that %s, even when it acts sooner',
+    (_, override) => {
+      const deleting = makeCollection({
+        title: 'Deleting',
+        deleteAfterDays: 45, // 15 remaining
+        media: [makeMedia({ mediaServerId: '25417' })],
+      });
+      const ignored = makeCollection({
+        ...override,
+        title: 'Ignored',
+        deleteAfterDays: 35, // would be 5
+        media: [makeMedia({ mediaServerId: '25417' })],
+      });
+
+      const result = computeDaysUntilAction([ignored, deleting], '25417');
+      expect(result?.days).toBe(15);
+      expect(result?.collection.title).toBe('Deleting');
+      expect(computeDaysUntilAction([ignored], '25417')).toBeNull();
     }
   );
 
@@ -284,6 +310,53 @@ describe('computeDaysUntilAction show-level season fallback', () => {
     // One SEASON is leaving. The episode drives the date, but counting it as a
     // season would make `seasonsLeavingCount` lie about what it is named for.
     expect(result?.childItemsMatched).toBe(1);
+  });
+
+  it("lets a show whose own collection never removes it take its seasons' date", () => {
+    const show = makeCollection({
+      id: 1,
+      type: 'show',
+      arrAction: MaintainerrArrAction.UNMONITOR,
+      deleteAfterDays: 35,
+      media: [makeMedia({ mediaServerId: SHOW_KEY })],
+    });
+    const seasons = makeCollection({
+      id: 2,
+      deleteAfterDays: 45, // season 1 => 15
+      media: [makeMedia(SEASON_1)],
+    });
+
+    const result = computeDaysUntilAction(
+      [show, seasons],
+      SHOW_KEY,
+      forShow('any')
+    );
+    expect(result?.days).toBe(15);
+    expect(result?.childItemsMatched).toBe(1);
+  });
+
+  it('takes nothing from a season collection that never removes its seasons', () => {
+    const qualityChange = makeCollection({
+      id: 1,
+      arrAction: MaintainerrArrAction.CHANGE_QUALITY_PROFILE,
+      media: [makeMedia(SEASON_1), makeMedia(SEASON_2)],
+    });
+    const deleting = makeCollection({
+      id: 2,
+      media: [makeMedia(SEASON_1)],
+    });
+
+    expect(
+      computeDaysUntilAction([qualityChange], SHOW_KEY, forShow('any'))
+    ).toBeNull();
+    // Season 2 is only in the non-deleting collection, so it is staying.
+    expect(
+      computeDaysUntilAction(
+        [qualityChange, deleting],
+        SHOW_KEY,
+        forShow('all', 2)
+      )
+    ).toBeNull();
   });
 
   describe("'any' scoping", () => {
@@ -859,6 +932,32 @@ describe('hasDeletionSchedule', () => {
       ).toBe(false);
     }
   );
+
+  it.each([
+    ['DELETE', true],
+    ['UNMONITOR_DELETE_ALL', true],
+    ['UNMONITOR_DELETE_EXISTING', true],
+    ['DELETE_SHOW_IF_EMPTY', true],
+    ['UNMONITOR', false],
+    ['DO_NOTHING', false],
+    ['UNMONITOR_SHOW_IF_EMPTY', false],
+    ['CHANGE_QUALITY_PROFILE', false],
+  ] as const)(
+    'only accepts actions that remove the item (%s: %s)',
+    (action, expected) => {
+      expect(
+        hasDeletionSchedule(
+          makeCollection({ arrAction: MaintainerrArrAction[action] })
+        )
+      ).toBe(expected);
+    }
+  );
+
+  it('rejects an inactive collection', () => {
+    expect(hasDeletionSchedule(makeCollection({ isActive: false }))).toBe(
+      false
+    );
+  });
 
   it('rejects a missing deleteAfterDays', () => {
     expect(
