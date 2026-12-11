@@ -668,7 +668,7 @@ export class IndividualCollectionScheduler {
           }
         );
 
-        await this.executeCollectionSync(nextSync.collectionId);
+        await this.executeCollectionSync(nextSync.collectionId, apiType);
         libraryQueue.currentCollectionId = undefined;
 
         // Brief pause between collections in the same library to prevent overwhelming Plex
@@ -707,7 +707,8 @@ export class IndividualCollectionScheduler {
    * Execute sync for a specific collection
    */
   private static async executeCollectionSync(
-    collectionId: string
+    collectionId: string,
+    lockedApiType: string
   ): Promise<void> {
     try {
       const settings = getSettings();
@@ -887,14 +888,8 @@ export class IndividualCollectionScheduler {
       const settings = getSettings();
       settings.setCollectionSyncError(collectionId, errorMessage);
     } finally {
-      // Always release the API, regardless of success or failure
-      const settings = getSettings();
-      const collectionConfig = settings.plex.collectionConfigs?.find(
-        (config) => config.id === collectionId
-      );
-      if (collectionConfig) {
-        this.releaseApiAccess(collectionConfig.type);
-      }
+      // Release the lock taken, even if the config was deleted or retyped mid-sync
+      this.releaseApiAccess(lockedApiType);
     }
   }
 
