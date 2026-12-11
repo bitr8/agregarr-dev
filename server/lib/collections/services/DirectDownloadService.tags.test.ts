@@ -103,7 +103,13 @@ describe.each([
   });
 
   it('keeps server defaults for configs with no saved tag list', async () => {
-    expect(await run({})).toEqual([42, 7]);
+    expect((await run({})).sort((a, b) => a - b)).toEqual([7, 42]);
+  });
+
+  it('keeps server defaults when auto tag creation fails and no list is saved', async () => {
+    arr.tags = [];
+    arr.createFails = true;
+    expect(await run({})).toEqual([7]);
   });
 
   it('sends only the collection list when auto tag creation fails', async () => {
