@@ -15,6 +15,7 @@ import { serviceUserManager } from '@server/lib/collections/services/ServiceUser
 import type { TemplateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { templateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
+import type { MaintainerrFetchResult } from '@server/lib/overlays/OverlayLibraryService';
 import type { CollectionItemWithPoster } from '@server/lib/posterGeneration';
 import { generatePoster } from '@server/lib/posterStorage';
 import type { CollectionConfig } from '@server/lib/settings';
@@ -234,6 +235,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
     let mutated = false;
     let warning: string | undefined;
     const errors: CollectionSyncError[] = [];
+    let fetchMaintainerr: (() => Promise<MaintainerrFetchResult>) | undefined;
 
     // Filter configs for this source
     const sourceConfigs = this.filterConfigsForSource(collectionConfigs);
@@ -391,9 +393,11 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
                 );
 
                 // Apply overlays only to collection items
+                fetchMaintainerr ??= overlayLibraryService.maintainerrForJob();
                 await overlayLibraryService.applyOverlaysToCollectionItems(
                   itemRatingKeys,
-                  effectiveConfig.libraryId
+                  effectiveConfig.libraryId,
+                  { fetchMaintainerr }
                 );
               }
             } catch (overlayError) {

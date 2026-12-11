@@ -52,13 +52,17 @@ vi.mock('@server/utils/metadataHashing', async (importOriginal) => ({
 
 // eslint-disable-next-line no-relative-import-paths/no-relative-import-paths -- server tsconfig has no @app alias
 import { AVAILABLE_VARIABLES } from '../../../src/components/OverlayEditor/types';
-import { overlayLibraryService } from './OverlayLibraryService';
+import {
+  overlayLibraryService,
+  TransientOverlayError,
+} from './OverlayLibraryService';
 
 type Internals = {
   applyOverlaysToItem: (...args: unknown[]) => Promise<unknown>;
   applyOverlaysToCollectionItems: (
     items: string[],
-    libraryId: string
+    libraryId: string,
+    options?: { onItemComplete?: (...args: unknown[]) => void }
   ) => Promise<void>;
 };
 const svc = overlayLibraryService as unknown as Internals;
@@ -185,5 +189,37 @@ describe('overlay context parity between full sync and collection-triggered appl
     expect(collection.hasMultipleVersions).toBe(true);
     expect(fullSync.versionCount).toBe(2);
     expect(fullSync.hasMultipleVersions).toBe(true);
+  });
+});
+
+describe('item outcomes reported to the caller', () => {
+  it.each([
+    [
+      'a skip because a source failed',
+      () => Promise.resolve({ skipped: true, transient: true }),
+      ['skipped', undefined, true],
+    ],
+    [
+      'a failed upload',
+      () => Promise.reject(new TransientOverlayError('ECONNRESET')),
+      ['error', 'ECONNRESET', true],
+    ],
+    [
+      'any other failure',
+      () => Promise.reject(new Error('render failed')),
+      ['error', 'render failed', false],
+    ],
+  ])('passes on %s', async (_name, result, [outcome, message, transient]) => {
+    vi.spyOn(svc, 'applyOverlaysToItem').mockImplementationOnce(result);
+    const onItemComplete = vi.fn();
+
+    await svc.applyOverlaysToCollectionItems(['10'], 'lib', { onItemComplete });
+
+    expect(onItemComplete).toHaveBeenCalledWith(
+      outcome,
+      expect.objectContaining({ ratingKey: '10' }),
+      message,
+      transient
+    );
   });
 });
