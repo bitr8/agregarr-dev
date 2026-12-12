@@ -128,7 +128,7 @@
     "@types/express": "4.17.17",
     "@types/express-session": "1.19.0",
     "@types/js-yaml": "^4.0.9",
-    "@types/lodash": "4.17.27",
+    "@types/lodash": "4.17.28",
     "@types/multer": "^2.0.0",
     "@types/node": "17.0.45",
     "@types/node-schedule": "2.1.8",
