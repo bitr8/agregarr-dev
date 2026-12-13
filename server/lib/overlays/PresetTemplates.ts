@@ -4058,6 +4058,74 @@ export const PRESET_TEMPLATES: {
       ],
     },
   },
+
+  {
+    name: 'Rotten Tomatoes Audience Rating',
+    description:
+      'Shows RT audience (Popcornmeter) score below the RT critics badge',
+    type: 'rating',
+    tags: ['Ratings'],
+    // No condition - will automatically skip if rtAudienceScore is undefined
+    templateData: {
+      width: 1000,
+      height: 1500,
+      elements: [
+        {
+          // Stacks flush under the RT critics tile (y 310-465), same size and fill
+          id: 'rt-audience-badge-bg',
+          layerOrder: 0,
+          type: 'tile',
+          x: 0,
+          y: 465,
+          width: 162,
+          height: 155,
+          properties: {
+            fillColor: '#000000',
+            fillOpacity: 50,
+            borderRadiusBottomLeft: 0,
+            borderRadiusBottomRight: 10,
+            borderRadiusTopLeft: 0,
+            borderRadiusTopRight: 5,
+            lockCorners: false,
+          },
+        },
+        {
+          id: 'rt-audience-rating',
+          layerOrder: 1,
+          type: 'variable',
+          x: 16,
+          y: 530,
+          width: 127,
+          height: 108,
+          properties: {
+            segments: [{ type: 'variable', field: 'rtAudienceScore' }],
+            fontSize: 60,
+            fontFamily: 'Inter',
+            fontWeight: 'bold',
+            fontStyle: 'normal',
+            color: '#ffffff',
+            textAlign: 'center',
+          },
+        },
+        {
+          // Sized to the tomato's visible height, not its box: the popcorn art is taller
+          id: 'rt-audience-logo',
+          layerOrder: 2,
+          type: 'svg',
+          x: 33,
+          y: 463,
+          width: 93,
+          height: 93,
+          properties: {
+            iconType: 'custom-icon',
+            iconPath: '/api/v1/posters/icons/system/rt_aud_fresh.svg',
+            opacity: 100,
+            grayscale: false,
+          },
+        },
+      ],
+    },
+  },
 ];
 
 /**

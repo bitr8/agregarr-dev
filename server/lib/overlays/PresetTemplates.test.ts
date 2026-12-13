@@ -1,4 +1,6 @@
 import { extractUsedContextFields } from '@server/utils/metadataHashing';
+import fs from 'fs';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
 
 import { getDefaultMappings } from './DefaultMappingsService';
@@ -184,6 +186,46 @@ describe('Awaiting Download preset', () => {
   });
 });
 
+describe('Rotten Tomatoes Audience Rating preset', () => {
+  const findTile = (name: string) =>
+    PRESET_TEMPLATES.find((p) => p.name === name)?.templateData.elements.find(
+      (e) => e.type === 'tile'
+    );
+
+  it('uses the RT audience score', () => {
+    const preset = PRESET_TEMPLATES.find(
+      (p) => p.name === 'Rotten Tomatoes Audience Rating'
+    );
+    expect(preset).toBeDefined();
+    // Appended last so existing presets keep their display order
+    expect(PRESET_TEMPLATES.at(-1)?.name).toBe(
+      'Rotten Tomatoes Audience Rating'
+    );
+    expect(extractUsedContextFields([preset!.templateData])).toContain(
+      'rtAudienceScore'
+    );
+  });
+
+  it('stacks flush under the RT critics tile with the same tile style', () => {
+    const critics = findTile('Rotten Tomatoes Rating');
+    const audience = findTile('Rotten Tomatoes Audience Rating');
+    expect(critics && audience).toBeTruthy();
+    expect(audience!.y).toBe(critics!.y + critics!.height);
+    expect(audience!.x).toBe(critics!.x);
+    expect(audience!.width).toBe(critics!.width);
+    expect(audience!.height).toBe(critics!.height);
+    expect(audience!.properties).toEqual(critics!.properties);
+  });
+
+  it('ships its popcorn icon in the system icon folder', () => {
+    expect(
+      fs.existsSync(
+        path.join(process.cwd(), 'public/services/rt_aud_fresh.svg')
+      )
+    ).toBe(true);
+  });
+});
+
 describe('Episode Info - Episode Card preset', () => {
   const name = 'Episode Info - Episode Card';
   const preset = PRESET_TEMPLATES.find((p) => p.name === name);
@@ -280,7 +322,7 @@ describe('Multiple Versions presets', () => {
       PRESET_TEMPLATES.findIndex((p) => p.name === n);
     expect(index('Episode Info - Episode Card')).toBe(41);
     expect(cases.map((c) => index(c.name))).toEqual([42, 43, 44]);
-    expect(PRESET_TEMPLATES).toHaveLength(45);
+    expect(PRESET_TEMPLATES).toHaveLength(46);
   });
 
   it('leave every earlier preset untouched by the new fields', () => {
