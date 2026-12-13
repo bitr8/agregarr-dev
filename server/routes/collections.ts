@@ -286,8 +286,10 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
     delete req.body.nextSyncAt;
     const settings = getSettings();
 
-    // Find the existing collection config
     const configs = settings.plex.collectionConfigs || [];
+    // Restored if a later check rejects the save after members were added
+    const configsBefore = [...configs];
+    const rollBack = () => configs.splice(0, configs.length, ...configsBefore);
     const existingConfigIndex = configs.findIndex((c) => c.id === id);
 
     if (existingConfigIndex === -1) {
@@ -365,9 +367,72 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
       });
     }
 
+    // A single-library collection whose libraries change joins a linked
+    // group of its own, so the added/removed library handling below applies.
+    const rawLibraryIds: string[] | undefined = req.body.libraryIds
+      ? (Array.isArray(req.body.libraryIds)
+          ? req.body.libraryIds
+          : [req.body.libraryIds]
+        ).map(String)
+      : undefined;
+    const requestedLibraryIds = rawLibraryIds && [
+      ...new Set<string>(
+        rawLibraryIds.includes('all')
+          ? (settings.plex.libraries || []).map((lib) => lib.key)
+          : rawLibraryIds
+      ),
+    ];
+    if (requestedLibraryIds && requestedLibraryIds.length === 0) {
+      return res.status(400).json({
+        error: 'Invalid library selection',
+        message: 'Select at least one library',
+      });
+    }
+    let promotedLinkId: number | undefined;
+    if (
+      !existingConfig.isLinked &&
+      requestedLibraryIds &&
+      requestedLibraryIds.length > 0 &&
+      (requestedLibraryIds.length !== 1 ||
+        requestedLibraryIds[0] !== existingConfig.libraryId)
+    ) {
+      promotedLinkId = getNextLinkId(configs);
+    }
+    if (
+      requestedLibraryIds &&
+      (promotedLinkId !== undefined ||
+        (existingConfig.isLinked && existingConfig.linkId))
+    ) {
+      const knownLibraryIds = new Set(
+        (settings.plex.libraries || []).map((lib) => lib.key)
+      );
+      const memberLibraryIds = new Set(
+        promotedLinkId !== undefined
+          ? [existingConfig.libraryId]
+          : configs
+              .filter((c) => c.isLinked && c.linkId === existingConfig.linkId)
+              .map((c) => c.libraryId)
+      );
+      const unknown = requestedLibraryIds.filter(
+        (libId) => !knownLibraryIds.has(libId) && !memberLibraryIds.has(libId)
+      );
+      if (unknown.length > 0) {
+        return res.status(400).json({
+          error: 'Invalid library selection',
+          message: `Unknown library: ${unknown.join(', ')}`,
+        });
+      }
+    }
+    const baseConfig: CollectionConfig =
+      promotedLinkId !== undefined
+        ? { ...existingConfig, isLinked: true, linkId: promotedLinkId }
+        : existingConfig;
+
     // Check if this is a linked collection - if so, update all linked configs
     const configsToUpdate = [];
-    if (existingConfig.isLinked && existingConfig.linkId) {
+    if (promotedLinkId !== undefined) {
+      configsToUpdate.push(baseConfig);
+    } else if (existingConfig.isLinked && existingConfig.linkId) {
       // Find all configs with the same linkId
       const linkedConfigs = configs.filter(
         (c) => c.linkId === existingConfig.linkId && c.isLinked
@@ -377,7 +442,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         `Updating ${linkedConfigs.length} linked collection configs`,
         {
           label: 'Collections API',
-          linkId: existingConfig.linkId,
+          linkId: baseConfig.linkId,
           configIds: linkedConfigs.map((c) => c.id),
         }
       );
@@ -408,15 +473,9 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
     const affectedLibraryIds: string[] = [];
 
     // Handle library additions/removals for linked collections
-    if (
-      existingConfig.isLinked &&
-      existingConfig.linkId &&
-      req.body.libraryIds
-    ) {
-      const requestedLibraryIds = Array.isArray(req.body.libraryIds)
-        ? req.body.libraryIds
-        : [req.body.libraryIds];
-
+    const removedConfigIds: string[] = [];
+    const modifiedConfigIds: string[] = [];
+    if (baseConfig.isLinked && baseConfig.linkId && requestedLibraryIds) {
       // Get current library IDs from existing linked configs
       const currentLibraryIds = configsToUpdate.map((c) => c.libraryId);
 
@@ -430,12 +489,17 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
 
       logger.info('Library changes detected for linked collection', {
         label: 'Collections API',
-        linkId: existingConfig.linkId,
+        linkId: baseConfig.linkId,
         currentLibraries: currentLibraryIds,
         requestedLibraries: requestedLibraryIds,
         added: addedLibraryIds,
         removed: removedLibraryIds,
       });
+
+      // Reserved up front: generating an id saves settings, which must not
+      // happen while a new member that may still be rejected is in configs
+      const { IdGenerator } = await import('@server/utils/idGenerator');
+      const newConfigIds = IdGenerator.generateIds(addedLibraryIds.length);
 
       // Create new configs for added libraries
       for (const libraryId of addedLibraryIds) {
@@ -539,9 +603,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
           }
         }
 
-        // Generate new ID for this config
-        const { IdGenerator } = await import('@server/utils/idGenerator');
-        const newConfigId = IdGenerator.generateId();
+        const newConfigId = newConfigIds.shift() as string;
 
         // Create new config based on existing config settings
         const newConfig: CollectionConfig = withSupportedTargetUser({
@@ -551,13 +613,35 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
           name: processedName,
           libraryId: libraryId,
           libraryName: library.name,
+          mediaType: libraryMediaType,
+          libraryIds: undefined,
+          libraryNames: undefined,
           customPoster: customPosterForNewLibrary || '',
           customWallpaper: customWallpaperForNewLibrary || '',
           customTheme: customThemeForNewLibrary || '',
           isLinked: true,
-          linkId: existingConfig.linkId,
+          linkId: baseConfig.linkId,
           isActive: false, // Will be computed by sync service
           collectionRatingKey: undefined, // New collection doesn't exist in Plex yet
+          smartCollectionRatingKey: undefined,
+          collectionRatingKeys: undefined,
+          // Per-library state starts fresh, as on create
+          isLibraryPromoted: !(
+            existingConfig.type === 'tmdb' &&
+            existingConfig.subtype === 'auto_franchise'
+          ),
+          everLibraryPromoted: !(
+            existingConfig.type === 'tmdb' &&
+            existingConfig.subtype === 'auto_franchise'
+          ),
+          isPromotedToHub: undefined,
+          sortTitleArticleNormalized: undefined,
+          lastSyncedAt: undefined,
+          lastSyncError: undefined,
+          lastSyncErrorAt: undefined,
+          lastSyncWarning: undefined,
+          lastSyncWarningAt: undefined,
+          missing: undefined,
           customSyncSchedule: existingConfig.customSyncSchedule, // Never trust the body's runtime fields
           sortOrderHome: existingConfig.sortOrderHome,
           sortOrderLibrary: existingConfig.sortOrderLibrary,
@@ -570,7 +654,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
 
         logger.info('Created new config for added library', {
           label: 'Collections API',
-          linkId: existingConfig.linkId,
+          linkId: baseConfig.linkId,
           libraryId,
           libraryName: library.name,
           configId: newConfigId,
@@ -589,6 +673,10 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
           );
           if (removeIndex >= 0) {
             configs.splice(removeIndex, 1);
+            removedConfigIds.push(configToRemove.id);
+            if (!affectedLibraryIds.includes(configToRemove.libraryId)) {
+              affectedLibraryIds.push(configToRemove.libraryId);
+            }
 
             // Also remove from configsToUpdate so we don't try to update it
             const updateIndex = configsToUpdate.findIndex(
@@ -600,7 +688,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
 
             logger.info('Deleted config for removed library', {
               label: 'Collections API',
-              linkId: existingConfig.linkId,
+              linkId: baseConfig.linkId,
               libraryId,
               configId: configToRemove.id,
               configName: configToRemove.name,
@@ -681,6 +769,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         );
 
         if (duplicateName) {
+          rollBack();
           return res.status(400).json({
             error: `Collection "${processedName}" already exists in this library`,
             message: `A collection with the name "${processedName}" already exists in library "${library?.name}". Please choose a different name or template.`,
@@ -699,6 +788,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         );
 
         if (duplicatePreExisting) {
+          rollBack();
           return res.status(400).json({
             error: `Collection "${processedName}" already exists in this library`,
             message: `A pre-existing collection with the name "${processedName}" already exists in library "${library?.name}". Please choose a different name or template.`,
@@ -840,8 +930,17 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         // For linked collections, preserve library-specific fields
         libraryId: configToUpdate.libraryId, // Don't change the library assignment
         libraryName: configToUpdate.libraryName, // Don't change the library name
+        ...(library && { mediaType: libraryMediaType }),
+        libraryIds: undefined, // The form's selection, owned by the linked group above
+        libraryNames: undefined,
+        // The form echoes the stored link fields, which would undo a promotion
+        ...(promotedLinkId !== undefined && {
+          isLinked: true,
+          linkId: promotedLinkId,
+        }),
         // Preserve library-specific Plex state fields (CRITICAL: prevents cross-library ratingKey bugs)
         collectionRatingKey: configToUpdate.collectionRatingKey, // Plex collection rating key is library-specific
+        collectionRatingKeys: configToUpdate.collectionRatingKeys,
         smartCollectionRatingKey: configToUpdate.smartCollectionRatingKey, // Legacy smart collection rating key is library-specific
         sortOrderHome: configToUpdate.sortOrderHome, // Home screen position is library-specific
         sortOrderLibrary: configToUpdate.sortOrderLibrary, // Library tab position is library-specific
@@ -906,8 +1005,11 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         affectedLibraryIds.push(libraryId);
       }
 
-      // Mark collection as needing sync due to modification
-      settings.markCollectionModified(configToUpdate.id, 'collection');
+      modifiedConfigIds.push(configToUpdate.id);
+    }
+
+    for (const cid of modifiedConfigIds) {
+      settings.markCollectionModified(cid, 'collection');
     }
 
     if (
@@ -963,6 +1065,9 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
 
     settings.plex.collectionConfigs = configs;
     settings.save();
+    removedConfigIds.forEach((cid) =>
+      rotationGroupService.onCollectionDeleted(cid)
+    );
     rotationGroupService.reassertManagedFields();
 
     try {
@@ -982,8 +1087,8 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
       updatedCount: updatedConfigs.length,
       configIds: updatedConfigs.map((c) => c.id),
       configNames: updatedConfigs.map((c) => c.name),
-      isLinked: existingConfig.isLinked,
-      linkId: existingConfig.linkId || 'none',
+      isLinked: baseConfig.isLinked,
+      linkId: baseConfig.linkId || 'none',
     });
 
     // Auto-reorder after visibility changes to assign proper sort orders

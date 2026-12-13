@@ -9,6 +9,7 @@ import type {
   PreExistingCollectionConfig,
 } from '@app/types/collections';
 import { CollectionType } from '@app/types/collections';
+import { withoutLibrarySelection } from '@app/utils/collections/linkingHandlers';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -772,7 +773,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
         // Call appropriate API endpoint based on type
         if (collection.type === 'collection') {
           await axios.put(`/api/v1/collections/${updatedConfig.id}/settings`, {
-            ...updatedConfig,
+            ...withoutLibrarySelection(updatedConfig),
             // Strip computed fields
             isActive: undefined,
             missing: undefined,
