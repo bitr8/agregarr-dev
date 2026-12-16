@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     plex: { libraries: [] },
   },
   base: vi.fn(),
+  NoBasePosterError: class extends Error {},
   writeFile: vi.fn(),
   record: vi.fn(),
 }));
@@ -48,11 +49,15 @@ vi.mock('./PlexBasePosterManager', () => ({
   resolveBasePosterSource: () => 'plex',
   resolveBasePosterSourceWithTrail: () => ({ source: 'plex', tried: [] }),
   plexBasePosterManager: { getBasePosterForOverlay: mocks.base },
+  NoBasePosterError: mocks.NoBasePosterError,
 }));
 
 import * as hashing from '@server/utils/metadataHashing';
 import { NO_SEASON_FALLBACK } from './maintainerrCountdown';
-import { overlayLibraryService as service } from './OverlayLibraryService';
+import {
+  overlayLibraryService as service,
+  TransientOverlayError,
+} from './OverlayLibraryService';
 import { overlayTemplateRenderer } from './OverlayTemplateRenderer';
 import { AGREGARR_OVERLAY_MARKER } from './posterOwnershipMetadata';
 
@@ -97,6 +102,7 @@ describe('overlay render consistency', () => {
     lockPoster: vi.fn(),
     addLabelToItem: vi.fn(),
     getMetadataBatch: vi.fn().mockResolvedValue(new Map([['season-1', item]])),
+    getMetadataSafe: vi.fn(),
   };
 
   beforeEach(() => {
@@ -152,6 +158,69 @@ describe('overlay render consistency', () => {
       expect(mocks.record.mock.calls[0][2]).toBe(hash.mock.results[0].value);
     }
   );
+
+  it.each([
+    [
+      'a failed base poster download as worth retrying',
+      () => mocks.base.mockRejectedValueOnce(new Error('timeout')),
+      true,
+    ],
+    [
+      'no poster while Plex is down as worth retrying',
+      () => {
+        mocks.base.mockRejectedValueOnce(new mocks.NoBasePosterError('none'));
+        plex.getMetadataSafe.mockResolvedValueOnce({ status: 'error' });
+      },
+      true,
+    ],
+    [
+      'no poster anywhere as final',
+      () => {
+        mocks.base.mockRejectedValueOnce(new mocks.NoBasePosterError('none'));
+        plex.getMetadataSafe.mockResolvedValueOnce({ status: 'ok' });
+      },
+      false,
+    ],
+    [
+      'a failed poster upload as worth retrying',
+      () =>
+        plex.uploadPosterFromFile.mockRejectedValueOnce(
+          new Error('ECONNRESET')
+        ),
+      true,
+    ],
+  ])('reports %s', async (_name, fail, transient) => {
+    mocks.settings.overlays.posterizarrIntegrationEnabled = false;
+    const image = await sharp({
+      create: { width: 16, height: 24, channels: 3, background: '#445566' },
+    })
+      .png()
+      .toBuffer();
+    mocks.base.mockResolvedValue({
+      posterBuffer: image,
+      sourceUrl: '/base',
+      filename: 'base.png',
+    });
+    vi.spyOn(
+      overlayTemplateRenderer,
+      'renderOverlayElements'
+    ).mockResolvedValue([{ input: image, left: 0, top: 0 }]);
+    fail();
+
+    const error = await service['applyOverlaysToItem'](
+      plex as unknown as PlexAPI,
+      item as unknown as PlexLibraryItem,
+      [template],
+      'show',
+      '2',
+      'Shows',
+      undefined,
+      NO_SEASON_FALLBACK
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error instanceof TransientOverlayError).toBe(transient);
+  });
 
   it('skips a marked cached base without compositing or uploading', async () => {
     mocks.settings.overlays.posterizarrIntegrationEnabled = false;
