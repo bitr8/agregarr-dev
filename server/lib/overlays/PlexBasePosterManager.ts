@@ -67,6 +67,9 @@ function withTried(message: string, tried: string[]): string {
     : message;
 }
 
+/** No source has a poster for the item, or Plex failed its poster lookup. */
+export class NoBasePosterError extends Error {}
+
 function noBasePosterMessage(tried: string[]): string {
   return `No base poster available. Tried: ${tried.join(', ')}`;
 }
@@ -980,7 +983,7 @@ class PlexBasePosterManager {
       );
 
       if (!currentPlexPosterUrl) {
-        throw new Error(
+        throw new NoBasePosterError(
           noBasePosterMessage([...tried, 'Plex (item has no poster in Plex)'])
         );
       }

@@ -27,10 +27,12 @@ vi.mock('@server/lib/collections/core/CollectionUtilities', () => ({
 
 const mockGetCollectionItemsOrThrow = vi.fn();
 const mockGetMetadataBatch = vi.fn();
+const mockGetMetadataSafe = vi.fn();
 vi.mock('@server/api/plexapi', () => ({
   default: class {
     getCollectionItemsOrThrow = mockGetCollectionItemsOrThrow;
     getMetadataBatch = mockGetMetadataBatch;
+    getMetadataSafe = mockGetMetadataSafe;
   },
 }));
 
@@ -52,13 +54,18 @@ vi.mock('@server/utils/metadataHashing', async (importOriginal) => ({
 
 // eslint-disable-next-line no-relative-import-paths/no-relative-import-paths -- server tsconfig has no @app alias
 import { AVAILABLE_VARIABLES } from '../../../src/components/OverlayEditor/types';
-import { overlayLibraryService } from './OverlayLibraryService';
+import {
+  overlayLibraryService,
+  TransientOverlayError,
+} from './OverlayLibraryService';
 
 type Internals = {
   applyOverlaysToItem: (...args: unknown[]) => Promise<unknown>;
+  fetchTmdbChildRatingContexts: (...args: unknown[]) => Promise<unknown>;
   applyOverlaysToCollectionItems: (
-    items: string[],
-    libraryId: string
+    items: (string | { ratingKey: string; target: string })[],
+    libraryId: string,
+    options?: { onItemComplete?: (...args: unknown[]) => void }
   ) => Promise<void>;
 };
 const svc = overlayLibraryService as unknown as Internals;
@@ -185,5 +192,75 @@ describe('overlay context parity between full sync and collection-triggered appl
     expect(collection.hasMultipleVersions).toBe(true);
     expect(fullSync.versionCount).toBe(2);
     expect(fullSync.hasMultipleVersions).toBe(true);
+  });
+});
+
+describe('item outcomes reported to the caller', () => {
+  it.each([
+    [
+      'a skip because a source failed',
+      () => Promise.resolve({ skipped: true, transient: true }),
+      ['skipped', undefined, true],
+    ],
+    [
+      'a failed upload',
+      () => Promise.reject(new TransientOverlayError('ECONNRESET')),
+      ['error', 'ECONNRESET', true],
+    ],
+    [
+      'any other failure',
+      () => Promise.reject(new Error('render failed')),
+      ['error', 'render failed', false],
+    ],
+  ])('passes on %s', async (_name, result, [outcome, message, transient]) => {
+    vi.spyOn(svc, 'applyOverlaysToItem').mockImplementationOnce(result);
+    const onItemComplete = vi.fn();
+
+    await svc.applyOverlaysToCollectionItems(['10'], 'lib', { onItemComplete });
+
+    expect(onItemComplete).toHaveBeenCalledWith(
+      outcome,
+      expect.objectContaining({ ratingKey: '10' }),
+      message,
+      transient
+    );
+  });
+
+  it.each([
+    ['a failed Plex lookup as worth retrying', { status: 'error' }, true],
+    ['an item deleted from Plex as final', { status: 'not_found' }, false],
+  ])('reports %s', async (_name, safe, transient) => {
+    mockGetMetadataBatch.mockResolvedValue(new Map());
+    mockGetMetadataSafe.mockResolvedValue(safe);
+    const onItemComplete = vi.fn();
+
+    await svc.applyOverlaysToCollectionItems(['10'], 'lib', { onItemComplete });
+
+    expect(onItemComplete.mock.calls[0][0]).toBe('error');
+    expect(!!onItemComplete.mock.calls[0][3]).toBe(transient);
+  });
+
+  it('marks a failed TMDB season rating lookup as worth retrying', async () => {
+    mockFindByIds.mockResolvedValue([
+      { ...template, getTags: () => ['target:season'] },
+    ]);
+    vi.spyOn(svc, 'fetchTmdbChildRatingContexts').mockResolvedValueOnce({
+      contexts: new Map(),
+      failedRatingKeys: new Set(['10']),
+    });
+    const onItemComplete = vi.fn();
+
+    await svc.applyOverlaysToCollectionItems(
+      [{ ratingKey: '10', target: 'season' }],
+      'lib',
+      { onItemComplete }
+    );
+
+    expect(onItemComplete).toHaveBeenCalledWith(
+      'error',
+      expect.objectContaining({ ratingKey: '10' }),
+      expect.stringContaining('TMDB season rating'),
+      true
+    );
   });
 });
