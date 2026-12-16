@@ -6,6 +6,7 @@ import type PlexAPI from '@server/api/plexapi';
 import type { PlexCollectionItem } from '@server/api/plexapi';
 import type { User } from '@server/entity/User';
 import type { TemplateContext } from '@server/lib/collections/utils/TemplateEngine';
+import type { MaintainerrFetch } from '@server/lib/overlays/OverlayLibraryService';
 import type { CollectionConfig } from '@server/lib/settings';
 import type { LibraryItemsCache } from './CollectionUtilities';
 
@@ -834,6 +835,8 @@ export interface CollectionSyncOptions {
   apiTimeout?: number;
   /** Re-window and reorder only: no placeholder cleanup or creation, no overlays */
   reorderOnly?: boolean;
+  /** The run's Maintainerr fetch for overlays applied after sync */
+  fetchMaintainerr?: MaintainerrFetch;
 }
 
 /**
