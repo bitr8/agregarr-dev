@@ -1213,7 +1213,9 @@ export async function buildRenderContext(
         {
           mediaType,
           tmdbId,
-          seasonFallback,
+          // Only a show may take its seasons' date
+          seasonFallback:
+            item.type === 'show' ? seasonFallback : NO_SEASON_FALLBACK,
           // Plex counts Specials in childCount, which is what 'all' needs: the
           // show only leaves once every season including season 0 does. Read
           // from the item itself so it cannot disagree with seasonsAvailable.
