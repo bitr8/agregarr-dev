@@ -270,7 +270,7 @@ function drawsCountdown(
 ): boolean {
   return target === 'season'
     ? seasonSubpass
-    : target === 'main' && readsMaintainerrFields(templateFields);
+    : readsMaintainerrFields(templateFields);
 }
 
 const MAINTAINERR_OUTAGE_SKIP_MESSAGE =
@@ -3393,7 +3393,8 @@ class OverlayLibraryService {
                 mediaType,
                 libraryId,
                 config.libraryName,
-                target === 'main' && maintainerrResult?.status === 'ok'
+                // Season posters get theirs from the subpass
+                target !== 'season' && maintainerrResult?.status === 'ok'
                   ? maintainerrResult.collections
                   : undefined,
                 seasonFallbackFor(config),

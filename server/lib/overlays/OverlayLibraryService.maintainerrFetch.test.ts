@@ -27,10 +27,12 @@ vi.mock('@server/lib/collections/core/CollectionUtilities', () => ({
 
 const mockGetMetadataBatch = vi.fn();
 const mockGetLibraryContents = vi.fn();
+const mockGetLibraryItemsByType = vi.fn();
 vi.mock('@server/api/plexapi', () => ({
   default: class {
     getMetadataBatch = mockGetMetadataBatch;
     getLibraryContents = mockGetLibraryContents;
+    getLibraryItemsByType = mockGetLibraryItemsByType;
   },
 }));
 
@@ -38,6 +40,13 @@ vi.mock('@server/lib/overlays/PlexBasePosterManager', () => ({
   plexBasePosterManager: {
     clearTmdbUrlCache: () => undefined,
     cleanTmdbCache: () => Promise.resolve(),
+  },
+}));
+
+// The season-fallback test hands an episode a TMDB id, which the builder looks up
+vi.mock('@server/api/themoviedb', () => ({
+  default: class {
+    getTvShow = () => Promise.resolve({});
   },
 }));
 
@@ -55,6 +64,7 @@ vi.mock('@server/lib/metadata/MetadataTrackingService', () => ({
 
 vi.mock('@server/lib/placeholders/services/PlaceholderContextService', () => ({
   placeholderContextService: {
+    isPlaceholderItem: () => false,
     isPlaceholderItemAsync: () => Promise.resolve(false),
   },
 }));
@@ -69,6 +79,8 @@ import type MaintainerrAPI from '@server/api/maintainerr';
 import logger from '@server/logger';
 import type { calculateOverlayInputHash } from '@server/utils/metadataHashing';
 import { AxiosError, type AxiosResponse } from 'axios';
+import { seasonFallbackFor } from './maintainerrCountdown';
+import { buildRenderContext } from './OverlayContextBuilder';
 import { overlayLibraryService } from './OverlayLibraryService';
 
 type Item = {
@@ -153,6 +165,60 @@ const configured = {
   maintainerr: { hostname: 'maintainerr', port: 6246, apiKey: 'key' },
 };
 
+const episode = {
+  ...season,
+  ratingKey: '30',
+  parentRatingKey: '20',
+  grandparentRatingKey: '10',
+  type: 'episode',
+  title: 'Pilot',
+  guid: 'plex://episode/1',
+  // Plex's episode TMDB id; the show's fallback must never read it
+  Guid: [{ id: 'tmdb://1' }],
+  parentIndex: 1,
+};
+const useEpisode = () => {
+  mockFindByIds.mockResolvedValue([
+    countdown,
+    templateReading(3, 'daysUntilAction', ['target:episode']),
+  ]);
+  mockGetMetadataBatch.mockResolvedValue(
+    new Map<string, unknown>([
+      ['10', show],
+      ['30', episode],
+    ])
+  );
+};
+
+const episodeCollection = (addedDaysAgo: number) => ({
+  ...collections[0],
+  id: 2,
+  type: 'episode',
+  deleteAfterDays: 5,
+  media: [
+    {
+      mediaServerId: '30',
+      tmdbId: 1,
+      addDate: new Date(
+        NOW.getTime() - addedDaysAgo * 86_400_000
+      ).toISOString(),
+    },
+  ],
+});
+
+/** Lets each render reach the real hash, records it, then stops. */
+const recordRealHashes = async () => {
+  const { calculateOverlayInputHash: realHash } = await vi.importActual<{
+    calculateOverlayInputHash: typeof calculateOverlayInputHash;
+  }>('@server/utils/metadataHashing');
+  const hashes: string[] = [];
+  mockHash.mockImplementation((config) => {
+    hashes.push(realHash(config));
+    throw new Error('stop after hashing');
+  });
+  return hashes;
+};
+
 const httpError = (status: number) =>
   Object.assign(new Error(`Request failed with status code ${status}`), {
     response: { status },
@@ -199,6 +265,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('Maintainerr data on the per-item overlay path', () => {
@@ -209,14 +276,7 @@ describe('Maintainerr data on the per-item overlay path', () => {
   });
 
   it('puts the countdown into the poster hash', async () => {
-    const { calculateOverlayInputHash: realHash } = await vi.importActual<{
-      calculateOverlayInputHash: typeof calculateOverlayInputHash;
-    }>('@server/utils/metadataHashing');
-    const hashes: string[] = [];
-    mockHash.mockImplementation((config) => {
-      hashes.push(realHash(config));
-      throw new Error('stop after hashing');
-    });
+    const hashes = await recordRealHashes();
     const addedDaysAgo = (days: number) => [
       {
         ...collections[0],
@@ -471,22 +531,14 @@ describe('Maintainerr data on the per-item overlay path', () => {
     expect(outcomes[0]?.[1]).toBe('skipped');
   });
 
-  it('still renders an episode, which gets no Maintainerr data yet', async () => {
+  it('holds back an episode countdown during an outage', async () => {
     mockGetCollections.mockRejectedValue(new Error('connect ECONNREFUSED'));
-    mockFindByIds.mockResolvedValue([
-      countdown,
-      templateReading(3, 'daysUntilAction', ['target:episode']),
-    ]);
-    mockGetMetadataBatch.mockResolvedValue(
-      new Map<string, unknown>([
-        ['10', show],
-        ['30', { ...season, ratingKey: '30', type: 'episode', title: 'Pilot' }],
-      ])
-    );
+    useEpisode();
 
-    await apply([{ ratingKey: '30', target: 'episode' }]);
+    const outcomes = await apply([{ ratingKey: '30', target: 'episode' }]);
 
-    expect(renderedContext()).toBeDefined();
+    expect(mockHash).not.toHaveBeenCalled();
+    expect(outcomes[0]?.[1]).toBe('skipped');
   });
 
   it('still renders a toggle-off season during an outage', async () => {
@@ -495,6 +547,85 @@ describe('Maintainerr data on the per-item overlay path', () => {
     await apply([{ ratingKey: '20', target: 'season' }]);
 
     expect(renderedContext()).toBeDefined();
+  });
+});
+
+describe('Maintainerr data on episode artwork', () => {
+  it('gives an episode in an episode collection its own countdown', async () => {
+    useEpisode();
+    mockGetCollections.mockResolvedValue([
+      ...collections,
+      episodeCollection(0),
+    ]);
+
+    await apply(['30']);
+
+    expect(renderedContext()?.daysUntilAction).toBe(5);
+  });
+
+  it("puts the episode's countdown into its hash as it ticks down", async () => {
+    useEpisode();
+    const hashes = await recordRealHashes();
+
+    for (const days of [0, 1]) {
+      svc.sharedMaintainerr = undefined;
+      mockGetCollections.mockResolvedValue([episodeCollection(days)]);
+      await apply(['30']);
+    }
+
+    expect(hashes).toHaveLength(2);
+    expect(hashes[0]).not.toBe(hashes[1]);
+  });
+
+  it('gives no Maintainerr data to an episode whose templates draw no countdown', async () => {
+    useEpisode();
+    mockFindByIds.mockResolvedValue([
+      countdown,
+      templateReading(3, 'title', ['target:episode']),
+    ]);
+    mockGetCollections.mockResolvedValue([
+      ...collections,
+      episodeCollection(0),
+    ]);
+
+    await apply(['10', { ratingKey: '30', target: 'episode' }]);
+
+    const [showContext, episodeContext] = mockHash.mock.calls.map(
+      ([config]) => config.context
+    );
+    expect(showContext.daysUntilAction).toBe(7);
+    expect(episodeContext).toBeDefined();
+    expect(episodeContext.daysUntilAction).toBeUndefined();
+  });
+
+  it("never gives a non-show item its show's season fallback", async () => {
+    // Called directly, so the episode keeps the TMDB id the sync path strips
+    const render = async (item: object) =>
+      (
+        await buildRenderContext(
+          item as never,
+          'show',
+          false,
+          collections as never,
+          undefined,
+          new Set(['daysUntilAction']),
+          seasonFallbackFor({})
+        )
+      ).context.daysUntilAction;
+
+    expect(await render(episode)).toBeUndefined();
+    expect(
+      await render({ ...show, ratingKey: '11', Guid: [{ id: 'tmdb://1' }] })
+    ).toBe(7);
+  });
+
+  it("keeps the show's countdown off an unscheduled episode", async () => {
+    useEpisode();
+
+    await apply(['30']);
+
+    expect(renderedContext()).toBeDefined();
+    expect(renderedContext()?.daysUntilAction).toBeUndefined();
   });
 });
 
@@ -586,4 +717,42 @@ describe('Maintainerr outage on a full sync', () => {
 
     expect(applyToItem).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['unreachable', ['10']],
+    ['unavailable', ['10', '30']],
+  ])(
+    'renders episode countdowns on a full sync unless Maintainerr is unreachable (%s)',
+    async (status, rendered) => {
+      useEpisode();
+      mockFindByIds.mockResolvedValue([
+        templateReading(2, 'title', ['target:main']),
+        templateReading(3, 'daysUntilAction', ['target:episode']),
+      ]);
+      mockGetLibraryContents.mockResolvedValue({ items: [show], totalSize: 1 });
+      mockGetLibraryItemsByType.mockResolvedValue([episode]);
+
+      await lib.processLibraryOverlays(
+        'lib',
+        {
+          ...config,
+          libraryName: 'Shows',
+          mediaType: 'show',
+          fullSyncTargets: ['main', 'episode'],
+          enabledOverlays: [
+            { templateId: 2, enabled: true, layerOrder: 0 },
+            { templateId: 3, enabled: true, layerOrder: 1 },
+          ],
+        },
+        undefined,
+        () => Promise.resolve({ status })
+      );
+
+      expect(
+        applyToItem.mock.calls.map(
+          (call: unknown[]) => (call[1] as { ratingKey: string }).ratingKey
+        )
+      ).toEqual(rendered);
+    }
+  );
 });
