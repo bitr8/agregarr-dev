@@ -353,6 +353,17 @@ describe('Maintainerr data on the per-item overlay path', () => {
       'unreachable',
     ],
     [
+      'a JSON error object',
+      () =>
+        mockGetCollections.mockResolvedValue({ error: 'upstream unavailable' }),
+      'unreachable',
+    ],
+    [
+      'an empty body',
+      () => mockGetCollections.mockResolvedValue(''),
+      'unreachable',
+    ],
+    [
       'its web UI',
       () =>
         mockGetCollections.mockResolvedValue('<!doctype html><html></html>'),

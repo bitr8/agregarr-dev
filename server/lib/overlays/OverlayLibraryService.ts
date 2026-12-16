@@ -668,13 +668,20 @@ class OverlayLibraryService {
         return { status: 'unreachable', hint: 'probably a wrong URL base' };
       }
 
+      if (!Array.isArray(collections)) {
+        logger.error(
+          'Maintainerr sent something other than a collection list',
+          {
+            label: 'OverlayLibrary',
+          }
+        );
+        return { status: 'unreachable' };
+      }
+
       // The <3.4.0 fallback endpoint (/api/collections) can omit `media`. A
       // collection without a media array can't be joined by ratingKey, so treat
       // any such response as unavailable rather than dropping every countdown.
-      if (
-        !Array.isArray(collections) ||
-        collections.some((c) => !Array.isArray(c.media))
-      ) {
+      if (collections.some((c) => !Array.isArray(c.media))) {
         logger.warn(
           'Maintainerr response missing media arrays; treating as unavailable',
           { label: 'OverlayLibrary' }
