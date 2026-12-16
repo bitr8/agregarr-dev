@@ -49,6 +49,7 @@ import { collectImdbPrefetchCandidates } from './imdbPrefetchCandidates';
 import {
   collectSeasonCandidateKeys,
   computeDaysUntilAction,
+  readsMaintainerrFields,
   seasonFallbackFor,
   type SeasonFallback,
 } from './maintainerrCountdown';
@@ -158,6 +159,8 @@ export interface OverlayLibraryOutcomeDetails {
 export interface OverlayBatchOptions {
   checkCancelled?: () => boolean;
   skipRankRefresh?: boolean;
+  /** The calling job's fetch (see `maintainerrForJob`); omitted, the short-lived cache. */
+  fetchMaintainerr?: MaintainerrFetch;
   onItemStart?: (item: OverlayItemInput) => void;
   onItemComplete?: (
     outcome: OverlayItemOutcome,
@@ -248,15 +251,37 @@ interface OverlayApplyResult {
   transient?: boolean; // a source failed, so the item is worth retrying
 }
 
-/**
- * Job-local result of fetching Maintainerr collections. `unavailable` covers a
- * failed or unconfigured Maintainerr connection, or a response missing usable
- * media arrays (e.g. the <3.4.0 fallback endpoint). Callers must NOT treat it as
- * "zero collections" — that would erase every item's deletion countdown.
- */
-type MaintainerrFetchResult =
+/** What `fetchMaintainerrCollections` found; neither failure means "zero collections". */
+export type MaintainerrFetchResult =
   | { status: 'ok'; collections: MaintainerrCollection[] }
-  | { status: 'unavailable' };
+  | { status: 'unavailable' }
+  | { status: 'unreachable'; hint?: string };
+
+/** A job's Maintainerr fetch, see `maintainerrForJob`. */
+export type MaintainerrFetch = (
+  libraryId: string
+) => Promise<MaintainerrFetchResult>;
+
+/** Whether a poster draws a countdown from Maintainerr's data (a season's through the subpass). */
+function drawsCountdown(
+  target: OverlayArtworkTarget,
+  templateFields: ReadonlySet<string>,
+  seasonSubpass = false
+): boolean {
+  return target === 'season'
+    ? seasonSubpass
+    : target === 'main' && readsMaintainerrFields(templateFields);
+}
+
+const MAINTAINERR_OUTAGE_SKIP_MESSAGE =
+  'Maintainerr could not be reached; artwork was left unchanged';
+
+// What a configured Maintainerr's 4xx most likely means
+const MAINTAINERR_HINT_BY_STATUS: Partial<Record<number, string>> = {
+  401: 'probably a wrong API key',
+  403: 'probably a wrong API key',
+  404: 'probably a wrong URL base, or Maintainerr is stopped behind a proxy',
+};
 
 /**
  * Outcome of the Maintainerr season subpass. This is the contract the cleanup pass
@@ -322,6 +347,12 @@ class OverlayLibraryService {
   // Short enough to always be fresher than the 7-day episode cache TTL, long
   // enough to cover one sync cycle's worth of per-collection calls.
   private static readonly AGGREGATION_MEMO_TTL_MS = 10 * 60 * 1000;
+
+  private sharedMaintainerr?: {
+    settingsKey: string;
+    expiresAt: number;
+    fetch: MaintainerrFetch;
+  };
 
   // Pre-fetched IMDb ratings for batch optimization (global, keyed by IMDb ID)
   // Maps IMDb ID to rating number (or null if no rating available).
@@ -605,10 +636,10 @@ class OverlayLibraryService {
 
   /**
    * Fetch Maintainerr collections for one overlay job as a discriminated result.
-   * Returns `unavailable` (never an empty list masquerading as success) when
-   * Maintainerr isn't configured, the request fails, or the response is missing
-   * usable media arrays — so downstream code can tell "no collections" apart from
-   * "couldn't reach Maintainerr" and never wipe a countdown on a transient error.
+   * Returns `unavailable` when Maintainerr has no hostname or API key or is too old
+   * to send media arrays, and `unreachable` when a configured Maintainerr fails to
+   * answer with a collection list (network error, timeout, any 4xx or 5xx, HTML),
+   * never an empty list masquerading as success, so a failed fetch never wipes a countdown.
    */
   private async fetchMaintainerrCollections(
     settings: ReturnType<typeof getSettings>
@@ -625,6 +656,17 @@ class OverlayLibraryService {
       const MaintainerrAPI = (await import('@server/api/maintainerr')).default;
       const maintainerrClient = new MaintainerrAPI(maintainerr);
       const collections = await maintainerrClient.getCollections();
+
+      // A wrong URL base can reach Maintainerr's web UI, which answers 200 with HTML
+      if (
+        typeof collections === 'string' &&
+        (collections as string).trimStart().startsWith('<')
+      ) {
+        logger.error('Maintainerr sent a web page instead of collections', {
+          label: 'OverlayLibrary',
+        });
+        return { status: 'unreachable', hint: 'probably a wrong URL base' };
+      }
 
       // The <3.4.0 fallback endpoint (/api/collections) can omit `media`. A
       // collection without a media array can't be joined by ratingKey, so treat
@@ -646,12 +688,66 @@ class OverlayLibraryService {
       });
       return { status: 'ok', collections };
     } catch (error) {
+      const httpStatus = (error as { response?: { status?: number } }).response
+        ?.status;
       logger.error('Failed to fetch Maintainerr collections', {
         label: 'OverlayLibrary',
         error: error instanceof Error ? error.message : String(error),
+        httpStatus,
       });
-      return { status: 'unavailable' };
+      return {
+        status: 'unreachable',
+        hint: MAINTAINERR_HINT_BY_STATUS[httpStatus ?? 0],
+      };
     }
+  }
+
+  /**
+   * One Maintainerr fetch for a whole job, made the first time a batch needs it.
+   * An unreachable result is retried once for each library after the first, and
+   * warned about once.
+   */
+  public maintainerrForJob(): MaintainerrFetch {
+    let result: Promise<MaintainerrFetchResult> | undefined;
+    let warned = false;
+    const libraries = new Set<string>();
+    return async (libraryId) => {
+      const newLibrary = !libraries.has(libraryId);
+      libraries.add(libraryId);
+      if (!result || (newLibrary && (await result).status === 'unreachable')) {
+        result = this.fetchMaintainerrCollections(getSettings());
+      }
+      const fetched = await result;
+      if (fetched.status === 'unreachable' && !warned) {
+        warned = true;
+        logger.warn(
+          `Maintainerr unreachable${
+            fetched.hint ? ` (${fetched.hint})` : ''
+          } - leaving countdown posters unchanged`,
+          { label: 'OverlayLibrary' }
+        );
+      }
+      return fetched;
+    };
+  }
+
+  /** For one-item jobs: one job a minute, so queued triggers don't each wait out a timeout. */
+  private sharedMaintainerrFetch(): MaintainerrFetch {
+    const settingsKey = JSON.stringify(getSettings().maintainerr ?? null);
+    const shared = this.sharedMaintainerr;
+    if (shared?.settingsKey === settingsKey && Date.now() < shared.expiresAt) {
+      return shared.fetch;
+    }
+
+    const fetchForJob = this.maintainerrForJob();
+    // One key for every library, so a failure waits out the minute instead of retrying
+    const fetch: MaintainerrFetch = () => fetchForJob('');
+    this.sharedMaintainerr = {
+      settingsKey,
+      expiresAt: Date.now() + 60_000,
+      fetch,
+    };
+    return fetch;
   }
 
   /**
@@ -1540,7 +1636,7 @@ class OverlayLibraryService {
       this.sonarrSeriesCache = new Map();
     }
     // preloadedImdbRatings is initialized on-demand
-    // (Maintainerr collections are fetched job-locally, not cached on the instance)
+    // (Maintainerr collections are fetched per job; see maintainerrForJob)
     // requiredContextFieldsByLibrary is already initialized as a Map
   }
 
@@ -1662,7 +1758,8 @@ class OverlayLibraryService {
    */
   async applyOverlaysToLibrary(
     libraryId: string,
-    checkCancelled?: () => boolean
+    checkCancelled?: () => boolean,
+    fetchMaintainerr = this.maintainerrForJob()
   ): Promise<void> {
     // Mutex: wait for any in-progress job to complete before starting
     // Loop to handle multiple waiters waking up simultaneously
@@ -1746,7 +1843,8 @@ class OverlayLibraryService {
       await this.processLibraryOverlays(
         libraryId,
         config,
-        combinedCheckCancelled
+        combinedCheckCancelled,
+        fetchMaintainerr
       );
 
       // Mark completed (stays in map for TTL period)
@@ -1790,7 +1888,8 @@ class OverlayLibraryService {
   private async processLibraryOverlays(
     libraryId: string,
     config: OverlayLibraryConfig | null,
-    checkCancelled?: () => boolean
+    checkCancelled: (() => boolean) | undefined,
+    fetchMaintainerr: MaintainerrFetch
   ): Promise<void> {
     try {
       // Initialize caches at start of job (creates if needed, doesn't clear existing)
@@ -2014,17 +2113,21 @@ class OverlayLibraryService {
         syncTargets: fullSyncTargets,
       });
 
-      // Fetch Maintainerr collections once for the entire job. Kept job-local (a
-      // local var, not an instance field) so concurrent library jobs can't read
-      // each other's collections. `unavailable` is distinct from an empty list.
-      const settings = getSettings();
-      const maintainerrResult = await this.fetchMaintainerrCollections(
-        settings
+      const mainDrawsCountdown = drawsCountdown(
+        'main',
+        mainRequiredContextFields
       );
+      // Skipped when nothing here draws a countdown
+      const maintainerrResult: MaintainerrFetchResult =
+        mainDrawsCountdown || config.enableMaintainerrSeasonOverlays
+          ? await fetchMaintainerr(libraryId)
+          : { status: 'unavailable' };
       const maintainerrCollections =
         maintainerrResult.status === 'ok'
           ? maintainerrResult.collections
           : undefined;
+      const skipMainOnOutage =
+        maintainerrResult.status === 'unreachable' && mainDrawsCountdown;
 
       // Get library items from Plex
       const plexApi = await getPlexApi();
@@ -2252,6 +2355,18 @@ class OverlayLibraryService {
           p.currentTarget = 'main';
         });
 
+        if (skipMainOnOutage) {
+          this.updateProgress(libraryId, (p) => {
+            this.recordProgressOutcome(
+              p,
+              { ratingKey: item.ratingKey, title: item.title, target: 'main' },
+              'skipped',
+              MAINTAINERR_OUTAGE_SKIP_MESSAGE
+            );
+          });
+          return;
+        }
+
         try {
           const fullMetadata =
             batchMetadata.get(item.ratingKey) ??
@@ -2364,6 +2479,7 @@ class OverlayLibraryService {
           const childBatchOptions: OverlayBatchOptions = {
             checkCancelled,
             skipRankRefresh: true,
+            fetchMaintainerr,
             onItemStart: (item) => {
               this.updateProgress(libraryId, (p) => {
                 p.currentTarget = item.target || 'main';
@@ -2955,6 +3071,12 @@ class OverlayLibraryService {
           )
           .map((template) => template.id)
       );
+      // The season subpass draws countdowns over the season posters this batch renders
+      const seasonSubpass =
+        !!config.enableMaintainerrSeasonOverlays &&
+        readsMaintainerrFields(await this.templateFields(sortedTemplates));
+      const fetchMaintainerr =
+        options.fetchMaintainerr ?? this.sharedMaintainerrFetch();
       const previousRequiredContextFields =
         this.requiredContextFieldsByLibrary.get(libraryId);
       this.requiredContextFieldsByLibrary.set(libraryId, requiredContextFields);
@@ -3088,6 +3210,7 @@ class OverlayLibraryService {
         // Process each item
         let successCount = 0;
         let errorCount = 0;
+        let maintainerrOutageSkips = 0;
 
         for (const overlayItem of normalizedItems) {
           if (options.checkCancelled?.()) break;
@@ -3207,6 +3330,29 @@ class OverlayLibraryService {
                 : itemTemplates;
               const restoreMissingEpisodeRating =
                 missingEpisodeImdbRating && templatesToApply.length === 0;
+
+              const posterDrawsCountdown = drawsCountdown(
+                target,
+                await this.templateFields(templatesToApply),
+                seasonSubpass
+              );
+              const maintainerrResult = posterDrawsCountdown
+                ? await fetchMaintainerr(libraryId)
+                : undefined;
+              if (maintainerrResult?.status === 'unreachable') {
+                logger.debug(
+                  'Skipping overlay application - Maintainerr unreachable',
+                  { label: 'OverlayLibrary', ratingKey, target }
+                );
+                maintainerrOutageSkips++;
+                reportOutcome(
+                  'skipped',
+                  outcomeItem,
+                  MAINTAINERR_OUTAGE_SKIP_MESSAGE,
+                  true
+                );
+                continue;
+              }
               const contextFallbacks =
                 target === 'episode'
                   ? {
@@ -3240,11 +3386,9 @@ class OverlayLibraryService {
                 mediaType,
                 libraryId,
                 config.libraryName,
-                // This path never fetches Maintainerr collections; passing
-                // undefined removes the old cross-job contamination where it
-                // read whatever a concurrent library job left in the shared cache.
-                undefined,
-                // Moot without collections, but kept honest to the config.
+                target === 'main' && maintainerrResult?.status === 'ok'
+                  ? maintainerrResult.collections
+                  : undefined,
                 seasonFallbackFor(config),
                 contextOverrides,
                 aggregatedMedia,
@@ -3294,6 +3438,7 @@ class OverlayLibraryService {
           label: 'OverlayLibrary',
           successCount,
           errorCount,
+          maintainerrOutageSkips,
           totalItems: normalizedItems.length,
         });
       } finally {

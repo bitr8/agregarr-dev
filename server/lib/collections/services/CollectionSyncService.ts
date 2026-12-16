@@ -797,6 +797,12 @@ export class CollectionSyncService {
     let totalUpdated = 0;
     const processedCollectionKeys = new Set<string>();
     let processedCount = 0;
+    const { overlayLibraryService } = await import(
+      '@server/lib/overlays/OverlayLibraryService'
+    );
+    const syncOptions = {
+      fetchMaintainerr: overlayLibraryService.maintainerrForJob(),
+    };
 
     // Cache getAllCollections() across loop iterations to avoid redundant Plex API calls.
     // Re-fetched only when a collection is created or deleted (structural changes to the list).
@@ -944,7 +950,7 @@ export class CollectionSyncService {
                 allCollections,
                 processedCollectionKeys,
                 libraryCache,
-                undefined // options
+                syncOptions
               );
             } else {
               // Use normal single-source sync
@@ -954,7 +960,8 @@ export class CollectionSyncService {
                 plexClient,
                 allCollections,
                 processedCollectionKeys,
-                libraryCache
+                libraryCache,
+                syncOptions
               );
             }
 
