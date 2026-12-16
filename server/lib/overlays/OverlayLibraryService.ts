@@ -89,9 +89,11 @@ import {
 } from './OverlayTemplateRenderer';
 import {
   findPlaceholderShowKeys,
+  isPlaceholderSpecialsSeason,
   partitionPlaceholderSeasons,
   PLACEHOLDER_SEASON_SKIP_MESSAGE,
   plexPlaceholderShowResolver,
+  showPosterPlaceholderResolver,
 } from './placeholderSeasons';
 import { resolveBasePosterSourceWithTrail } from './PlexBasePosterManager';
 import {
@@ -161,6 +163,8 @@ export interface OverlayBatchOptions {
   skipRankRefresh?: boolean;
   /** The calling job's fetch (see `maintainerrForJob`); omitted, the short-lived cache. */
   fetchMaintainerr?: MaintainerrFetch;
+  /** Full sync's possible placeholder shows; Specials of other shows skip the show lookup */
+  placeholderShowKeys?: ReadonlySet<string>;
   onItemStart?: (item: OverlayItemInput) => void;
   onItemComplete?: (
     outcome: OverlayItemOutcome,
@@ -2487,6 +2491,7 @@ class OverlayLibraryService {
             checkCancelled,
             skipRankRefresh: true,
             fetchMaintainerr,
+            placeholderShowKeys,
             onItemStart: (item) => {
               this.updateProgress(libraryId, (p) => {
                 p.currentTarget = item.target || 'main';
@@ -3405,7 +3410,8 @@ class OverlayLibraryService {
                 restoreMissingEpisodeRating,
                 collectionMembership,
                 !!config.enableEpisodeScanning &&
-                  !!config.qualityMonitoredSeasonsOnly
+                  !!config.qualityMonitoredSeasonsOnly,
+                options.placeholderShowKeys
               );
               if (result.skipped) {
                 reportOutcome(
@@ -3527,7 +3533,8 @@ class OverlayLibraryService {
     contextFallbacks?: Partial<OverlayRenderContext>,
     restoreTrackedBaseForEmptyTemplates = false,
     collectionMembership?: Map<string, string[]>,
-    qualityMonitoredSeasonsOnly = false
+    qualityMonitoredSeasonsOnly = false,
+    placeholderShowKeys?: ReadonlySet<string>
   ): Promise<OverlayApplyResult> {
     try {
       // CRITICAL: Derive actual media type from item.type, not library config
@@ -3607,14 +3614,22 @@ class OverlayLibraryService {
       });
 
       const isPlaceholder =
-        await placeholderContextService.isPlaceholderItemAsync(
+        (await isPlaceholderSpecialsSeason(
+          item,
+          showPosterPlaceholderResolver(
+            plexApi,
+            this.sonarrSeriesCache,
+            placeholderShowKeys
+          )
+        )) ||
+        (await placeholderContextService.isPlaceholderItemAsync(
           plexMetadata,
           plexApi['plexClient'] as {
             query: (path: string) => Promise<{
               MediaContainer?: { Directory?: unknown[]; Metadata?: unknown[] };
             }>;
           }
-        );
+        ));
 
       logger.debug('Async placeholder detection result', {
         label: 'OverlayLibrary',
@@ -4548,6 +4563,7 @@ class OverlayLibraryService {
           // number. Leaving it out means a missing seasonNumber rather than a
           // silently wrong one if the override below is ever dropped.
           index: meta.index,
+          leafCount: meta.leafCount,
           Label: meta.Label,
           Media: [],
         };
