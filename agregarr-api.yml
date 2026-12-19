@@ -7856,6 +7856,10 @@ paths:
                     type: boolean
                     description: Whether a sync is currently running
                     example: true
+                  busy:
+                    type: boolean
+                    description: Whether a sync is running or queued, or a rotation apply is running
+                    example: true
                   currentStage:
                     type: string
                     description: Current stage of the sync process

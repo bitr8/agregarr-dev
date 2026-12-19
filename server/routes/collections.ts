@@ -19,6 +19,7 @@ import { templateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
 import collectionsSync from '@server/lib/collectionsSync';
 import rotationGroupService from '@server/lib/rotation/RotationGroupService';
+import { syncBusy } from '@server/lib/rotation/syncBusy';
 import type {
   CollectionConfig,
   CustomSyncSchedule,
@@ -2175,6 +2176,7 @@ collectionsRoutes.get('/sync/status', async (_req, res) => {
 
   return res.status(200).json({
     running: syncStatus.running,
+    busy: syncBusy(),
     currentStage: syncStatus.currentStage,
     totalCollections: syncStatus.totalCollections,
     processedCollections: syncStatus.processedCollections,
