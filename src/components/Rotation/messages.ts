@@ -128,7 +128,7 @@ const messages = defineMessages({
   everyWeeksOption: '{count, plural, one {every week} other {every # weeks}}',
   intervalEveryWeeks: 'Every {count} weeks on {day}',
   intervalEveryWeeksHelp:
-    'Swaps at the first sync on or after the day you pick, every {count} weeks, counted from when you save. Next change shows the date.',
+    'Swaps at the first sync on or after the day you pick, every {count} weeks. Counting starts from the last time that day came round before you saved, or today if it is that day, so the first swap can come a few days early. Next change shows the date.',
   namePlaceholder: 'Movie night',
   libraryLockedTip: 'A rotation works inside one library.',
   slotsTip: 'How many Home rows this rotation fills at once.',
