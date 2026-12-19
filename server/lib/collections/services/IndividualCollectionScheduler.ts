@@ -727,7 +727,7 @@ export class IndividualCollectionScheduler {
   ): Promise<void> {
     try {
       const settings = getSettings();
-      const collectionConfig = settings.plex.collectionConfigs?.find(
+      let collectionConfig = settings.plex.collectionConfigs?.find(
         (config) => config.id === collectionId
       );
 
@@ -771,6 +771,32 @@ export class IndividualCollectionScheduler {
         plexSettings: settings.plex,
       });
 
+      const allCollections = await plexClient.getAllCollections();
+
+      // Use shared library cache for better matching
+      const { libraryCacheService } = await import('./LibraryCacheService');
+      const libraryCache = await libraryCacheService.getCache(plexClient);
+
+      const freshConfig = getSettings().plex.collectionConfigs?.find(
+        (config) => config.id === collectionId
+      );
+      if (!freshConfig?.customSyncSchedule?.enabled) {
+        logger.info(
+          `Skipping scheduled sync, collection removed or disabled during prep: ${collectionId}`,
+          { label: 'Individual Collection Scheduler', collectionId }
+        );
+        return;
+      }
+      if (freshConfig.type !== lockedApiType) {
+        logger.info(
+          `Collection source changed during prep, re-queuing under its new source: ${collectionId}`,
+          { label: 'Individual Collection Scheduler', collectionId }
+        );
+        await this.queueCollectionSync(collectionId, true);
+        return;
+      }
+      collectionConfig = freshConfig;
+
       // Determine if this is multi-source
       const extendedConfig = collectionConfig as typeof collectionConfig & {
         isMultiSource?: boolean;
@@ -796,11 +822,6 @@ export class IndividualCollectionScheduler {
       const isMultiSource =
         extendedConfig.isMultiSource &&
         (extendedConfig.sources?.length ?? 0) > 0;
-      const allCollections = await plexClient.getAllCollections();
-
-      // Use shared library cache for better matching
-      const { libraryCacheService } = await import('./LibraryCacheService');
-      const libraryCache = await libraryCacheService.getCache(plexClient);
 
       let result;
       if (isMultiSource) {
