@@ -1,5 +1,6 @@
 import type { CustomSyncSchedule } from '@server/lib/settings';
 import { SYNC_SCHEDULE_PRESETS } from '@server/lib/settings';
+import schedule from 'node-schedule';
 import { describe, expect, it } from 'vitest';
 import {
   canonicaliseLegacy,
@@ -835,5 +836,51 @@ describe('past-mode date repair (upgrade and import)', () => {
     expect(reconcileSchedule(undefined, s, t, 'c1').schedule.startNow).toBe(
       true
     );
+  });
+  it('validateScheduleInput leaves no node-schedule job behind', () => {
+    const before = Object.keys(schedule.scheduledJobs).length;
+    for (const expr of ['not a cron', '61 * * * *', '*/15 * * * *']) {
+      validateScheduleInput(
+        sched({ scheduleType: 'custom', customCron: expr })
+      );
+    }
+    expect(Object.keys(schedule.scheduledJobs).length).toBe(before);
+  });
+  it('validateScheduleInput checks a changed custom cron with node-schedule', () => {
+    const custom = (customCron: string) =>
+      sched({ scheduleType: 'custom', customCron });
+    for (const ok of [
+      '0 9 * * 0,7',
+      '1-5,3 * * * *',
+      '*/15 * * * *',
+      '*/10 * * * * *',
+    ]) {
+      expect(validateScheduleInput(custom(ok))).toBeNull();
+    }
+    for (const bad of ['not a cron', '61 * * * *', '0 9 * * 8']) {
+      expect(validateScheduleInput(custom(bad))).toMatch(/cron/i);
+    }
+    expect(validateScheduleInput(custom(''))).toBeNull();
+    expect(
+      validateScheduleInput({ ...custom('not a cron'), enabled: false })
+    ).toBeNull();
+    expect(
+      validateScheduleInput(custom('not a cron'), custom('not a cron'))
+    ).toBeNull();
+    expect(
+      validateScheduleInput(custom('61 * * * *'), custom('not a cron'))
+    ).toMatch(/cron/i);
+    expect(
+      validateScheduleInput(custom('not a cron'), {
+        ...custom('not a cron'),
+        scheduleType: 'preset',
+      })
+    ).toMatch(/cron/i);
+    expect(
+      validateScheduleInput(custom('not a cron'), {
+        ...custom('not a cron'),
+        enabled: false,
+      })
+    ).toMatch(/cron/i);
   });
 });

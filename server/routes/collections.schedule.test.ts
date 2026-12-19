@@ -213,6 +213,27 @@ describe('collection schedule routes', () => {
     expect(schedule()).toEqual({ ...stored, enabled: false });
   });
 
+  it('rejects a changed invalid custom cron but saves an unchanged stored one', async () => {
+    const custom = { enabled: true, scheduleType: 'custom' };
+    settings.plex.collectionConfigs[0].customSyncSchedule = {
+      ...custom,
+      customCron: 'not a cron',
+    };
+    const bad = await put({
+      customSyncSchedule: { ...custom, customCron: '61 * * * *' },
+    });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toBe('Invalid sync schedule');
+    expect(
+      (await put({ template: 'Other', customSyncSchedule: { ...custom } }))
+        .status
+    ).toBe(200);
+    const ok = await put({
+      customSyncSchedule: { ...custom, customCron: '0 9 * * 0,7' },
+    });
+    expect(ok.status).toBe(200);
+  });
+
   it('strips nextSyncAt from the body before persisting', async () => {
     expect((await put({ nextSyncAt: '2030-01-01T00:00:00Z' })).status).toBe(
       200
@@ -339,6 +360,40 @@ describe('collection schedule routes', () => {
       expect(scheduler.syncNowOnce.mock.calls.map((c) => c[0])).toEqual([
         added.id,
       ]);
+    });
+
+    it('moving to another library still validates the schedule', async () => {
+      const res = await put({
+        libraryIds: ['3'],
+        customSyncSchedule: {
+          enabled: true,
+          scheduleType: 'preset',
+          preset: '1w',
+          startNow: false,
+          startDate: '31-02',
+          startTime: '09:00',
+        },
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('a removed member with a broken disabled cron does not block the save', async () => {
+      settings.plex.collectionConfigs = [
+        { ...member('c1', '1'), customSyncSchedule: { ...off } },
+        {
+          ...member('c2', '2'),
+          customSyncSchedule: {
+            enabled: false,
+            scheduleType: 'custom',
+            customCron: 'not a cron',
+          },
+        },
+      ];
+      const res = await put({
+        libraryIds: ['1'],
+        customSyncSchedule: { enabled: true },
+      });
+      expect(res.status).toBe(200);
     });
 
     it('a new linked library gets its own anchor and an immediate sync', async () => {

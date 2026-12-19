@@ -429,7 +429,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         : existingConfig;
 
     // Check if this is a linked collection - if so, update all linked configs
-    const configsToUpdate = [];
+    const configsToUpdate: CollectionConfig[] = [];
     if (promotedLinkId !== undefined) {
       configsToUpdate.push(baseConfig);
     } else if (existingConfig.isLinked && existingConfig.linkId) {
@@ -452,9 +452,16 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
 
     const submittedSchedule = bodySchedule(req.body.customSyncSchedule);
     if (submittedSchedule) {
-      for (const member of configsToUpdate) {
+      const kept = configsToUpdate.filter(
+        (m) => !requestedLibraryIds || requestedLibraryIds.includes(m.libraryId)
+      );
+      const addsLibrary = requestedLibraryIds?.some(
+        (libId) => !configsToUpdate.some((m) => m.libraryId === libId)
+      );
+      for (const member of addsLibrary ? [...kept, existingConfig] : kept) {
         const scheduleError = validateScheduleInput(
-          mergeSubmittedSchedule(member.customSyncSchedule, submittedSchedule)
+          mergeSubmittedSchedule(member.customSyncSchedule, submittedSchedule),
+          member.customSyncSchedule
         );
         if (scheduleError) {
           return res.status(400).json({
