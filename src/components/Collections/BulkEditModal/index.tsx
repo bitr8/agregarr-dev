@@ -25,6 +25,7 @@ import type React from 'react';
 import { useMemo, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
+import { refreshBeforeUnlock } from './refreshBeforeUnlock';
 import { collectionSortTitleResetBody } from './resetSortTitleBody';
 import type { ColumnFit } from './useColumnWidths';
 import { useColumnWidths } from './useColumnWidths';
@@ -868,13 +869,13 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
       }
     }
 
-    setIsSaving(false);
-
     if (rotationChanged) {
       await revalidateRotation();
     }
 
-    if (successCount > 0) {
+    if (successCount === 0) {
+      setIsSaving(false);
+    } else {
       addToast(
         intl.formatMessage(messages.successToast, { count: successCount }),
         {
@@ -882,8 +883,8 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
           autoDismiss: true,
         }
       );
-      // Call onSave to revalidate without closing modal
-      onSave();
+      // Reset and Save stay locked until fresh rows arrive, or they would resend the pre-Save rows.
+      await refreshBeforeUnlock(onSave, () => setIsSaving(false));
       // Clear edit values after successful save
       setEditValues({});
     }
@@ -968,14 +969,10 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
         }),
         { appearance: 'success', autoDismiss: true }
       );
-      // Save stays disabled until fresh rows arrive, or it would resend the old override.
-      try {
-        await onSave();
-      } catch {
-        // A failed refresh only leaves the table as it was.
-      }
+      await refreshBeforeUnlock(onSave, () => setIsSaving(false));
+    } else {
+      setIsSaving(false);
     }
-    setIsSaving(false);
   };
 
   const suffixLabels: Record<CollectionSuffixMode, string> = {
