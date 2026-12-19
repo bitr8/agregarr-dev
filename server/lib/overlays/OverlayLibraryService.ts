@@ -352,6 +352,7 @@ class OverlayLibraryService {
   // Short enough to always be fresher than the 7-day episode cache TTL, long
   // enough to cover one sync cycle's worth of per-collection calls.
   private static readonly AGGREGATION_MEMO_TTL_MS = 10 * 60 * 1000;
+  private static readonly MAX_ABSENT_CHECKS = 100;
 
   private sharedMaintainerr?: {
     settingsKey: string;
@@ -4953,8 +4954,10 @@ class OverlayLibraryService {
       mergedResolution,
       mergedVersionCount,
       needsAddedAtResave,
+      needsIdentityResave,
       needsResolutionResave,
       needsVersionCountResave,
+      withFreshIdentity,
     } = await import('./EpisodeMediaAggregator');
     const { EpisodeMediaCacheService, keepCachedDetail } = await import(
       './EpisodeMediaCacheService'
@@ -5017,9 +5020,12 @@ class OverlayLibraryService {
     const freshResolutionByKey = new Map(
       freshLightweight.map((ep) => [ep.ratingKey, ep.resolution])
     );
-    const withFreshAddedAt = (eps: EpisodeMediaInfo[]): EpisodeMediaInfo[] =>
+    const freshByKey = new Map(
+      freshLightweight.map((ep) => [ep.ratingKey, ep])
+    );
+    const withFreshFields = (eps: EpisodeMediaInfo[]): EpisodeMediaInfo[] =>
       eps.map((ep) => ({
-        ...ep,
+        ...withFreshIdentity(ep, freshByKey.get(ep.ratingKey)),
         addedAt: mergedAddedAt(
           ep.ratingKey,
           cachedByKey.get(ep.ratingKey)?.addedAt ?? ep.addedAt,
@@ -5051,7 +5057,7 @@ class OverlayLibraryService {
       cachedEpisodes.length >= freshLightweight.length
     ) {
       // All episodes are cached and fresh — filter to current episodes only
-      episodes = withFreshAddedAt(
+      episodes = withFreshFields(
         cachedEpisodes
           .filter((c) => currentKeys.has(c.ratingKey))
           .map((c) => refreshResolution(c, c))
@@ -5076,6 +5082,7 @@ class OverlayLibraryService {
         episodes.map((e) => [e.ratingKey, e.resolution])
       );
       if (
+        needsIdentityResave(cachedEpisodes, freshByKey, currentKeys) ||
         needsAddedAtResave(cachedEpisodes, mergedAddedAtByKey, currentKeys) ||
         needsResolutionResave(
           cachedEpisodes,
@@ -5114,7 +5121,7 @@ class OverlayLibraryService {
       // fetched stream detail (or lack of it) for stale / detail-upgrade
       // entries. resolveFetchedEpisodeDetail owns the per-row hasStreamDetail
       // decision so an empty or missing stream can't masquerade as detailed.
-      episodes = withFreshAddedAt(
+      episodes = withFreshFields(
         freshLightweight.map((ep) => {
           if (!detailKeys.has(ep.ratingKey) && cachedByKey.has(ep.ratingKey)) {
             const cached = cachedByKey.get(ep.ratingKey)!;
@@ -5133,7 +5140,7 @@ class OverlayLibraryService {
       await cacheService.saveEpisodes(serverId, libraryId, episodes);
     } else {
       // No stream detail needed — use lightweight data
-      episodes = withFreshAddedAt(
+      episodes = withFreshFields(
         keepCachedDetail(freshLightweight, cachedByKey, staleKeys).map((ep) => {
           const cached = cachedByKey.get(ep.ratingKey);
           return cached && !staleKeys.has(ep.ratingKey)
@@ -5147,11 +5154,42 @@ class OverlayLibraryService {
     }
 
     // Authoritative scan only, and only once the save above has succeeded.
-    await cacheService.deleteEpisodes(
-      serverId,
-      libraryId,
-      scanner.trailerRatingKeys ?? []
-    );
+    // A truncated or empty listing must not read as "everything was deleted".
+    const listComplete =
+      !scanner.listTruncated &&
+      currentKeys.size + (scanner.trailerRatingKeys?.length ?? 0) > 0;
+    if (!listComplete && cachedEpisodes.length > 0) {
+      logger.warn('Skipping removal of deleted episodes from cache', {
+        label: 'EpisodeScanner',
+        libraryId,
+        truncated: !!scanner.listTruncated,
+        listed: currentKeys.size,
+      });
+    }
+    const trailerKeys = new Set(scanner.trailerRatingKeys ?? []);
+    const candidateKeys = listComplete
+      ? cachedEpisodes
+          .map((c) => c.ratingKey)
+          .filter((key) => !currentKeys.has(key) && !trailerKeys.has(key))
+          .slice(0, OverlayLibraryService.MAX_ABSENT_CHECKS)
+      : [];
+    const confirmedGone: string[] = [];
+    for (const key of candidateKeys) {
+      if ((await plexApi.getMetadataSafe(key)).status === 'not_found') {
+        confirmedGone.push(key);
+      }
+    }
+    await cacheService.deleteEpisodes(serverId, libraryId, [
+      ...trailerKeys,
+      ...confirmedGone,
+    ]);
+    if (confirmedGone.length > 0) {
+      logger.info('Removed deleted episodes from episode media cache', {
+        label: 'EpisodeScanner',
+        libraryId,
+        count: confirmedGone.length,
+      });
+    }
     await cacheService.cleanExpired(serverId, libraryId);
 
     const aggregator = new EpisodeMediaAggregator();
@@ -5188,7 +5226,7 @@ class OverlayLibraryService {
    *   concurrent full library scan writing that map.
    * - Reflects the cache as of the last scan. It does not re-filter to
    *   currently-existing episodes, so an episode deleted from Plex can still
-   *   count toward a badge until the next nightly scan self-heals it. Resolution
+   *   count toward a badge until the next full overlay run removes its row. Resolution
    *   comes from the lightweight scan and is correct immediately; HDR/DV only
    *   become correct once a full scan has written stream detail. Both windows
    *   close at the next runEpisodeScan.

@@ -153,6 +153,49 @@ export function needsVersionCountResave(
   });
 }
 
+type EpisodeIdentity = Pick<
+  EpisodeMediaInfo,
+  'showRatingKey' | 'seasonRatingKey' | 'seasonNumber' | 'episodeNumber'
+>;
+
+const sameIdentity = (a: EpisodeIdentity, b: EpisodeIdentity): boolean =>
+  a.showRatingKey === b.showRatingKey &&
+  a.seasonRatingKey === b.seasonRatingKey &&
+  a.seasonNumber === b.seasonNumber &&
+  a.episodeNumber === b.episodeNumber;
+
+// Plex omitted the parent keys; keep what the cache already knows.
+const hasParents = (fresh: EpisodeIdentity): boolean =>
+  !!fresh.showRatingKey && !!fresh.seasonRatingKey;
+
+// Plex owns where an episode sits; a cached row only owns its stream detail.
+export function withFreshIdentity(
+  ep: EpisodeMediaInfo,
+  fresh: EpisodeIdentity | undefined
+): EpisodeMediaInfo {
+  if (!fresh || !hasParents(fresh)) return ep;
+  return {
+    ...ep,
+    showRatingKey: fresh.showRatingKey,
+    seasonRatingKey: fresh.seasonRatingKey,
+    seasonNumber: fresh.seasonNumber,
+    episodeNumber: fresh.episodeNumber,
+  };
+}
+
+// Cached row sits under a different show/season/number than Plex now reports.
+export function needsIdentityResave(
+  cachedEpisodes: EpisodeMediaInfo[],
+  freshByKey: Map<string, EpisodeIdentity>,
+  currentKeys: Set<string>
+): boolean {
+  return cachedEpisodes.some((c) => {
+    if (!currentKeys.has(c.ratingKey)) return false;
+    const fresh = freshByKey.get(c.ratingKey);
+    return !!fresh && hasParents(fresh) && !sameIdentity(c, fresh);
+  });
+}
+
 function multiVersionCount(episodes: EpisodeMediaInfo[]): number | undefined {
   const known = episodes.filter((ep) => ep.versionCount != null);
   if (known.length === 0) return undefined;

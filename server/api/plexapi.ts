@@ -519,7 +519,10 @@ class PlexAPI {
   public async getLibraryItemsByType(
     libraryId: string,
     type: number,
-    { pageSize = 1000 }: { pageSize?: number } = {}
+    {
+      pageSize = 1000,
+      onTruncated,
+    }: { pageSize?: number; onTruncated?: () => void } = {}
   ): Promise<PlexLibraryItem[]> {
     const allItems: PlexLibraryItem[] = [];
     let offset = 0;
@@ -536,8 +539,16 @@ class PlexAPI {
         },
       });
 
-      totalSize = response.MediaContainer.totalSize;
+      const pageTotal = response.MediaContainer.totalSize;
       const items = response.MediaContainer.Metadata ?? [];
+      // A shifting total means offsets moved mid-listing; a missing one can't prove completeness.
+      if (
+        (callCount > 0 && pageTotal !== totalSize) ||
+        (typeof pageTotal !== 'number' && items.length >= pageSize)
+      ) {
+        onTruncated?.();
+      }
+      totalSize = pageTotal;
       allItems.push(...items);
       callCount++;
       if (items.length === 0) {
@@ -548,6 +559,7 @@ class PlexAPI {
           offset,
           totalSize,
         });
+        if (offset < totalSize) onTruncated?.();
         break;
       }
       offset += items.length;
