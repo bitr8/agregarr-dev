@@ -65,13 +65,15 @@ export function findPlaceholderShowKeys(
   return keys;
 }
 
-export async function partitionPlaceholderSeasons(
-  seasons: PlexLibraryItem[],
+export async function partitionPlaceholderSeasons<
+  T extends SeasonLike & { parentRatingKey?: string }
+>(
+  seasons: T[],
   isPlaceholderShow: (showRatingKey: string) => boolean | Promise<boolean>
-): Promise<{ kept: PlexLibraryItem[]; skipped: PlexLibraryItem[] }> {
+): Promise<{ kept: T[]; skipped: T[] }> {
   const verdicts = new Map<string, Promise<boolean>>();
-  const kept: PlexLibraryItem[] = [];
-  const skipped: PlexLibraryItem[] = [];
+  const kept: T[] = [];
+  const skipped: T[] = [];
 
   for (const season of seasons) {
     const parentKey = season.parentRatingKey;
@@ -92,19 +94,27 @@ export async function partitionPlaceholderSeasons(
   return { kept, skipped };
 }
 
-/** One metadata call per poster-less season's parent; failures keep the season. */
+/** One metadata call per parent show per resolver; failures keep the season. */
 export function plexPlaceholderShowResolver(
   plexApi: Pick<PlexAPI, 'getMetadata'>
 ): (showRatingKey: string) => Promise<boolean> {
-  return async (showRatingKey) => {
-    try {
-      const show = await plexApi.getMetadata(showRatingKey, {
-        includeChildren: true,
-      });
-      return placeholderContextService.isPlaceholderItem(show);
-    } catch {
-      return false;
+  const verdicts = new Map<string, Promise<boolean>>();
+  return (showRatingKey) => {
+    let verdict = verdicts.get(showRatingKey);
+    if (!verdict) {
+      verdict = (async () => {
+        try {
+          const show = await plexApi.getMetadata(showRatingKey, {
+            includeChildren: true,
+          });
+          return placeholderContextService.isPlaceholderItem(show);
+        } catch {
+          return false;
+        }
+      })();
+      verdicts.set(showRatingKey, verdict);
     }
+    return verdict;
   };
 }
 

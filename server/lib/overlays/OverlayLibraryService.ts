@@ -2910,6 +2910,10 @@ class OverlayLibraryService {
       }
 
       const plexApi = new PlexAPI({ plexToken: admin.plexToken });
+      const knownPlaceholderShows = options.placeholderShowKeys;
+      const isPlaceholderShow = knownPlaceholderShows
+        ? (showKey: string) => knownPlaceholderShows.has(showKey)
+        : plexPlaceholderShowResolver(plexApi);
 
       // Build collection membership map if any template uses collection conditions
       const { templatesReadContextField } = await import(
@@ -3277,6 +3281,32 @@ class OverlayLibraryService {
                   'filtered',
                   outcomeItem,
                   `Expected ${expectedType} metadata but Plex returned ${itemMetadata.type}`
+                );
+                continue;
+              }
+
+              if (
+                target === 'season' &&
+                (
+                  await partitionPlaceholderSeasons(
+                    [itemMetadata],
+                    isPlaceholderShow
+                  )
+                ).skipped.length > 0
+              ) {
+                logger.info(
+                  'Skipped placeholder seasons without their own poster',
+                  {
+                    label: 'OverlayLibrary',
+                    libraryId,
+                    ratingKey: outcomeItem.ratingKey,
+                    skipped: 1,
+                  }
+                );
+                reportOutcome(
+                  'skipped',
+                  outcomeItem,
+                  PLACEHOLDER_SEASON_SKIP_MESSAGE
                 );
                 continue;
               }
@@ -4466,10 +4496,22 @@ class OverlayLibraryService {
     // Identical predicate to the one buildRenderContext uses for daysUntilAction,
     // over the identical collection array, so a season can never be processed here
     // and then render without a countdown.
-    const activeSeasons = seasons.filter(
+    const countdownSeasons = seasons.filter(
       (meta) => computeDaysUntilAction(collections, meta.ratingKey) !== null
     );
-    const activeSeasonKeys = new Set(activeSeasons.map((s) => s.ratingKey));
+    const activeSeasonKeys = new Set(countdownSeasons.map((s) => s.ratingKey));
+    const { kept: activeSeasons, skipped: skippedSeasons } =
+      await partitionPlaceholderSeasons(
+        countdownSeasons,
+        plexPlaceholderShowResolver(plexApi)
+      );
+    if (skippedSeasons.length > 0) {
+      logger.info('Skipped placeholder seasons without their own poster', {
+        label: 'OverlayLibrary',
+        libraryId,
+        skipped: skippedSeasons.length,
+      });
+    }
 
     // Countdown templates always participate. When the library's full-sync
     // scope also includes season artwork, include its normal season templates
