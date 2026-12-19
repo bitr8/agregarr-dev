@@ -36,6 +36,19 @@ vi.mock('@server/api/plexapi', () => ({
   },
 }));
 
+vi.mock('@server/api/themoviedb', () => ({
+  default: class {
+    getTvShow = () => Promise.resolve({});
+  },
+}));
+
+const mockGetRequests = vi.fn();
+vi.mock('@server/api/overseerr', () => ({
+  default: class {
+    getRequests = mockGetRequests;
+  },
+}));
+
 vi.mock('@server/lib/metadata/MetadataTrackingService', () => ({
   default: { getItemMetadata: () => Promise.resolve(undefined) },
 }));
@@ -58,6 +71,8 @@ import {
   overlayLibraryService,
   TransientOverlayError,
 } from './OverlayLibraryService';
+import { clearSeerrRequestCache, indexSeerrRequests } from './seerrRequests';
+import fixture from './__fixtures__/seerrRequestList.json';
 
 type Internals = {
   applyOverlaysToItem: (...args: unknown[]) => Promise<unknown>;
@@ -192,6 +207,53 @@ describe('overlay context parity between full sync and collection-triggered appl
     expect(collection.hasMultipleVersions).toBe(true);
     expect(fullSync.versionCount).toBe(2);
     expect(fullSync.hasMultipleVersions).toBe(true);
+  });
+});
+
+describe('Seerr request fields on both paths', () => {
+  it('builds the same request fields for a full sync and a collection apply', async () => {
+    const seerrShow = { ...metadata, Guid: [{ id: 'tmdb://127366' }] };
+    mockGetMetadataBatch.mockResolvedValue(new Map([['10', seerrShow]]));
+    mockGetSettings.mockReturnValue({
+      plex: { collectionConfigs: [], libraries: [] },
+      overlays: {},
+      overseerr: { hostname: 'seerr', apiKey: 'key' },
+    });
+    mockGetRequests.mockResolvedValue(fixture);
+    clearSeerrRequestCache();
+    const index = indexSeerrRequests(fixture.results as never);
+
+    const fullSync = await captureContext(() =>
+      svc.applyOverlaysToItem(
+        {},
+        { ...seerrShow },
+        [template],
+        'show',
+        'lib',
+        'Lib',
+        undefined,
+        { fallback: false },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        index
+      )
+    );
+    const collection = await captureContext(() =>
+      svc.applyOverlaysToCollectionItems(['10'], 'lib')
+    );
+
+    expect(fullSync.seerrRequestStatus).toBe('approved');
+    expect(fullSync.seerrRequestedSeasons).toEqual([1, 2]);
+    for (const field of FIELDS.filter((f) => f.startsWith('seerr'))) {
+      expect(collection[field], field).toEqual(fullSync[field]);
+    }
   });
 });
 

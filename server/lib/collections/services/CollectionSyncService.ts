@@ -1,6 +1,4 @@
-import OverseerrAPI, {
-  type OverseerrMediaRequest,
-} from '@server/api/overseerr';
+import type { OverseerrMediaRequest } from '@server/api/overseerr';
 import type PlexAPI from '@server/api/plexapi';
 import { placeholdersEnabled } from '@server/constants/placeholders';
 import { PlaceholderItem } from '@server/entity/PlaceholderItem';
@@ -16,6 +14,7 @@ import type {
   SyncResult,
 } from '@server/lib/collections/core/types';
 import { RandomListManager } from '@server/lib/collections/utils/RandomListManager';
+import { getSeerrRequests } from '@server/lib/overlays/seerrRequests';
 import {
   findTrailerEditionRatingKey,
   resolveEditionRepoint,
@@ -119,25 +118,28 @@ export class CollectionSyncService {
         return [];
       }
 
-      const overseerrAPI = new OverseerrAPI(overseerrSettings);
-
       logger.info('Pre-fetching all Overseerr requests for sync optimization', {
         label: 'Collection Sync Service',
       });
 
-      // Fetch with a generous limit to get all requests
-      const response = await overseerrAPI.getRequests({ take: 5000 });
-      const requestCount = response.results.length;
+      const listed = await getSeerrRequests({ refresh: true });
+      if (listed.status !== 'ok') {
+        logger.warn(
+          'Overseerr request list unavailable, services will fall back to individual API calls',
+          { label: 'Collection Sync Service' }
+        );
+        return [];
+      }
 
       logger.info(
-        `Overseerr requests cache ready (${requestCount} requests cached)`,
+        `Overseerr requests cache ready (${listed.requests.length} requests cached)`,
         {
           label: 'Collection Sync Service',
-          cachedRequests: requestCount,
+          cachedRequests: listed.requests.length,
         }
       );
 
-      return response.results;
+      return listed.requests;
     } catch (error) {
       logger.warn(
         `Failed to pre-fetch Overseerr requests, services will fall back to individual API calls: ${extractErrorMessage(

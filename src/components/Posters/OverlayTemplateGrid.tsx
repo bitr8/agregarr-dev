@@ -66,6 +66,7 @@ const getFieldLabel = (field: string): string => {
     ...AVAILABLE_VARIABLES.file,
     ...AVAILABLE_VARIABLES.playback,
     ...AVAILABLE_VARIABLES['coming-soon'],
+    ...AVAILABLE_VARIABLES.seerr,
   ];
   return allVars.find((v) => v.field === field)?.label || field;
 };

@@ -168,6 +168,20 @@ export interface OverlayRenderContext {
   daysUntilAction?: number; // Days until Maintainerr takes action (negative = overdue)
   seasonsLeavingCount?: number;
 
+  // Seerr request status ('seerr4k*' is the same for 4K requests); absent = unknown
+  seerrRequested?: boolean;
+  seerrRequestStatus?: string; // pending | approved | declined | failed | completed | none
+  seerrRequestedSeasons?: number[];
+  seerrPendingSeasonCount?: number;
+  seerrApprovedSeasonCount?: number;
+  seerrMediaStatus?: string; // unknown | pending | processing | partially_available | available | deleted
+  seerr4kRequested?: boolean;
+  seerr4kRequestStatus?: string;
+  seerr4kRequestedSeasons?: number[];
+  seerr4kPendingSeasonCount?: number;
+  seerr4kApprovedSeasonCount?: number;
+  seerr4kMediaStatus?: string;
+
   // Collection membership (populated at runtime from Plex collection contents)
   collection?: string[]; // Array of collection IDs this item belongs to
 
@@ -211,5 +225,12 @@ export interface OverlayRenderContext {
   mediaType: 'movie' | 'show';
 
   // Future extensibility
-  [key: string]: string | number | boolean | Date | string[] | undefined;
+  [key: string]:
+    | string
+    | number
+    | boolean
+    | Date
+    | string[]
+    | number[]
+    | undefined;
 }

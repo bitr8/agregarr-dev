@@ -65,7 +65,7 @@ export interface OverseerrMediaRequest {
     tvdbId?: number;
     imdbId?: string | null;
   };
-  seasons?: unknown[];
+  seasons?: { id?: number; seasonNumber: number; status: number }[];
   seasonCount?: number;
   createdAt: string;
   updatedAt: string;
@@ -404,8 +404,13 @@ class OverseerrAPI {
       | 'completed';
     sort?: 'added' | 'modified';
   }): Promise<{
+    pageInfo: {
+      pages: number;
+      pageSize: number;
+      results: number;
+      page: number;
+    };
     results: OverseerrMediaRequest[];
-    total: number;
   }> {
     const response = await this.axios.get('/request', { params });
     return response.data;

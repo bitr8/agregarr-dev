@@ -77,6 +77,10 @@ export const NUMERIC_FIELDS: ReadonlySet<string> = new Set([
   'showDolbyVisionProfile',
   'showAudioChannels',
   'showBitDepth',
+  'seerrPendingSeasonCount',
+  'seerrApprovedSeasonCount',
+  'seerr4kPendingSeasonCount',
+  'seerr4kApprovedSeasonCount',
 ]);
 
 export const BOOLEAN_FIELDS: ReadonlySet<string> = new Set([
@@ -98,6 +102,8 @@ export const BOOLEAN_FIELDS: ReadonlySet<string> = new Set([
   'nextSeasonDownloaded',
   'showHdr',
   'showDolbyVision',
+  'seerrRequested',
+  'seerr4kRequested',
 ]);
 
 export const LIST_FIELDS: ReadonlySet<string> = new Set([
@@ -111,4 +117,6 @@ export const LIST_FIELDS: ReadonlySet<string> = new Set([
   'plexLabels',
   'originCountries',
   'productionCountries',
+  'seerrRequestedSeasons',
+  'seerr4kRequestedSeasons',
 ]);

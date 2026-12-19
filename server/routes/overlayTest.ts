@@ -44,8 +44,18 @@ import {
   usesSonarrNextEpisode,
   usesSonarrPremiere,
 } from '@server/lib/overlays/releaseDateFetchPolicy';
+import {
+  getSeerrRequests,
+  indexSeerrRequests,
+  readsSeerrFields,
+  seerrFieldsForItem,
+  type SeerrRequestIndex,
+} from '@server/lib/overlays/seerrRequests';
 import { sonarrChildScope } from '@server/lib/overlays/sonarrEpisodeSummary';
-import { usesTmdbRatingFields } from '@server/lib/overlays/tmdbRatingPolicy';
+import {
+  extractTmdbId,
+  usesTmdbRatingFields,
+} from '@server/lib/overlays/tmdbRatingPolicy';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAirDateUpcoming } from '@server/utils/dateHelpers';
@@ -271,12 +281,14 @@ overlayTestRouter.post('/', async (req, res) => {
 
     let fallbackContext: Partial<OverlayRenderContext> = {};
     let parentShowGuids: { id?: string }[] | undefined;
+    let showTmdbId: number | undefined;
     if (specificItem.contextFallbackRatingKey) {
       try {
         const fallbackMetadata = await plexApi.getMetadata(
           specificItem.contextFallbackRatingKey
         );
         parentShowGuids = fallbackMetadata.Guid ?? [];
+        showTmdbId = extractTmdbId(fallbackMetadata.Guid);
         const fallbackResult = await buildRenderContext(
           fallbackMetadata as unknown as PlexLibraryItem,
           'show',
@@ -330,6 +342,31 @@ overlayTestRouter.post('/', async (req, res) => {
       };
     }
 
+    let seerrIndex: SeerrRequestIndex | undefined;
+    if (readsSeerrFields(requiredContextFields)) {
+      const listed = await getSeerrRequests();
+      if (listed.status === 'ok') {
+        seerrIndex = indexSeerrRequests(listed.requests);
+      } else if (listed.status === 'unreachable') {
+        logger.warn(
+          'Seerr unreachable during overlay test - proceeding anyway',
+          {
+            label: 'OverlayTest',
+            hint: listed.hint,
+          }
+        );
+      }
+    }
+    if (seerrIndex && (target === 'season' || target === 'episode')) {
+      contextOverrides = {
+        ...contextOverrides,
+        ...seerrFieldsForItem(seerrIndex, showTmdbId, {
+          mediaType: 'tv',
+          seasonNumber: contextOverrides.seasonNumber,
+        }),
+      };
+    }
+
     // Build the selected item's context using the same target-aware metadata
     // and parent fallback policy as a real sync.
     const contextResult = await buildRenderContext(
@@ -341,7 +378,8 @@ overlayTestRouter.post('/', async (req, res) => {
       requiredContextFields,
       // Same derivation as a real library run, so a test never shows a
       // season-derived countdown the library itself would withhold.
-      seasonFallbackFor(config)
+      seasonFallbackFor(config),
+      seerrIndex
     );
 
     // For test endpoint, log warning but continue even if APIs failed

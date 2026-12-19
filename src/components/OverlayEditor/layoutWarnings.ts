@@ -254,6 +254,10 @@ const SCALAR_STRING_FIELDS = new Set([
   'showResolution',
   'showVideoCodec',
   'showAudioCodec',
+  'seerrRequestStatus',
+  'seerrMediaStatus',
+  'seerr4kRequestStatus',
+  'seerr4kMediaStatus',
 ]);
 
 const rulesContradict = (a: ConditionRule, b: ConditionRule): boolean => {

@@ -354,6 +354,20 @@ export interface OverlayRenderContext {
   // Maintainerr integration
   daysUntilAction?: number; // Days until Maintainerr takes action (negative = overdue)
 
+  // Seerr request status ('seerr4k*' is the same for 4K requests); absent = unknown
+  seerrRequested?: boolean;
+  seerrRequestStatus?: string; // pending | approved | declined | failed | completed | none
+  seerrRequestedSeasons?: number[];
+  seerrPendingSeasonCount?: number;
+  seerrApprovedSeasonCount?: number;
+  seerrMediaStatus?: string; // unknown | pending | processing | partially_available | available | deleted
+  seerr4kRequested?: boolean;
+  seerr4kRequestStatus?: string;
+  seerr4kRequestedSeasons?: number[];
+  seerr4kPendingSeasonCount?: number;
+  seerr4kApprovedSeasonCount?: number;
+  seerr4kMediaStatus?: string;
+
   // Collection membership (populated at runtime from Plex collection contents)
   collection?: string[]; // Array of collection IDs this item belongs to
 
@@ -405,7 +419,14 @@ export interface OverlayRenderContext {
   status?: string;
 
   // Allow additional fields
-  [key: string]: string | number | boolean | Date | string[] | undefined;
+  [key: string]:
+    | string
+    | number
+    | boolean
+    | Date
+    | string[]
+    | number[]
+    | undefined;
 }
 
 /**
@@ -904,6 +925,68 @@ export const AVAILABLE_VARIABLES = {
       field: 'daysSinceLastEpisodeAdded',
       label: 'Days Since Last Episode Added',
       example: '3',
+    },
+  ],
+  seerr: [
+    {
+      field: 'seerrRequested',
+      label: 'Seerr Requested',
+      example: 'true',
+    },
+    {
+      field: 'seerrRequestStatus',
+      label: 'Seerr Request Status',
+      example: 'approved',
+    },
+    {
+      field: 'seerrRequestedSeasons',
+      label: 'Seerr Requested Seasons (TV)',
+      example: '1, 2',
+    },
+    {
+      field: 'seerrPendingSeasonCount',
+      label: 'Seerr Pending Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerrApprovedSeasonCount',
+      label: 'Seerr Approved Season Count (TV)',
+      example: '1',
+    },
+    {
+      field: 'seerrMediaStatus',
+      label: 'Seerr Media Status',
+      example: 'processing',
+    },
+    {
+      field: 'seerr4kRequested',
+      label: 'Seerr 4K Requested',
+      example: 'false',
+    },
+    {
+      field: 'seerr4kRequestStatus',
+      label: 'Seerr 4K Request Status',
+      example: 'none',
+    },
+    {
+      field: 'seerr4kRequestedSeasons',
+      label: 'Seerr 4K Requested Seasons (TV)',
+      example: '',
+    },
+    {
+      field: 'seerr4kPendingSeasonCount',
+      label: 'Seerr 4K Pending Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerr4kApprovedSeasonCount',
+      label: 'Seerr 4K Approved Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerr4kMediaStatus',
+      label: 'Seerr 4K Media Status',
+      example: 'unknown',
     },
   ],
   'show-raw': [
@@ -1426,6 +1509,68 @@ export const CONDITION_FIELD_CATEGORIES = {
     },
     { field: 'showBitDepth', label: 'Show Bit Depth (Raw)', example: '8' },
   ],
+  Seerr: [
+    {
+      field: 'seerrRequested',
+      label: 'Seerr Requested',
+      example: 'true',
+    },
+    {
+      field: 'seerrRequestStatus',
+      label: 'Seerr Request Status',
+      example: 'approved',
+    },
+    {
+      field: 'seerrRequestedSeasons',
+      label: 'Seerr Requested Seasons (TV)',
+      example: '1, 2',
+    },
+    {
+      field: 'seerrPendingSeasonCount',
+      label: 'Seerr Pending Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerrApprovedSeasonCount',
+      label: 'Seerr Approved Season Count (TV)',
+      example: '1',
+    },
+    {
+      field: 'seerrMediaStatus',
+      label: 'Seerr Media Status',
+      example: 'processing',
+    },
+    {
+      field: 'seerr4kRequested',
+      label: 'Seerr 4K Requested',
+      example: 'false',
+    },
+    {
+      field: 'seerr4kRequestStatus',
+      label: 'Seerr 4K Request Status',
+      example: 'none',
+    },
+    {
+      field: 'seerr4kRequestedSeasons',
+      label: 'Seerr 4K Requested Seasons (TV)',
+      example: '',
+    },
+    {
+      field: 'seerr4kPendingSeasonCount',
+      label: 'Seerr 4K Pending Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerr4kApprovedSeasonCount',
+      label: 'Seerr 4K Approved Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerr4kMediaStatus',
+      label: 'Seerr 4K Media Status',
+      example: 'unknown',
+    },
+  ],
 };
 
 /**
@@ -1446,6 +1591,8 @@ export function getTemplateTypeFromConditionField(field: string): string {
         case 'Collections':
           return 'status';
         case 'Status':
+          return 'status';
+        case 'Seerr':
           return 'status';
         case 'Episode Media':
           return 'technical';
@@ -1556,6 +1703,18 @@ export const SAMPLE_PREVIEW_CONTEXTS: {
     inRadarr: true,
     downloaded: false,
     daysUntilAction: 5,
+    seerrRequested: true,
+    seerrRequestStatus: 'approved',
+    seerrRequestedSeasons: [1, 2],
+    seerrPendingSeasonCount: 0,
+    seerrApprovedSeasonCount: 1,
+    seerrMediaStatus: 'processing',
+    seerr4kRequested: false,
+    seerr4kRequestStatus: 'none',
+    seerr4kRequestedSeasons: [],
+    seerr4kPendingSeasonCount: 0,
+    seerr4kApprovedSeasonCount: 0,
+    seerr4kMediaStatus: 'unknown',
     streamingProvider: 'Netflix',
     streamingProviderId: 8,
     edition: 'Extended Cut',
@@ -1675,6 +1834,18 @@ export const SAMPLE_PREVIEW_CONTEXTS: {
     downloaded: true,
     missingEpisodeCount: 0,
     daysUntilAction: 12,
+    seerrRequested: true,
+    seerrRequestStatus: 'approved',
+    seerrRequestedSeasons: [1, 2],
+    seerrPendingSeasonCount: 0,
+    seerrApprovedSeasonCount: 1,
+    seerrMediaStatus: 'processing',
+    seerr4kRequested: true,
+    seerr4kRequestStatus: 'approved',
+    seerr4kRequestedSeasons: [1],
+    seerr4kPendingSeasonCount: 0,
+    seerr4kApprovedSeasonCount: 1,
+    seerr4kMediaStatus: 'processing',
     streamingProvider: 'Disney Plus',
     streamingProviderId: 337,
     plexLabels: ['Kids'],

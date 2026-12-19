@@ -35,6 +35,8 @@ import {
   movieReleaseInfoFromTmdb,
   seriesPremiereAirDate,
 } from './releaseDateContext';
+import type { SeerrRequestIndex } from './seerrRequests';
+import { seerrFieldsForItem } from './seerrRequests';
 import {
   mergeSonarrEpisodes,
   summariseSonarrEpisodeLists,
@@ -362,7 +364,8 @@ export async function buildRenderContext(
   maintainerrCollections?: MaintainerrCollection[],
   preloadedImdbRatings?: Map<string, number | null>,
   requiredContextFields?: Set<string>,
-  seasonFallback: SeasonFallback = NO_SEASON_FALLBACK
+  seasonFallback: SeasonFallback = NO_SEASON_FALLBACK,
+  seerrIndex?: SeerrRequestIndex
 ): Promise<BuildRenderContextResult> {
   // Track if critical APIs failed (IMDb rating is critical for rating overlays)
   let criticalApiFailed = false;
@@ -1248,6 +1251,14 @@ export async function buildRenderContext(
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  // Season and episode artwork gets its fields from the caller, keyed by the show's TMDB id
+  if (seerrIndex && (item.type === 'movie' || item.type === 'show')) {
+    const seerr = seerrFieldsForItem(seerrIndex, tmdbId, {
+      mediaType: item.type === 'movie' ? 'movie' : 'tv',
+    });
+    if (seerr) Object.assign(context, seerr);
   }
 
   return { context, criticalApiFailed };

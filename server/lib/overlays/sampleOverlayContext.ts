@@ -105,6 +105,20 @@ const BASE_CONTEXT: Partial<OverlayRenderContext> = {
   // Maintainerr integration
   daysUntilAction: 5,
 
+  // Seerr request status
+  seerrRequested: true,
+  seerrRequestStatus: 'approved',
+  seerrRequestedSeasons: [1, 2],
+  seerrPendingSeasonCount: 0,
+  seerrApprovedSeasonCount: 1,
+  seerrMediaStatus: 'processing',
+  seerr4kRequested: false,
+  seerr4kRequestStatus: 'none',
+  seerr4kRequestedSeasons: [],
+  seerr4kPendingSeasonCount: 0,
+  seerr4kApprovedSeasonCount: 0,
+  seerr4kMediaStatus: 'unknown',
+
   // Streaming provider
   streamingProvider: 'Netflix',
   streamingProviderId: 8,
@@ -189,6 +203,13 @@ export function createSampleOverlayContext(
 
   if (mediaType === 'show') {
     Object.assign(context, EPISODE_AGGREGATION_FIELDS);
+    Object.assign(context, {
+      seerr4kRequested: true,
+      seerr4kRequestStatus: 'approved',
+      seerr4kRequestedSeasons: [1],
+      seerr4kApprovedSeasonCount: 1,
+      seerr4kMediaStatus: 'processing',
+    });
     // Computed per call (not in the static object above) so the preview's
     // "3 days ago" stays true to "now" rather than drifting with server uptime.
     context.lastEpisodeAddedDate = new Date(Date.now() - 3 * 86400000);

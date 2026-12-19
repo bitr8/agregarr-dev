@@ -58,6 +58,7 @@ vi.mock('@server/lib/overlays/OverlayLibraryService', () => ({
   overlayLibraryService: {
     applyOverlaysToCollectionItems: applyOverlays,
     maintainerrForJob: () => vi.fn(),
+    seerrForJob: () => vi.fn(),
   },
 }));
 
