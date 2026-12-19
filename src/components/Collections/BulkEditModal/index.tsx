@@ -25,6 +25,7 @@ import type React from 'react';
 import { useMemo, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
+import { collectionSortTitleResetBody } from './resetSortTitleBody';
 import type { ColumnFit } from './useColumnWidths';
 import { useColumnWidths } from './useColumnWidths';
 
@@ -936,13 +937,10 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
       if (!config) continue;
       try {
         if (collection.type === 'collection') {
-          await axios.put(`/api/v1/collections/${config.id}/settings`, {
-            ...withoutLibrarySelection(config),
-            isActive: undefined,
-            missing: undefined,
-            sortTitleOverride: '',
-            groupSortTitleOptIn: false,
-          });
+          await axios.put(
+            `/api/v1/collections/${config.id}/settings`,
+            collectionSortTitleResetBody(config as CollectionFormConfig)
+          );
         } else {
           await axios.put(`/api/v1/preexisting/${config.id}/settings`, {
             ...config,
