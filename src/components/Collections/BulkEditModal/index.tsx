@@ -26,7 +26,10 @@ import { useMemo, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
 import { refreshBeforeUnlock } from './refreshBeforeUnlock';
-import { collectionSortTitleResetBody } from './resetSortTitleBody';
+import {
+  collectionSortTitleResetBody,
+  preExistingSortTitleResetBody,
+} from './resetSortTitleBody';
 import type { ColumnFit } from './useColumnWidths';
 import { useColumnWidths } from './useColumnWidths';
 
@@ -870,7 +873,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
     }
 
     if (rotationChanged) {
-      await revalidateRotation();
+      await revalidateRotation().catch(() => undefined);
     }
 
     if (successCount === 0) {
@@ -943,13 +946,11 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
             collectionSortTitleResetBody(config as CollectionFormConfig)
           );
         } else {
-          await axios.put(`/api/v1/preexisting/${config.id}/settings`, {
-            ...config,
-            isActive: undefined,
-            collectionType: undefined,
-            missing: undefined,
-            resetSortTitle: true,
-          });
+          const body = preExistingSortTitleResetBody(
+            config as PreExistingCollectionConfig
+          );
+          if (!body) continue;
+          await axios.put(`/api/v1/preexisting/${config.id}/settings`, body);
         }
         resetCount++;
       } catch (error) {

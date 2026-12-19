@@ -1,6 +1,12 @@
-import type { CollectionFormConfig } from '@app/types/collections';
+import type {
+  CollectionFormConfig,
+  PreExistingCollectionConfig,
+} from '@app/types/collections';
 import { describe, expect, it } from 'vitest';
-import { collectionSortTitleResetBody } from './resetSortTitleBody';
+import {
+  collectionSortTitleResetBody,
+  preExistingSortTitleResetBody,
+} from './resetSortTitleBody';
 
 describe('collectionSortTitleResetBody', () => {
   const config = {
@@ -26,5 +32,38 @@ describe('collectionSortTitleResetBody', () => {
     expect(body.libraryId).toBe('1');
     expect(body.sortTitleOverride).toBe('');
     expect(body.groupSortTitleOptIn).toBe(false);
+  });
+});
+
+describe('preExistingSortTitleResetBody', () => {
+  const row = {
+    id: 'p1',
+    name: 'Pre',
+    libraryId: '1',
+    collectionRatingKey: '123',
+    excludeFromOrdering: false,
+  } as unknown as PreExistingCollectionConfig;
+
+  it('skips a row that became excluded', () => {
+    expect(
+      preExistingSortTitleResetBody({ ...row, excludeFromOrdering: true })
+    ).toBeUndefined();
+  });
+
+  it('skips a row without a Plex key', () => {
+    expect(
+      preExistingSortTitleResetBody({ ...row, collectionRatingKey: '' })
+    ).toBeUndefined();
+  });
+
+  it('omits the exclusion flag and keeps identity', () => {
+    const body = preExistingSortTitleResetBody(row);
+    expect(body).toBeDefined();
+    expect(body?.resetSortTitle).toBe(true);
+    expect(body?.excludeFromOrdering).toBeUndefined();
+    expect(body?.id).toBe('p1');
+    expect(body?.collectionRatingKey).toBe('123');
+    expect(body?.name).toBe('Pre');
+    expect(body?.libraryId).toBe('1');
   });
 });
