@@ -1163,13 +1163,16 @@ settingsRoutes.get('/plex/users', isAuthenticated(), async (req, res, next) => {
       where: { id: 1 },
     });
     const plexApi = new PlexTvAPI(admin.plexToken ?? '');
-    const plexUsers = (await plexApi.getUsers()).MediaContainer.User.map(
+    const allPlexUsers = (await plexApi.getUsers()).MediaContainer.User.map(
       (user) => user.$
-    ).filter((user) => user.email);
+    );
+    const plexUsers = allPlexUsers.filter((user) => user.email);
 
     if (returnAll) {
-      const allUsers: ((typeof plexUsers)[number] & { owner?: boolean })[] =
-        sortBy(plexUsers, 'username');
+      const allUsers: ((typeof allPlexUsers)[number] & { owner?: boolean })[] =
+        sortBy(allPlexUsers, (user) =>
+          (user.username || user.title || '').toLowerCase()
+        );
       if (admin.plexId) {
         allUsers.unshift({
           id: String(admin.plexId),

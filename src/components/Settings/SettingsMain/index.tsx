@@ -100,7 +100,13 @@ const SettingsMain = () => {
   >('/api/v1/settings/main');
   const { data: countriesData } = useSWR<TmdbCountry[]>('/api/v1/countries');
   const { data: plexUsers, error: plexUsersError } = useSWR<
-    { id: string; title: string; username: string; owner?: boolean }[]
+    {
+      id: string;
+      title: string;
+      username: string;
+      email?: string;
+      owner?: boolean;
+    }[]
   >('/api/v1/settings/plex/users?all=true');
 
   const MainSettingsSchema = Yup.object().shape({
@@ -479,14 +485,15 @@ const SettingsMain = () => {
                       </span>
                     ) : !plexUsers ? (
                       <LoadingSpinner />
-                    ) : plexUsers.filter((u) => !u.owner).length === 0 ? (
+                    ) : plexUsers.filter((u) => !u.owner && u.email).length ===
+                      0 ? (
                       <span>
                         {intl.formatMessage(messages.allowedPlexUsersNone)}
                       </span>
                     ) : (
                       <div className="flex flex-col space-y-2">
                         {plexUsers
-                          .filter((u) => !u.owner)
+                          .filter((u) => !u.owner && u.email)
                           .map((u) => {
                             const id = Number(u.id);
                             const checked =
