@@ -1183,19 +1183,13 @@ collectionsRoutes.delete(
       const missingCollections = (settings.plex.collectionConfigs || []).filter(
         (config) => config.missing === true
       );
-      const filteredCollections = (
-        settings.plex.collectionConfigs || []
-      ).filter((config) => {
-        const shouldRemove = config.missing === true;
-        if (shouldRemove) {
-          cleanupCount++;
-          logger.info(`Cleaning up missing collection: ${config.name}`, {
-            label: 'Collections API - Cleanup',
-            configId: config.id,
-            ratingKey: config.collectionRatingKey,
-          });
-        }
-        return !shouldRemove;
+      missingCollections.forEach((config) => {
+        cleanupCount++;
+        logger.info(`Cleaning up missing collection: ${config.name}`, {
+          label: 'Collections API - Cleanup',
+          configId: config.id,
+          ratingKey: config.collectionRatingKey,
+        });
       });
 
       // Delete missing collections from Plex hubs
@@ -1233,17 +1227,16 @@ collectionsRoutes.delete(
       }
 
       // Remove missing hubs
-      const filteredHubs = (settings.plex.hubConfigs || []).filter((config) => {
-        const shouldRemove = config.missing === true;
-        if (shouldRemove) {
-          cleanupCount++;
-          logger.info(`Cleaning up missing hub: ${config.name}`, {
-            label: 'Collections API - Cleanup',
-            configId: config.id,
-            hubIdentifier: config.hubIdentifier,
-          });
-        }
-        return !shouldRemove;
+      const missingHubs = (settings.plex.hubConfigs || []).filter(
+        (config) => config.missing === true
+      );
+      missingHubs.forEach((config) => {
+        cleanupCount++;
+        logger.info(`Cleaning up missing hub: ${config.name}`, {
+          label: 'Collections API - Cleanup',
+          configId: config.id,
+          hubIdentifier: config.hubIdentifier,
+        });
       });
 
       // Remove missing pre-existing collections and delete from hubs
@@ -1251,22 +1244,16 @@ collectionsRoutes.delete(
         settings.plex.preExistingCollectionConfigs || []
       ).filter((config) => config.missing === true);
 
-      const filteredPreExisting = (
-        settings.plex.preExistingCollectionConfigs || []
-      ).filter((config) => {
-        const shouldRemove = config.missing === true;
-        if (shouldRemove) {
-          cleanupCount++;
-          logger.info(
-            `Cleaning up missing pre-existing collection: ${config.name}`,
-            {
-              label: 'Collections API - Cleanup',
-              configId: config.id,
-              ratingKey: config.collectionRatingKey,
-            }
-          );
-        }
-        return !shouldRemove;
+      missingPreExisting.forEach((config) => {
+        cleanupCount++;
+        logger.info(
+          `Cleaning up missing pre-existing collection: ${config.name}`,
+          {
+            label: 'Collections API - Cleanup',
+            configId: config.id,
+            ratingKey: config.collectionRatingKey,
+          }
+        );
       });
 
       // Delete missing pre-existing collections from Plex hubs
@@ -1305,9 +1292,28 @@ collectionsRoutes.delete(
       }
 
       // Update settings with filtered configs
-      settings.plex.collectionConfigs = filteredCollections;
-      settings.plex.hubConfigs = filteredHubs;
-      settings.plex.preExistingCollectionConfigs = filteredPreExisting;
+      const removedCollections = new Set(missingCollections.map((c) => c.id));
+      const removedPreExisting = new Set(missingPreExisting.map((c) => c.id));
+      const removedHubs = new Set(missingHubs.map((c) => c.id));
+      const fresh = getSettings();
+      const sizeBefore =
+        (fresh.plex.collectionConfigs || []).length +
+        (fresh.plex.hubConfigs || []).length +
+        (fresh.plex.preExistingCollectionConfigs || []).length;
+      fresh.plex.collectionConfigs = (
+        fresh.plex.collectionConfigs || []
+      ).filter((c) => !(c.missing === true && removedCollections.has(c.id)));
+      fresh.plex.hubConfigs = (fresh.plex.hubConfigs || []).filter(
+        (c) => !(c.missing === true && removedHubs.has(c.id))
+      );
+      fresh.plex.preExistingCollectionConfigs = (
+        fresh.plex.preExistingCollectionConfigs || []
+      ).filter((c) => !(c.missing === true && removedPreExisting.has(c.id)));
+      cleanupCount =
+        sizeBefore -
+        fresh.plex.collectionConfigs.length -
+        fresh.plex.hubConfigs.length -
+        fresh.plex.preExistingCollectionConfigs.length;
       settings.save();
       await reconcileScheduler();
 
