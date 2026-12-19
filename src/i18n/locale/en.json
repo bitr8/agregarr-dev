@@ -1163,6 +1163,7 @@
   "components.PosterEditor.pixelsAutoLabel": "px - Auto",
   "components.PosterEditor.pixelsUnit": "px",
   "components.PosterEditor.posterName": "Poster Name",
+  "components.PosterEditor.previewPostersFailed": "Failed to load preview posters",
   "components.PosterEditor.previewValue": "Preview Value",
   "components.PosterEditor.primary": "Primary",
   "components.PosterEditor.primaryColor": "Primary Color",
