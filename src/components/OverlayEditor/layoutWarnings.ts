@@ -255,6 +255,13 @@ const SCALAR_STRING_FIELDS = new Set([
 
 const rulesContradict = (a: ConditionRule, b: ConditionRule): boolean => {
   if (a.field !== b.field) return false;
+  if (
+    a.operator === 'eq' &&
+    b.operator === 'eq' &&
+    typeof a.value === 'boolean' &&
+    typeof b.value === 'boolean'
+  )
+    return a.value !== b.value;
   const ra = toRange(a);
   const rb = toRange(b);
   if (ra && rb) return !LIST_FIELDS.has(a.field) && rangesDisjoint(ra, rb);
@@ -269,35 +276,61 @@ const rulesContradict = (a: ConditionRule, b: ConditionRule): boolean => {
   const eqVsNeq = (eq: ConditionRule, neq: ConditionRule) =>
     isEqLike(eq) &&
     neq.operator === 'neq' &&
-    asList(eq).every((v) => looseEqual(v, neq.value));
+    !(eq.operator === 'eq' && Array.isArray(eq.value)) &&
+    asList(eq).length > 0 &&
+    asList(eq).every((v) =>
+      eq.operator === 'in'
+        ? typeof v === 'string' &&
+          typeof neq.value === 'string' &&
+          Number.isNaN(Number(v)) &&
+          !/^[+-]?(nan|infinity)$/i.test(v.trim()) &&
+          looseEqual(v, neq.value)
+        : typeof v === typeof neq.value &&
+          (typeof v === 'string' ? looseEqual(v, neq.value) : v === neq.value)
+    );
   return eqVsNeq(a, b) || eqVsNeq(b, a);
 };
 
-const conjunctionRules = (
+type Clause = ConditionRule[];
+
+const MAX_CLAUSES = 64;
+
+const crossClauses = (left: Clause[], right: Clause[]): Clause[] =>
+  left.flatMap((l) => right.map((r) => [...l, ...r]));
+
+const conditionClauses = (
   condition: ApplicationCondition | undefined
-): ConditionRule[] | null => {
+): Clause[] | null => {
   if (!condition || condition.sections.length === 0) return null;
-  const rules: ConditionRule[] = [];
-  for (let si = 0; si < condition.sections.length; si++) {
-    const section = condition.sections[si];
-    if (si > 0 && section.sectionOperator !== 'and') return null;
-    for (let ri = 0; ri < section.rules.length; ri++) {
-      const rule = section.rules[ri];
-      if (ri > 0 && rule.ruleOperator === 'or') return null;
-      rules.push(rule);
-    }
+  let acc: Clause[] | null = null;
+  for (const section of condition.sections) {
+    let sectionClauses: Clause[] = [[]];
+    (section.rules ?? []).forEach((rule, ri) => {
+      if (ri === 0) sectionClauses = [[rule]];
+      else if (rule.ruleOperator === 'or') sectionClauses.push([rule]);
+      else sectionClauses = sectionClauses.map((c) => [...c, rule]);
+    });
+    if (acc === null) acc = sectionClauses;
+    else if (section.sectionOperator === 'and')
+      acc = crossClauses(acc, sectionClauses);
+    else acc = [...acc, ...sectionClauses];
+    if (acc.length > MAX_CLAUSES || sectionClauses.length > MAX_CLAUSES)
+      return null;
   }
-  return rules;
+  return acc;
 };
+
+const clausesContradict = (a: Clause, b: Clause): boolean =>
+  a.some((x) => b.some((y) => rulesContradict(x, y)));
 
 export const conditionsMutuallyExclusive = (
   a: ApplicationCondition | undefined,
   b: ApplicationCondition | undefined
 ): boolean => {
-  const ra = conjunctionRules(a);
-  const rb = conjunctionRules(b);
-  if (!ra || !rb) return false;
-  return ra.some((x) => rb.some((y) => rulesContradict(x, y)));
+  const ca = conditionClauses(a);
+  const cb = conditionClauses(b);
+  if (!ca || !cb) return false;
+  return ca.every((x) => cb.every((y) => clausesContradict(x, y)));
 };
 
 interface TextItem {
