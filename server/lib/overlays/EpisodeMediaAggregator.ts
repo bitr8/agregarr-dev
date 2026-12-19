@@ -3,19 +3,11 @@ import type {
   AggregatedMediaInfo,
   EpisodeMediaInfo,
 } from './episodeMediaTypes';
-import { resolutionBucket, UNKNOWN_RESOLUTION } from './episodeResolution';
-
-const RESOLUTION_RANK: Record<string, number> = {
-  '4k': 4,
-  '1080': 3,
-  '720': 2,
-  '480': 1,
-  sd: 0,
-};
-
-function resolutionRank(res: string): number {
-  return RESOLUTION_RANK[res.toLowerCase()] ?? 0;
-}
+import {
+  bestVersionRank,
+  resolutionBucket,
+  UNKNOWN_RESOLUTION,
+} from './episodeResolution';
 
 // Higher is better; a tie goes to the better format, not episode order.
 function audioProfileRank(token: string): number {
@@ -317,7 +309,7 @@ export class EpisodeMediaAggregator {
           episodes.map((ep) =>
             ep.resolution === UNKNOWN_RESOLUTION ? 'sd' : ep.resolution
           ),
-          resolutionRank
+          (r) => (r.toLowerCase() === 'sd' ? 0.5 : bestVersionRank(r))
         ) || 'sd',
       hdr: booleanMajority(episodes.map((ep) => ep.hdr)),
       dolbyVision: booleanMajority(episodes.map((ep) => ep.dolbyVision)),
