@@ -131,6 +131,20 @@ export interface OverlayRenderContext {
   daysUntilNextUndownloadedEpisode?: number;
   nextUndownloadedSeasonNumber?: number;
   nextUndownloadedEpisodeNumber?: number;
+  episodeAirDate?: string;
+  daysSinceEpisodeAired?: number;
+  episodeFinaleType?: string;
+  seasonReleaseStatus?: string;
+  seasonCompletedDate?: string;
+  daysSinceSeasonCompleted?: number;
+  releasedEpisodeCount?: number;
+  localReleasedEpisodeCount?: number;
+  missingReleasedEpisodeCount?: number;
+  seasonLocalStatus?: string;
+  releasedSeasonCount?: number;
+  completeSeasonCount?: number;
+  missingReleasedSeasonCount?: number;
+  partialReleasedSeasonCount?: number;
 
   totalSeasons?: number;
   seasonsAvailable?: number;

@@ -44,6 +44,7 @@ import {
   usesSonarrNextEpisode,
   usesSonarrPremiere,
 } from '@server/lib/overlays/releaseDateFetchPolicy';
+import { sonarrChildScope } from '@server/lib/overlays/sonarrEpisodeSummary';
 import { usesTmdbRatingFields } from '@server/lib/overlays/tmdbRatingPolicy';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -269,11 +270,13 @@ overlayTestRouter.post('/', async (req, res) => {
     );
 
     let fallbackContext: Partial<OverlayRenderContext> = {};
+    let parentShowGuids: { id?: string }[] | undefined;
     if (specificItem.contextFallbackRatingKey) {
       try {
         const fallbackMetadata = await plexApi.getMetadata(
           specificItem.contextFallbackRatingKey
         );
+        parentShowGuids = fallbackMetadata.Guid ?? [];
         const fallbackResult = await buildRenderContext(
           fallbackMetadata as unknown as PlexLibraryItem,
           'show',
@@ -392,7 +395,34 @@ overlayTestRouter.post('/', async (req, res) => {
     }
 
     const episodeFetch = { failed: false };
-    const sonarrEpisodeContext: Partial<OverlayRenderContext> =
+    const childScope = sonarrChildScope(
+      item,
+      parentShowGuids ?? [],
+      contextOverrides
+    );
+    let sonarrEpisodeContext: Partial<OverlayRenderContext> = {};
+    if (childScope) {
+      if (needsSonarrEpisodeList(requiredContextFields, false)) {
+        if (!parentShowGuids) {
+          logger.warn(
+            'Parent show metadata unavailable during overlay test - proceeding anyway',
+            {
+              label: 'OverlayTest',
+              itemTitle: item.title,
+              ratingKey: item.ratingKey,
+            }
+          );
+        }
+        sonarrEpisodeContext = await fetchSonarrEpisodeContext(
+          childScope.tmdbId,
+          childScope.tvdbId,
+          sonarrCache,
+          episodeFetch,
+          undefined,
+          childScope.scope
+        );
+      }
+    } else if (
       tmdbId &&
       actualMediaType === 'show' &&
       needsSonarrEpisodeList(
@@ -400,14 +430,15 @@ overlayTestRouter.post('/', async (req, res) => {
         !!releaseDateInfo?.nextEpisodeAirDate &&
           isAirDateUpcoming(releaseDateInfo.nextEpisodeAirDate)
       )
-        ? await fetchSonarrEpisodeContext(
-            tmdbId,
-            releaseDateInfo?.tvdbId,
-            sonarrCache,
-            episodeFetch,
-            nextEpisodeTargets(releaseDateInfo)
-          )
-        : {};
+    ) {
+      sonarrEpisodeContext = await fetchSonarrEpisodeContext(
+        tmdbId,
+        releaseDateInfo?.tvdbId,
+        sonarrCache,
+        episodeFetch,
+        nextEpisodeTargets(releaseDateInfo)
+      );
+    }
     if (episodeFetch.failed) {
       // A real sync would skip this item and keep its poster.
       logger.warn(

@@ -227,6 +227,22 @@ export function createSampleOverlayContext(
     context.daysUntilNextUndownloadedEpisode = 7;
     context.nextUndownloadedSeasonNumber = 2;
     context.nextUndownloadedEpisodeNumber = 6;
+    context.episodeAirDate = new Date(Date.now() - 7 * 86400000).toISOString();
+    context.daysSinceEpisodeAired = 7;
+    context.episodeFinaleType = 'season';
+    context.seasonReleaseStatus = 'complete';
+    context.seasonCompletedDate = new Date(
+      Date.now() - 12 * 86400000
+    ).toISOString();
+    context.daysSinceSeasonCompleted = 12;
+    context.releasedEpisodeCount = 10;
+    context.localReleasedEpisodeCount = 7;
+    context.missingReleasedEpisodeCount = 3;
+    context.seasonLocalStatus = 'partial';
+    context.releasedSeasonCount = 4;
+    context.completeSeasonCount = 3;
+    context.missingReleasedSeasonCount = 1;
+    context.partialReleasedSeasonCount = 1;
     // Only movies get a theatrical+90 estimate, so deriveReleaseDateContext
     // leaves this undefined for shows. Previewing it as false would let a
     // condition match here and never match live.

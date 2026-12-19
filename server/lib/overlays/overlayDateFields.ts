@@ -8,6 +8,8 @@ export const OVERLAY_DATE_FIELDS: readonly string[] = [
   'lastAiredEpisodeDate',
   'nextFinaleDate',
   'lastFinaleDate',
+  'episodeAirDate',
+  'seasonCompletedDate',
   'lastPlayed',
   'dateAdded',
   'lastEpisodeAddedDate',

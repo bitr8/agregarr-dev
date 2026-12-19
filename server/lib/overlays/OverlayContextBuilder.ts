@@ -40,6 +40,7 @@ import {
   summariseSonarrEpisodeLists,
   type NextEpisodeTargets,
   type SonarrEpisodeRow,
+  type SonarrEpisodeScope,
   type SonarrEpisodeSummary,
 } from './sonarrEpisodeSummary';
 import { toTmdbRatingContext, usesTmdbRatingFields } from './tmdbRatingPolicy';
@@ -1847,16 +1848,17 @@ export function nextEpisodeTargets(
  * Untracked shows get nothing; a failed instance flags fetchStatus (fork#35).
  */
 export async function fetchSonarrEpisodeContext(
-  tmdbId: number,
+  tmdbId: number | undefined,
   tvdbId: number | undefined,
   sonarrCache?: Map<string, SonarrSeries[]>,
   fetchStatus?: { failed: boolean },
-  targets?: NextEpisodeTargets
+  targets?: NextEpisodeTargets,
+  scope?: SonarrEpisodeScope
 ): Promise<SonarrEpisodeSummary> {
   const instances = (getSettings().sonarr ?? []).filter((s) => s.hostname);
   if (instances.length === 0) return {};
   let resolvedTvdbId = tvdbId;
-  if (!resolvedTvdbId) {
+  if (!resolvedTvdbId && tmdbId) {
     try {
       const show = await new TheMovieDb().getTvShow({ tvId: tmdbId });
       resolvedTvdbId = show.external_ids?.tvdb_id;
@@ -1896,7 +1898,7 @@ export async function fetchSonarrEpisodeContext(
       return {};
     }
   }
-  return tracked ? summariseSonarrEpisodeLists(lists, targets) : {};
+  return tracked ? summariseSonarrEpisodeLists(lists, targets, scope) : {};
 }
 
 // Sonarr episodeCount = (monitored AND aired) OR hasFile, so this survives unmonitored deletes

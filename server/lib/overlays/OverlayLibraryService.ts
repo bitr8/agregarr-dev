@@ -116,6 +116,7 @@ import {
 } from './seasonCleanupPolicy';
 import { restoreSeasonBasePoster } from './seasonPosterRestore';
 import { calculateSeasonImdbRatings } from './seasonRatingPolicy';
+import { sonarrChildScope } from './sonarrEpisodeSummary';
 import {
   extractTmdbId,
   getTmdbEpisodeRatingContext,
@@ -3411,7 +3412,10 @@ class OverlayLibraryService {
                 collectionMembership,
                 !!config.enableEpisodeScanning &&
                   !!config.qualityMonitoredSeasonsOnly,
-                options.placeholderShowKeys
+                options.placeholderShowKeys,
+                batchMeta.has(contextFallbackRatingKey ?? '')
+                  ? batchMeta.get(contextFallbackRatingKey ?? '')?.Guid ?? []
+                  : undefined
               );
               if (result.skipped) {
                 reportOutcome(
@@ -3534,7 +3538,8 @@ class OverlayLibraryService {
     restoreTrackedBaseForEmptyTemplates = false,
     collectionMembership?: Map<string, string[]>,
     qualityMonitoredSeasonsOnly = false,
-    placeholderShowKeys?: ReadonlySet<string>
+    placeholderShowKeys?: ReadonlySet<string>,
+    parentShowGuids?: readonly { id?: string }[]
   ): Promise<OverlayApplyResult> {
     try {
       // CRITICAL: Derive actual media type from item.type, not library config
@@ -3730,23 +3735,59 @@ class OverlayLibraryService {
       }
 
       let sonarrEpisodeContext: Partial<OverlayRenderContext> = {};
+      const childScope = sonarrChildScope(
+        item,
+        parentShowGuids ?? [],
+        contextOverrides
+      );
+      const isShowItem = actualMediaType === 'show' && !!tmdbId;
+      const episodeListNeeded = isShowItem
+        ? needsSonarrEpisodeList(
+            gatingFields,
+            !!releaseDateInfo?.nextEpisodeAirDate &&
+              isAirDateUpcoming(releaseDateInfo.nextEpisodeAirDate)
+          )
+        : !!childScope &&
+          needsSonarrEpisodeList(await this.templateFields(templates), false);
+      const parentKey =
+        item.type === 'season'
+          ? item.parentRatingKey
+          : (item as { grandparentRatingKey?: string }).grandparentRatingKey;
       if (
-        tmdbId &&
-        actualMediaType === 'show' &&
-        needsSonarrEpisodeList(
-          gatingFields,
-          !!releaseDateInfo?.nextEpisodeAirDate &&
-            isAirDateUpcoming(releaseDateInfo.nextEpisodeAirDate)
-        )
+        episodeListNeeded &&
+        !isShowItem &&
+        parentKey &&
+        !parentShowGuids &&
+        (getSettings().sonarr ?? []).some((sonarr) => sonarr.hostname)
       ) {
-        const episodeFetch = { failed: false };
-        sonarrEpisodeContext = await fetchSonarrEpisodeContext(
-          tmdbId,
-          releaseDateInfo?.tvdbId,
-          this.sonarrSeriesCache,
-          episodeFetch,
-          nextEpisodeTargets(releaseDateInfo)
+        logger.info(
+          'Skipping overlay application - parent show metadata unavailable',
+          {
+            label: 'OverlayLibrary',
+            itemTitle: item.title,
+            ratingKey: item.ratingKey,
+          }
         );
+        return { skipped: true, transient: true };
+      }
+      if (episodeListNeeded) {
+        const episodeFetch = { failed: false };
+        sonarrEpisodeContext = !isShowItem
+          ? await fetchSonarrEpisodeContext(
+              childScope?.tmdbId,
+              childScope?.tvdbId,
+              this.sonarrSeriesCache,
+              episodeFetch,
+              undefined,
+              childScope?.scope
+            )
+          : await fetchSonarrEpisodeContext(
+              tmdbId,
+              releaseDateInfo?.tvdbId,
+              this.sonarrSeriesCache,
+              episodeFetch,
+              nextEpisodeTargets(releaseDateInfo)
+            );
         if (episodeFetch.failed) {
           logger.info(
             'Skipping overlay application - Sonarr episode list fetch failed',
@@ -4490,6 +4531,19 @@ class OverlayLibraryService {
         )
       : undefined;
 
+    const parentShows = needsSonarrEpisodeList(
+      seasonRequiredContextFields,
+      false
+    )
+      ? await plexApi.getMetadataBatch([
+          ...new Set(
+            activeSeasons
+              .map((season) => season.parentRatingKey)
+              .filter((key): key is string => !!key)
+          ),
+        ])
+      : undefined;
+
     this.updateProgress(libraryId, (p) => {
       p.totalItems += activeSeasons.length;
       p.targetProgress.season.totalItems += activeSeasons.length;
@@ -4603,7 +4657,12 @@ class OverlayLibraryService {
           true,
           undefined,
           false,
-          collectionMembership
+          collectionMembership,
+          false,
+          undefined,
+          meta.parentRatingKey && parentShows?.has(meta.parentRatingKey)
+            ? parentShows.get(meta.parentRatingKey)?.Guid ?? []
+            : undefined
         );
 
         this.updateProgress(libraryId, (p) => {
