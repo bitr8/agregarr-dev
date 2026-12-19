@@ -50,6 +50,7 @@ interface LibraryQueue {
   queue: QueuedCollectionSync[];
   currentCollection?: string;
   currentCollectionId?: string;
+  rerun?: Set<string>;
 }
 
 interface ApiWaitingItem {
@@ -311,7 +312,7 @@ export class IndividualCollectionScheduler {
    * The only immediate-sync entry point: used by routes after a save
    */
   public static syncNowOnce(collectionId: string): Promise<void> {
-    return this.queueCollectionSync(collectionId);
+    return this.queueCollectionSync(collectionId, true);
   }
 
   /**
@@ -482,7 +483,8 @@ export class IndividualCollectionScheduler {
    * Queue a collection for sync with collision detection and library-based queuing
    */
   private static async queueCollectionSync(
-    collectionId: string
+    collectionId: string,
+    rerunIfRunning = false
   ): Promise<void> {
     try {
       // Get collection configuration
@@ -530,6 +532,12 @@ export class IndividualCollectionScheduler {
         libraryQueue.queue.some((item) => item.collectionId === collectionId);
 
       if (alreadyQueued) {
+        if (
+          rerunIfRunning &&
+          libraryQueue.currentCollectionId === collectionId
+        ) {
+          (libraryQueue.rerun ??= new Set()).add(collectionId);
+        }
         logger.debug(
           `Collection already queued for sync: ${collectionConfig.name}`,
           {
@@ -632,11 +640,13 @@ export class IndividualCollectionScheduler {
               collectionId: nextSync.collectionId,
             }
           );
+          libraryQueue.rerun?.delete(nextSync.collectionId);
           libraryQueue.currentCollectionId = undefined;
           continue;
         }
 
         if (!collectionConfig.customSyncSchedule?.enabled) {
+          libraryQueue.rerun?.delete(nextSync.collectionId);
           libraryQueue.currentCollectionId = undefined;
           continue;
         }
@@ -654,6 +664,7 @@ export class IndividualCollectionScheduler {
         )?.customSyncSchedule?.enabled;
         if (!stillEnabled) {
           this.releaseApiAccess(apiType);
+          libraryQueue.rerun?.delete(nextSync.collectionId);
           libraryQueue.currentCollectionId = undefined;
           continue;
         }
@@ -670,6 +681,10 @@ export class IndividualCollectionScheduler {
 
         await this.executeCollectionSync(nextSync.collectionId, apiType);
         libraryQueue.currentCollectionId = undefined;
+
+        if (libraryQueue.rerun?.delete(nextSync.collectionId)) {
+          libraryQueue.queue.push({ ...nextSync, priority: Date.now() });
+        }
 
         // Brief pause between collections in the same library to prevent overwhelming Plex
         if (libraryQueue.queue.length > 0) {
@@ -978,6 +993,7 @@ export class IndividualCollectionScheduler {
       }
 
       queue.queue = [];
+      queue.rerun = undefined;
       queue.running = false;
       queue.currentCollection = undefined;
       queue.currentCollectionId = undefined;

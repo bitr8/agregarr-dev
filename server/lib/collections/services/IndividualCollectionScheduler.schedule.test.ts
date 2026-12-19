@@ -150,7 +150,7 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
     expect(S.getJobsStatus()[0].due).toEqual(L(2026, 12, 14, 9, 0));
   });
 
-  it('triple reconcile plus two syncNowOnce gives one sync and one job', async () => {
+  it('triple reconcile plus two syncNowOnce gives one job, one sync and one rerun', async () => {
     const created = reconcileSchedule(
       undefined,
       sched({ anchorAt: undefined }),
@@ -171,8 +171,9 @@ describe('IndividualCollectionScheduler (fake clock)', () => {
     expect(started).toEqual(['c1']);
     expect(S.getJobsStatus()).toHaveLength(1);
     (gate as NonNullable<typeof gate>).resolve();
+    await vi.advanceTimersByTimeAsync(2000);
     await Promise.all([first, second]);
-    expect(started).toEqual(['c1']);
+    expect(started).toEqual(['c1', 'c1']);
   });
 
   it('unchanged schedules keep their job across reconciles and restarts', () => {
