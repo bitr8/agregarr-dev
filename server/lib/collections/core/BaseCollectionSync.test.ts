@@ -1080,3 +1080,70 @@ describe('generateAutoPoster: null template resolves to the default', () => {
     expect(hashes[0]).not.toBe(hashes[1]);
   });
 });
+
+describe('generateAutoPoster: inactive template falls back to the default', () => {
+  const row = (id: number, columns: number) => ({
+    id,
+    templateData: JSON.stringify({ id, columns }),
+    getTemplateData: () => ({
+      elements: [{ type: 'content-grid', properties: { columns, rows: 2 } }],
+    }),
+  });
+  const rows = [row(1, 2), row(9, 3)];
+  const activeIds = new Set([1]);
+
+  const repo = {
+    findOne: async ({ where }: { where: Record<string, unknown> }) =>
+      rows.find(
+        (r) =>
+          (where.id === undefined || where.id === r.id) &&
+          (where.isDefault === undefined || r.id === 1) &&
+          (where.isActive !== true || activeIds.has(r.id))
+      ) ?? null,
+  };
+
+  const run = async (templateId: number | undefined) => {
+    const metadata = (
+      await import('@server/lib/metadata/MetadataTrackingService')
+    ).default as unknown as {
+      shouldRegeneratePoster: (rk: string, hash: string) => Promise<boolean>;
+    };
+    let hash = '';
+    const spy = vi
+      .spyOn(metadata, 'shouldRegeneratePoster')
+      .mockImplementation(async (_rk, h) => {
+        hash = h;
+        return true;
+      });
+    Object.assign(settings.plex, { libraries: [{ key: '4', type: 'movie' }] });
+    const { generatePoster } = await import('@server/lib/posterStorage');
+    vi.mocked(generatePoster).mockReset();
+    vi.mocked(generatePoster).mockRejectedValue(new Error('captured'));
+    vi.mocked(getRepository).mockReturnValue(repo as never);
+    await (
+      new TestSync() as unknown as {
+        generateAutoPoster: (...args: unknown[]) => Promise<void>;
+      }
+    ).generateAutoPoster(
+      'Neon Noir',
+      config({ autoPosterTemplate: templateId }),
+      '900',
+      { getCurrentPosterUrl: async () => undefined },
+      [{ ratingKey: '1', tmdbId: 1, title: 'T', type: 'movie' }]
+    );
+    spy.mockRestore();
+
+    return {
+      hash,
+      template: vi.mocked(generatePoster).mock.calls[0][0].autoPosterTemplate,
+    };
+  };
+
+  it('hashes and renders as the default template', async () => {
+    const inactive = await run(9);
+    const dflt = await run(undefined);
+
+    expect(inactive.hash).toBe(dflt.hash);
+    expect(inactive.template).toBe(1);
+  });
+});

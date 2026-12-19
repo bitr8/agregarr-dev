@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@server/lib/posterTemplates', () => ({
   applyTemplate: vi.fn().mockResolvedValue(Buffer.from('png')),
+  resolveActiveTemplateId: vi.fn(async (id: number | null | undefined) => id),
 }));
 
 vi.mock('@server/lib/iconManager', () => ({

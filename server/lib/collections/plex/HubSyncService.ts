@@ -616,15 +616,19 @@ export class HubSyncService {
             // Use the collection name from Plex
             const collectionName = preExistingConfig.name;
 
-            const defaultTemplate = preExistingConfig.autoPosterTemplate
+            const { resolveActiveTemplateId } = await import(
+              '@server/lib/posterTemplates'
+            );
+            const autoPosterTemplate = await resolveActiveTemplateId(
+              preExistingConfig.autoPosterTemplate
+            );
+            const defaultTemplate = autoPosterTemplate
               ? null
               : await (
                   await import('@server/lib/posterGeneration')
                 ).getDefaultPosterTemplate();
             const effectiveTemplateId =
-              preExistingConfig.autoPosterTemplate ??
-              defaultTemplate?.id ??
-              null;
+              autoPosterTemplate ?? defaultTemplate?.id ?? null;
 
             // Fetch collection items from Plex for content grid
             let posterItems: CollectionItemWithPoster[] | undefined;
@@ -634,14 +638,14 @@ export class HubSyncService {
               // Get template to determine how many items we need
               let maxItems = 12; // Default fallback
 
-              if (preExistingConfig.autoPosterTemplate || defaultTemplate) {
+              if (autoPosterTemplate || defaultTemplate) {
                 const { getRepository } = await import('@server/datasource');
                 const { PosterTemplate } = await import(
                   '@server/entity/PosterTemplate'
                 );
                 const templateRepository = getRepository(PosterTemplate);
 
-                const explicitId = preExistingConfig.autoPosterTemplate;
+                const explicitId = autoPosterTemplate;
 
                 const template =
                   defaultTemplate ??
@@ -774,14 +778,14 @@ export class HubSyncService {
               let templateData: unknown = null;
               if (defaultTemplate) {
                 templateData = defaultTemplate.templateData;
-              } else if (preExistingConfig.autoPosterTemplate) {
+              } else if (autoPosterTemplate) {
                 const { getRepository } = await import('@server/datasource');
                 const { PosterTemplate } = await import(
                   '@server/entity/PosterTemplate'
                 );
                 const templateRepo = getRepository(PosterTemplate);
                 const template = await templateRepo.findOne({
-                  where: { id: preExistingConfig.autoPosterTemplate },
+                  where: { id: autoPosterTemplate },
                 });
                 templateData = template?.templateData;
               }
@@ -873,7 +877,7 @@ export class HubSyncService {
                     collectionType: 'pre_existing', // Use pre_existing as the collection type
                     mediaType: preExistingConfig.mediaType,
                     items: posterItems,
-                    autoPosterTemplate: preExistingConfig.autoPosterTemplate,
+                    autoPosterTemplate,
                     itemCount: totalItemCount,
                     conditionCollectionType: 'plex',
                   },
