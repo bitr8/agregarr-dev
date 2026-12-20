@@ -937,7 +937,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
       try {
         if (collection.type === 'collection') {
           await axios.put(`/api/v1/collections/${config.id}/settings`, {
-            ...config,
+            ...withoutLibrarySelection(config),
             isActive: undefined,
             missing: undefined,
             sortTitleOverride: '',
