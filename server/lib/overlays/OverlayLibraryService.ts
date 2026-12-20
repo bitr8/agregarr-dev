@@ -4090,7 +4090,7 @@ class OverlayLibraryService {
         const message = `Failed to get base poster for "${item.title}": ${
           error instanceof Error ? error.message : String(error)
         }`;
-        // Plex's poster lookup reports an outage as "no poster", so check Plex is up
+        // A non-Plex 2xx reply (e.g. a proxy page) reads as "no poster", so check Plex answers
         const noPoster =
           error instanceof NoBasePosterError &&
           (await plexApi.getMetadataSafe(item.ratingKey)).status !== 'error';

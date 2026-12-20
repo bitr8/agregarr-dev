@@ -3297,7 +3297,7 @@ class PlexAPI {
    */
   public async getCurrentPosterUrl(
     ratingKey: string,
-    options?: { allowThumbFallback?: boolean }
+    options?: { allowThumbFallback?: boolean; throwOnError?: boolean }
   ): Promise<string | null> {
     return this.posterManager.getCurrentPosterUrl(ratingKey, options);
   }

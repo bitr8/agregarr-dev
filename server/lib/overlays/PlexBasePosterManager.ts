@@ -979,7 +979,8 @@ class PlexBasePosterManager {
     if (posterSource === 'plex') {
       // ===== PLEX SOURCE =====
       const currentPlexPosterUrl = await plexApi.getCurrentPosterUrl(
-        item.ratingKey
+        item.ratingKey,
+        { throwOnError: true }
       );
 
       if (!currentPlexPosterUrl) {
