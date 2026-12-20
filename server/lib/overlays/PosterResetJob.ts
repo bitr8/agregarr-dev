@@ -11,7 +11,11 @@ import {
   normalizeOverlayJpegQuality,
   overlayOutputFormat,
 } from './overlayOutputQuality';
-import { getRecognizedPosterOwnershipMarker } from './posterOwnershipMetadata';
+import {
+  getRecognizedPosterOwnershipMarker,
+  hasAgregarrOverlayMarker,
+  OVERLAID_BASE_MESSAGE,
+} from './posterOwnershipMetadata';
 
 interface ResetStatus {
   running: boolean;
@@ -341,6 +345,10 @@ class PosterResetJob {
           tmdbId,
           posterSourceTrail
         );
+
+      if (hasAgregarrOverlayMarker(basePosterResult.posterBuffer)) {
+        throw new Error(OVERLAID_BASE_MESSAGE);
+      }
 
       // Root posters keep Agregarr's historical 2:3 reset dimensions. Child
       // artwork preserves its native geometry (especially 16:9 title cards).

@@ -97,7 +97,7 @@ interface RadarrModalProps {
 
 const RadarrModal = ({ onClose, radarr, onSave }: RadarrModalProps) => {
   const intl = useIntl();
-  const initialLoad = useRef(false);
+  const initialLoad = useRef(!radarr);
   const { addToast } = useToasts();
   const [isValidated, setIsValidated] = useState(radarr ? true : false);
   const [isTesting, setIsTesting] = useState(false);

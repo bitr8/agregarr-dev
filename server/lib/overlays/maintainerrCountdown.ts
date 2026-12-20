@@ -2,6 +2,7 @@ import type {
   MaintainerrCollection,
   MaintainerrMedia,
 } from '@server/api/maintainerr';
+import { MaintainerrArrAction } from '@server/api/maintainerr';
 import logger from '@server/logger';
 
 /**
@@ -26,7 +27,7 @@ export interface MaintainerrCountdown {
  *   to read names, so a code path that never consulted the library cannot put a
  *   season's deletion date on a show poster.
  * - `'any'` - one leaving season is enough, and the show shows the SOONEST season's
- *   date. Every collection type contributes. This is the default a library gets.
+ *   date. Every collection type except movie contributes. This is the default a library gets.
  * - `'all'` - the show only gets a countdown once every one of its seasons is
  *   scheduled, dated by the last or the first season to go (see `SeasonFallback`).
  *   Season-typed collections only.
@@ -44,7 +45,8 @@ export interface SeasonFallback {
   /** Under 'all': date the show by the LAST season to go, not the first. */
   useLatestSeasonDate: boolean;
   /**
-   * Under 'all': only season collections from this Plex library section count.
+   * Only collections from this Plex library section count (under 'all', season
+   * collections only).
    * Maintainerr stamps rows with the parent tmdbId, which another library's
    * copy of the show shares — without the scope, a foreign season key can make
    * the distinct count hit `totalSeasons` exactly and forge the proof.
@@ -84,11 +86,25 @@ export function seasonFallbackFor(config: {
   };
 }
 
+/** Whether templates reading these context fields need Maintainerr's collections. */
+export function readsMaintainerrFields(fields: ReadonlySet<string>): boolean {
+  return fields.has('daysUntilAction') || fields.has('seasonsLeavingCount');
+}
+
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
+// Actions that remove the item, the only ones Maintainerr draws a countdown for
+const DELETING_ACTIONS: ReadonlySet<MaintainerrArrAction> = new Set([
+  MaintainerrArrAction.DELETE,
+  MaintainerrArrAction.UNMONITOR_DELETE_ALL,
+  MaintainerrArrAction.UNMONITOR_DELETE_EXISTING,
+  MaintainerrArrAction.DELETE_SHOW_IF_EMPTY,
+]);
+
 /**
- * True when a collection has a usable deletion schedule, i.e. a `deleteAfterDays`
- * that can produce a real countdown rather than a NaN or a never-expiring one.
+ * True when a collection has a usable deletion schedule: it is active, its action
+ * removes the item, and its `deleteAfterDays` can produce a real countdown rather
+ * than a NaN or a never-expiring one.
  *
  * `computeDaysUntilAction` applies this to every collection it considers, so
  * callers that pre-filter collections before doing expensive work (the season
@@ -100,6 +116,8 @@ export function hasDeletionSchedule(
 ): boolean {
   const { deleteAfterDays } = collection;
   return (
+    collection.isActive &&
+    DELETING_ACTIONS.has(collection.arrAction) &&
     typeof deleteAfterDays === 'number' &&
     Number.isFinite(deleteAfterDays) &&
     deleteAfterDays > 0
@@ -201,10 +219,10 @@ function mediaKey(media: MaintainerrMedia): string | undefined {
  * schedule, computes `deleteAfterDays - daysSinceAdded`. When the item belongs to
  * multiple collections, the one acting SOONEST (lowest daysUntilAction) wins.
  *
- * A collection only contributes when its `deleteAfterDays` is a finite positive
- * number and the media entry has a parseable `addDate`, so an unusable value can
- * never surface as a NaN countdown. Returns null when the item is in no
- * collection with a countdown.
+ * A collection only contributes when `hasDeletionSchedule` accepts it and the
+ * media entry has a parseable `addDate`, so an unusable value can never surface
+ * as a NaN countdown. Returns null when the item is in no collection with a
+ * countdown.
  *
  * A show whose own ratingKey is in no collection may still inherit a countdown
  * from its seasons: Maintainerr stamps season rows with the parent series'
@@ -276,13 +294,15 @@ export function computeDaysUntilAction(
 
   return fallback.mode === 'all'
     ? allSeasonsCountdown(collections, opts.tmdbId, opts.totalSeasons, fallback)
-    : anySeasonCountdown(collections, opts.tmdbId);
+    : anySeasonCountdown(collections, opts.tmdbId, fallback);
 }
 
 /**
  * `'any'` fallback: the soonest date among every row Maintainerr tags with this
- * show's tmdbId, across all collection types (episode-typed collections included,
- * as they were before the sub-toggle existed).
+ * show's tmdbId, across the show-relevant collection types (episode-typed
+ * collections included, as they were before the sub-toggle existed). Movie
+ * collections are skipped (TMDB movie and TV ids are separate namespaces) and,
+ * when `librarySectionId` is set, so are other libraries' collections.
  *
  * `childItemsMatched` counts DISTINCT keys from season-typed collections only,
  * so a season sitting in two collections is one departing season, not two, and
@@ -293,13 +313,25 @@ export function computeDaysUntilAction(
  */
 function anySeasonCountdown(
   collections: MaintainerrCollection[],
-  tmdbId: number
+  tmdbId: number,
+  fallback: SeasonFallback
 ): MaintainerrCountdown | null {
+  const { librarySectionId } = fallback;
   const matches: { collection: MaintainerrCollection; days: number }[] = [];
   const childKeys = new Set<string>();
+  let scopedOutCollections = 0;
 
   for (const collection of collections) {
-    if (!hasDeletionSchedule(collection)) {
+    if (collection.type === 'movie' || !hasDeletionSchedule(collection)) {
+      continue;
+    }
+    if (
+      librarySectionId != null &&
+      String(collection.libraryId) !== String(librarySectionId)
+    ) {
+      if (collection.media.some((m) => Number(m.tmdbId) === tmdbId)) {
+        scopedOutCollections++;
+      }
       continue;
     }
 
@@ -322,6 +354,12 @@ function anySeasonCountdown(
   }
 
   if (matches.length === 0) {
+    if (scopedOutCollections > 0) {
+      logger.debug(
+        `Any-season countdown: every collection for tmdbId ${tmdbId} was outside library section ${librarySectionId} (${scopedOutCollections} scoped out)`,
+        { label: 'Maintainerr Countdown' }
+      );
+    }
     return null;
   }
 

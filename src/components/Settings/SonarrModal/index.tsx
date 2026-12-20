@@ -60,8 +60,8 @@ const messages = defineMessages({
   tagModeGranular: 'Per collection tags (trakt-trending-agregarr)',
   validationApplicationUrl: 'You must provide a valid URL',
   validationApplicationUrlTrailingSlash: 'URL must not end in a trailing slash',
-  validationBaseUrlLeadingSlash: 'Base URL must have a leading slash',
-  validationBaseUrlTrailingSlash: 'Base URL must not end in a trailing slash',
+  validationBaseUrlLeadingSlash: 'URL base must have a leading slash',
+  validationBaseUrlTrailingSlash: 'URL base must not end in a trailing slash',
   tags: 'Tags',
   notagoptions: 'No tags.',
   selecttags: 'Select tags',
@@ -111,7 +111,7 @@ interface SonarrModalProps {
 
 const SonarrModal = ({ onClose, sonarr, onSave }: SonarrModalProps) => {
   const intl = useIntl();
-  const initialLoad = useRef(false);
+  const initialLoad = useRef(!sonarr);
   const { addToast } = useToasts();
   const [isValidated, setIsValidated] = useState(sonarr ? true : false);
   const [isTesting, setIsTesting] = useState(false);
@@ -724,6 +724,18 @@ const SonarrModal = ({ onClose, sonarr, onSave }: SonarrModalProps) => {
                         </option>
                       </Field>
                     </div>
+                  </div>
+                </div>
+                <div className="form-row">
+                  <label htmlFor="monitorByDefault" className="checkbox-label">
+                    {intl.formatMessage(messages.monitorByDefault)}
+                  </label>
+                  <div className="form-input-area">
+                    <Field
+                      type="checkbox"
+                      id="monitorByDefault"
+                      name="monitorByDefault"
+                    />
                   </div>
                 </div>
                 <div className="form-row">

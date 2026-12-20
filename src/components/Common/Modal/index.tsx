@@ -24,6 +24,7 @@ interface ModalProps {
   secondaryTooltip?: string;
   tertiaryText?: string;
   okDisabled?: boolean;
+  cancelDisabled?: boolean;
   cancelButtonType?: ButtonType;
   okButtonType?: ButtonType;
   secondaryButtonType?: ButtonType;
@@ -49,6 +50,7 @@ const Modal = React.forwardRef<HTMLDivElement, ModalProps>(
       cancelText,
       okText,
       okDisabled = false,
+      cancelDisabled = false,
       cancelButtonType = 'default',
       okButtonType = 'primary',
       children,
@@ -252,6 +254,7 @@ const Modal = React.forwardRef<HTMLDivElement, ModalProps>(
                   <Button
                     buttonType={cancelButtonType}
                     onClick={onCancel}
+                    disabled={cancelDisabled}
                     className="ml-3 sm:ml-0"
                     data-testid="modal-cancel-button"
                   >

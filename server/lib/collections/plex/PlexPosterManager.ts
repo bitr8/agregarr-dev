@@ -208,9 +208,13 @@ class PlexPosterManager {
   /**
    * Get current poster URL for a Plex item
    * @param ratingKey The rating key of the item
+   * @param options.allowThumbFallback false for strict URL comparisons: the thumb URL changes with updatedAt
    * @returns The current poster URL or null if none
    */
-  public async getCurrentPosterUrl(ratingKey: string): Promise<string | null> {
+  public async getCurrentPosterUrl(
+    ratingKey: string,
+    { allowThumbFallback = true }: { allowThumbFallback?: boolean } = {}
+  ): Promise<string | null> {
     try {
       // Get all available posters to find the selected one
       const response = await this.plexApi['plexClient'].query(
@@ -228,30 +232,12 @@ class PlexPosterManager {
           poster.selected === true
       );
 
-      if (!selectedPoster?.thumb && !selectedPoster?.key) {
-        return null;
-      }
-
-      // Use thumb or key field for the poster path
-      const posterPath = selectedPoster.thumb || selectedPoster.key;
-      if (!posterPath) {
-        return null;
-      }
-
-      // Convert relative path to full URL
-      const settings = getSettings();
-      const baseUrl = `${settings.plex.useSsl ? 'https' : 'http'}://${
-        settings.plex.ip
-      }:${settings.plex.port}`;
-
-      // Handle both relative paths and full URLs
-      if (posterPath.startsWith('http')) {
-        return posterPath;
-      } else {
-        // Append auth token with correct separator
-        const separator = posterPath.includes('?') ? '&' : '?';
-        return `${baseUrl}${posterPath}${separator}X-Plex-Token=${this.plexApi['plexToken']}`;
-      }
+      // Plex often shows an auto-picked poster with nothing selected (common for seasons)
+      return this.getAuthenticatedImageUrl(
+        selectedPoster?.thumb ||
+          selectedPoster?.key ||
+          (allowThumbFallback ? await this.getOwnThumb(ratingKey) : undefined)
+      );
     } catch (error) {
       logger.error(`Error getting current poster for ${ratingKey}`, {
         label: 'Plex API',
@@ -260,6 +246,19 @@ class PlexPosterManager {
       });
       return null;
     }
+  }
+
+  /** Own thumb only: seasons can report the show's, collections a composite. */
+  private async getOwnThumb(ratingKey: string): Promise<string | undefined> {
+    const response = await this.plexApi['plexClient'].query(
+      `/library/metadata/${ratingKey}`
+    );
+    const thumb: unknown = response?.MediaContainer?.Metadata?.[0]?.thumb;
+
+    return typeof thumb === 'string' &&
+      thumb.startsWith(`/library/metadata/${ratingKey}/thumb/`)
+      ? thumb
+      : undefined;
   }
 
   /**

@@ -31,6 +31,10 @@ import {
   overlayTemplateRenderer,
 } from '@server/lib/overlays/OverlayTemplateRenderer';
 import {
+  isPlaceholderSpecialsSeason,
+  showPosterPlaceholderResolver,
+} from '@server/lib/overlays/placeholderSeasons';
+import {
   deriveReleaseDateContext,
   preferRadarrReleaseDate,
   type RadarrReleaseDates,
@@ -196,8 +200,7 @@ overlayTestRouter.post('/', async (req, res) => {
           : item.Guid,
     } as unknown as PlexLibraryItem;
 
-    // Check if this is a placeholder. Child artwork is always real Plex media;
-    // the placeholder heuristic is only meaningful for root movie/show items.
+    // Of child artwork, only a placeholder show's Specials season is a placeholder
     const { placeholderContextService } = await import(
       '@server/lib/placeholders/services/PlaceholderContextService'
     );
@@ -226,7 +229,10 @@ overlayTestRouter.post('/', async (req, res) => {
               }>;
             }
           )
-        : false;
+        : await isPlaceholderSpecialsSeason(
+            renderItem,
+            showPosterPlaceholderResolver(plexApi)
+          );
 
     logger.debug('Placeholder detection result', {
       label: 'OverlayTest',
@@ -417,16 +423,29 @@ overlayTestRouter.post('/', async (req, res) => {
     // Check monitoring status if TMDB ID available
     let monitoringContext: Partial<OverlayRenderContext> = {};
     let radarrDates: RadarrReleaseDates = {};
+    let sonarrMonitoredSeasons: number[] | undefined;
     if (tmdbId) {
-      const { radarrDigitalRelease, radarrPhysicalRelease, ...status } =
-        await checkMonitoringStatus(
-          tmdbId,
-          actualMediaType,
-          undefined,
-          undefined
-        );
+      const {
+        radarrDigitalRelease,
+        radarrPhysicalRelease,
+        sonarrMonitoredSeasons: monitoredSeasons,
+        sonarrLookupFailed,
+        ...status
+      } = await checkMonitoringStatus(
+        tmdbId,
+        actualMediaType,
+        undefined,
+        undefined
+      );
       monitoringContext = status;
       radarrDates = { radarrDigitalRelease, radarrPhysicalRelease };
+      sonarrMonitoredSeasons = monitoredSeasons;
+      if (sonarrLookupFailed && config.qualityMonitoredSeasonsOnly) {
+        logger.debug(
+          'Sonarr lookup failed; quality values cover every season',
+          { label: 'OverlayTest', ratingKey }
+        );
+      }
     }
 
     // Merge contexts
@@ -502,13 +521,17 @@ overlayTestRouter.post('/', async (req, res) => {
     const aggregatedMap =
       config.enableEpisodeScanning &&
       (item.type === 'show' || item.type === 'season')
-        ? await overlayLibraryService.getAggregatedMediaFromCache(libraryId)
+        ? await overlayLibraryService.getAggregatedMediaFromCache(
+            libraryId,
+            config.qualityMonitoredSeasonsOnly
+          )
         : undefined;
     const episodeAggregation = buildEpisodeAggregationContext(
       item.type,
       ratingKey,
       baseContext,
-      aggregatedMap
+      aggregatedMap,
+      config.qualityMonitoredSeasonsOnly ? sonarrMonitoredSeasons : undefined
     );
 
     const context: OverlayRenderContext = {

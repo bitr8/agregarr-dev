@@ -258,17 +258,18 @@ class TraktAPI {
       try {
         return await requestFn();
       } catch (error) {
-        // Attempt refresh on unauthorized responses if possible
+        // Trakt sends 403 for private or renamed lists, which a new token cannot fix
         const shouldRefresh =
           this.hasAuthToken &&
-          (error.response?.status === 401 || error.response?.status === 403) &&
+          error.response?.status === 401 &&
           this.refreshToken &&
           this.clientSecret;
 
         if (shouldRefresh) {
+          let refreshed = false;
           try {
             await this.refreshAccessToken();
-            return await requestFn();
+            refreshed = true;
           } catch (refreshError) {
             logger.warn('Trakt token refresh failed during request', {
               label: 'Trakt API',
@@ -277,6 +278,9 @@ class TraktAPI {
                   ? refreshError.message
                   : refreshError,
             });
+          }
+          if (refreshed) {
+            return await requestFn();
           }
         }
 
@@ -622,12 +626,26 @@ class TraktAPI {
         );
       }
 
-      return await this.retryRequest(async () => {
-        const response = await this.axios.get<TraktListResponse[]>(apiPath, {
-          params: { limit },
-        });
-        return response.data;
-      });
+      // Trakt caps a page at 250 items whatever limit is asked for.
+      const items: TraktListResponse[] = [];
+      const maxPages = 40;
+      for (let page = 1; page <= maxPages && items.length < limit; page++) {
+        const response = await this.retryRequest(() =>
+          this.axios.get<TraktListResponse[]>(apiPath, {
+            params: { limit, page },
+          })
+        );
+        items.push(...response.data);
+        const pageCount = Number(response.headers?.['x-pagination-page-count']);
+        if (
+          response.data.length === 0 ||
+          !Number.isFinite(pageCount) ||
+          page >= pageCount
+        ) {
+          break;
+        }
+      }
+      return items.slice(0, limit);
     } catch (e) {
       logger.error('Something went wrong fetching custom list from Trakt', {
         label: 'Trakt API',

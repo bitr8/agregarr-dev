@@ -70,8 +70,8 @@ const messages = defineMessages({
   defaultRootFolderForTvShowRequests:
     'Default root folder for TV show requests',
   singleUser: 'Single user (Agregarr)',
-  perService: 'Per service (TraktAgregarr, TMDbAgregarr)',
-  granular: 'Granular (TraktTrendingAgregarr, TMDbPopularAgregarr)',
+  perService: 'Per service (TraktAgregarr, TMDBAgregarr)',
+  granular: 'Granular (TraktTrendingAgregarr, TMDBPopularAgregarr)',
   keepPlaceholderIgnorePatterns: 'Keep placeholder ignore patterns in Seerr',
   keepPlaceholderIgnorePatternsTip:
     "Adds the two regexes Agregarr's placeholders match to Seerr's Ignored Path Patterns and re-adds them if they go missing. Needs a Seerr build with that setting (rubeanie/seerr:ignore-media-regex).",
@@ -142,7 +142,7 @@ const OverseerrModal = ({
   onSave,
 }: OverseerrModalProps) => {
   const intl = useIntl();
-  const initialLoad = useRef(false);
+  const initialLoad = useRef(!overseerr);
   const { addToast } = useToasts();
   const [isValidated, setIsValidated] = useState(overseerr ? true : false);
   const [isTesting, setIsTesting] = useState(false);

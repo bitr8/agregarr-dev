@@ -20,7 +20,7 @@ const defaultSettings = {
   enablePushRegistration: false,
   locale: 'en',
   emailEnabled: false,
-  newPlexLogin: true,
+  newPlexLogin: false,
 };
 
 export const SettingsContext = React.createContext<SettingsContextProps>({

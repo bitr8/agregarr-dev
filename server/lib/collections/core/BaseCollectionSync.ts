@@ -393,7 +393,8 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
                 // Apply overlays only to collection items
                 await overlayLibraryService.applyOverlaysToCollectionItems(
                   itemRatingKeys,
-                  effectiveConfig.libraryId
+                  effectiveConfig.libraryId,
+                  { fetchMaintainerr: options?.fetchMaintainerr }
                 );
               }
             } catch (overlayError) {

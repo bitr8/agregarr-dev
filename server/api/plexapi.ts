@@ -50,6 +50,7 @@ export interface PlexLibraryItem {
   Label?: { tag: string; id?: number }[]; // Item-level labels/tags in Plex
   type: 'movie' | 'show' | 'season' | 'episode';
   childCount?: number; // Number of seasons for show-type items
+  leafCount?: number; // Number of episodes for show- and season-type items
   Media: Media[];
 }
 
@@ -2039,13 +2040,13 @@ class PlexAPI {
     collectionRatingKey: string,
     sortTitle: string,
     currentTitleSort?: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (
       currentTitleSort !== undefined &&
       sortTitle === currentTitleSort &&
       this.shouldSkipUnchangedWrites()
     ) {
-      return;
+      return true;
     }
     try {
       const params = {
@@ -2063,6 +2064,7 @@ class PlexAPI {
 
       await this.safePutQuery(editUrl);
       this.recordWrite('sortTitle');
+      return true;
     } catch (error) {
       logger.error(
         `Error updating sort title for collection ${collectionRatingKey}`,
@@ -2071,6 +2073,7 @@ class PlexAPI {
           error,
         }
       );
+      return false;
     }
   }
 
@@ -3292,8 +3295,11 @@ class PlexAPI {
   /**
    * Get current poster URL for a Plex item
    */
-  public async getCurrentPosterUrl(ratingKey: string): Promise<string | null> {
-    return this.posterManager.getCurrentPosterUrl(ratingKey);
+  public async getCurrentPosterUrl(
+    ratingKey: string,
+    options?: { allowThumbFallback?: boolean }
+  ): Promise<string | null> {
+    return this.posterManager.getCurrentPosterUrl(ratingKey, options);
   }
 
   /**

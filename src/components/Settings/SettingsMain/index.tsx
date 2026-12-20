@@ -43,6 +43,11 @@ const messages = defineMessages({
   trustProxy: 'Enable Proxy Support',
   trustProxyTip:
     'Allow Agregarr to correctly register client IP addresses behind a proxy',
+  allowedPlexUsers: 'Allowed Plex Users',
+  allowedPlexUsersTip:
+    'Only the server owner can sign in by default. Tick any other Plex user who should also have access to Agregarr; they will be able to manage collections and overlays. Unticked users cannot sign in.',
+  allowedPlexUsersNone: 'No other Plex users have access to your server.',
+  allowedPlexUsersLoadFailed: 'Could not load the Plex user list.',
   validationApplicationTitle: 'You must provide an application title',
   validationApplicationUrl: 'You must provide a valid URL',
   validationApplicationUrlTrailingSlash: 'URL must not end in a trailing slash',
@@ -94,6 +99,9 @@ const SettingsMain = () => {
     MainSettings & { watchProviderRegion?: string; overlayConcurrency?: number }
   >('/api/v1/settings/main');
   const { data: countriesData } = useSWR<TmdbCountry[]>('/api/v1/countries');
+  const { data: plexUsers, error: plexUsersError } = useSWR<
+    { id: string; title: string; username: string; owner?: boolean }[]
+  >('/api/v1/settings/plex/users?all=true');
 
   const MainSettingsSchema = Yup.object().shape({
     applicationTitle: Yup.string().required(
@@ -178,6 +186,7 @@ const SettingsMain = () => {
             overlayConcurrency: data?.overlayConcurrency ?? 1,
             trustProxy: data?.trustProxy,
             logLevel: data?.logLevel ?? 'info',
+            allowedPlexUserIds: data?.allowedPlexUserIds ?? [],
           }}
           enableReinitialize
           validationSchema={MainSettingsSchema}
@@ -195,6 +204,7 @@ const SettingsMain = () => {
                 overlayConcurrency: values.overlayConcurrency,
                 trustProxy: values.trustProxy,
                 logLevel: values.logLevel,
+                allowedPlexUserIds: values.allowedPlexUserIds,
               });
               mutate('/api/v1/settings/public');
               mutate('/api/v1/status');
@@ -451,6 +461,61 @@ const SettingsMain = () => {
                         placeholder="e.g. shortlist, kometa"
                       />
                     </div>
+                  </div>
+                </div>
+                <div className="form-row">
+                  <span className="text-label">
+                    {intl.formatMessage(messages.allowedPlexUsers)}
+                    <span className="label-tip">
+                      {intl.formatMessage(messages.allowedPlexUsersTip)}
+                    </span>
+                  </span>
+                  <div className="form-input-area">
+                    {plexUsersError ? (
+                      <span>
+                        {intl.formatMessage(
+                          messages.allowedPlexUsersLoadFailed
+                        )}
+                      </span>
+                    ) : !plexUsers ? (
+                      <LoadingSpinner />
+                    ) : plexUsers.filter((u) => !u.owner).length === 0 ? (
+                      <span>
+                        {intl.formatMessage(messages.allowedPlexUsersNone)}
+                      </span>
+                    ) : (
+                      <div className="flex flex-col space-y-2">
+                        {plexUsers
+                          .filter((u) => !u.owner)
+                          .map((u) => {
+                            const id = Number(u.id);
+                            const checked =
+                              values.allowedPlexUserIds.includes(id);
+                            return (
+                              <label
+                                key={u.id}
+                                className="flex items-center space-x-2"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setFieldValue(
+                                      'allowedPlexUserIds',
+                                      checked
+                                        ? values.allowedPlexUserIds.filter(
+                                            (x) => x !== id
+                                          )
+                                        : [...values.allowedPlexUserIds, id]
+                                    )
+                                  }
+                                />
+                                <span>{u.title || u.username}</span>
+                              </label>
+                            );
+                          })}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="form-row">

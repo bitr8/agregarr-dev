@@ -757,6 +757,9 @@ const CollectionSettings = ({
           ...(config.minimumImdbVotes !== undefined && {
             minimumImdbVotes: config.minimumImdbVotes,
           }),
+          ...(config.minimumRuntime !== undefined && {
+            minimumRuntime: config.minimumRuntime,
+          }),
           ...(config.minimumRottenTomatoesRating !== undefined && {
             minimumRottenTomatoesRating: config.minimumRottenTomatoesRating,
           }),
@@ -2391,7 +2394,9 @@ const CollectionSettings = ({
         <div className="flex items-center justify-between border-b border-gray-700 bg-stone-800/20 px-4 py-2">
           <div className="flex items-center space-x-2">
             <span className="text-sm text-gray-400">
-              {hideInactiveCollections ? 'Showing Active only' : 'Showing All'}
+              {hideInactiveCollections
+                ? 'Hiding inactive not shown in Plex'
+                : 'Showing All'}
             </span>
           </div>
           <button
@@ -2408,7 +2413,9 @@ const CollectionSettings = ({
                 : 'bg-gray-600 text-gray-300 hover:bg-gray-500'
             }`}
           >
-            {hideInactiveCollections ? 'Show All' : 'Show Active only'}
+            {hideInactiveCollections
+              ? 'Show All'
+              : 'Hide Inactive Not Shown in Plex'}
 
             {/* Helper text for inactive collection added */}
             {showInactiveHelp && hideInactiveCollections && (

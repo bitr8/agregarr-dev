@@ -67,6 +67,9 @@ function withTried(message: string, tried: string[]): string {
     : message;
 }
 
+/** No source has a poster for the item, or Plex failed its poster lookup. */
+export class NoBasePosterError extends Error {}
+
 function noBasePosterMessage(tried: string[]): string {
   return `No base poster available. Tried: ${tried.join(', ')}`;
 }
@@ -980,7 +983,7 @@ class PlexBasePosterManager {
       );
 
       if (!currentPlexPosterUrl) {
-        throw new Error(
+        throw new NoBasePosterError(
           noBasePosterMessage([...tried, 'Plex (item has no poster in Plex)'])
         );
       }
@@ -1173,9 +1176,10 @@ class PlexBasePosterManager {
 
       // The marker alone is definitive; the weaker WebP inference still needs ourOverlayPosterUrl to corroborate it.
       if (
-        !isTrackedOriginal &&
-        (hasAgregarrOverlayMarker(posterBuffer) ||
-          (metadata.ourOverlayPosterUrl && isWebpBuffer(posterBuffer)))
+        hasAgregarrOverlayMarker(posterBuffer) ||
+        (!isTrackedOriginal &&
+          metadata.ourOverlayPosterUrl &&
+          isWebpBuffer(posterBuffer))
       ) {
         logger.warn(
           'Unrecognised generated poster on an overlaid item - refusing to adopt it as the base',

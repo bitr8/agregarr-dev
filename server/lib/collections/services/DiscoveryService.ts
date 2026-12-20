@@ -2118,9 +2118,12 @@ export class DiscoveryService {
     libraryName: string
   ): Promise<{ success: boolean; reason?: string }> {
     try {
-      // Get the current poster URL from Plex
+      // Get the current poster URL from Plex. Selected posters only: the thumb
+      // fallback's URL changes with the collection's updatedAt, which would
+      // defeat the strict URL comparison below and re-download every run.
       const posterUrl = await plexClient.getCurrentPosterUrl(
-        collection.ratingKey
+        collection.ratingKey,
+        { allowThumbFallback: false }
       );
 
       if (!posterUrl) {

@@ -1,4 +1,5 @@
 // @server/api/anilist.ts
+import logger from '@server/logger';
 const ANILIST_API_URL = 'https://graphql.anilist.co';
 
 // ---- Types ----
@@ -70,6 +71,7 @@ export type AniListCustomList = {
 type MediaListCollectionResponse = {
   MediaListCollection: {
     lists: AniListCustomList[];
+    hasNextChunk?: boolean | null;
   };
 };
 
@@ -384,8 +386,9 @@ export async function getUserCustomLists(
 ) {
   const query = `
     ${MEDIA_FIELDS}
-    query ($userName: String!, $type: MediaType!) {
-      MediaListCollection(userName: $userName, type: $type) {
+    query ($userName: String!, $type: MediaType!, $chunk: Int) {
+      MediaListCollection(userName: $userName, type: $type, chunk: $chunk, perChunk: 500) {
+        hasNextChunk
         lists {
           name
           isCustomList
@@ -398,11 +401,36 @@ export async function getUserCustomLists(
       }
     }
   `;
-  const data = await fetchAniListData<MediaListCollectionResponse>(query, {
-    userName,
-    type,
-  });
-  return data.MediaListCollection.lists || [];
+  const merged = new Map<string, AniListCustomList>();
+  const maxChunks = 20;
+  for (let chunk = 1; chunk <= maxChunks; chunk++) {
+    const data = await fetchAniListData<MediaListCollectionResponse>(query, {
+      userName,
+      type,
+      chunk,
+    });
+    for (const list of data.MediaListCollection.lists || []) {
+      const existing = merged.get(list.name);
+      if (existing) {
+        const seen = new Set(existing.entries.map((e) => e.media?.id));
+        existing.entries = [
+          ...existing.entries,
+          ...(list.entries ?? []).filter((e) => !seen.has(e.media?.id)),
+        ];
+      } else {
+        merged.set(list.name, { ...list });
+      }
+    }
+    if (!data.MediaListCollection.hasNextChunk) break;
+    if (chunk === maxChunks) {
+      logger.warn('AniList lists truncated at the chunk limit', {
+        label: 'AniList',
+        userName,
+        maxChunks,
+      });
+    }
+  }
+  return [...merged.values()];
 }
 
 // ---- Search with custom filters ----

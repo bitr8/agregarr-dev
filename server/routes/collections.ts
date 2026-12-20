@@ -6,6 +6,12 @@ import collectionSyncProgress, {
   type CollectionOutcomeFilter,
 } from '@server/lib/collections/CollectionSyncProgress';
 import type { PlexCollection } from '@server/lib/collections/core/types';
+import {
+  nextSyncAt,
+  reconcileSchedule,
+  toSpec,
+  validateScheduleInput,
+} from '@server/lib/collections/schedule/syncSchedule';
 import { libraryCacheService } from '@server/lib/collections/services/LibraryCacheService';
 import { PreExistingCollectionConfigService } from '@server/lib/collections/services/PreExistingCollectionConfigService';
 import { OriginalsCollectionSync } from '@server/lib/collections/sources/originals';
@@ -15,12 +21,14 @@ import collectionsSync from '@server/lib/collectionsSync';
 import rotationGroupService from '@server/lib/rotation/RotationGroupService';
 import type {
   CollectionConfig,
+  CustomSyncSchedule,
   MultiSourceCombineMode,
   MultiSourceType,
 } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
+import { clearNulledFields } from '@server/utils/clearNulledFields';
 import { withSupportedTargetUser } from '@server/utils/targetUserSupport';
 import { Router } from 'express';
 
@@ -141,11 +149,11 @@ export function validateExternalUrl(
         }
         break;
       case 'mdblist':
-        if (!urlObj.pathname.match(/^\/lists\/[^/]+\/[^/?]+\/?$/)) {
+        if (!urlObj.pathname.match(/^\/lists\/(?:\d+|[^/]+\/[^/?]+)\/?$/)) {
           return {
             isValid: false,
             error:
-              'Invalid MDBList list URL format. Expected: https://mdblist.com/lists/username/listname',
+              'Invalid MDBList list URL format. Expected: https://mdblist.com/lists/username/listname or https://mdblist.com/lists/123456',
           };
         }
         break;
@@ -172,20 +180,18 @@ export function validateExternalUrl(
         }
         break;
       case 'anilist': {
-        // Accept a wide range of AniList URL patterns including:
-        // - https://anilist.co/user/:username/animelist/:listname (personal animelists)
-        // - https://anilist.co/list/:listname
-        // - https://anilist.co/search/anime?... (with optional additional path segments like /this-season, /popular)
-        // - single item pages: /anime/:id
+        // Patterns the sync handles:
+        // - https://anilist.co/user/:username/animelist/:listname (custom lists)
+        // - https://anilist.co/search/anime?... (with optional path segment like /this-season, /popular)
         const anilistPattern =
-          /^(?:\/user\/[^/]+\/(?:animelist|list)\/[^/?]+|\/(?:animelist|list)\/[^/?]+|\/search\/anime(?:\/[^/?]+)?|\/anime\/?\d+)(?:\/)?$/;
+          /^(?:\/user\/[^/]+\/(?:animelist|list)\/[^/?]+|\/search\/anime(?:\/[^/?]+)?)(?:\/)?$/;
 
         // Allow the pattern to match either the pathname or a search path with query params
         if (!urlObj.pathname.match(anilistPattern)) {
           return {
             isValid: false,
             error:
-              'Invalid AniList URL format. Expected one of: user animelist, /list/, /search/anime or /anime/:id',
+              'Invalid AniList URL format. Expected one of: https://anilist.co/user/username/animelist/listname or https://anilist.co/search/anime?...',
           };
         }
 
@@ -204,6 +210,38 @@ export function validateExternalUrl(
   }
 }
 
+const bodySchedule = (value: unknown): CustomSyncSchedule | undefined =>
+  value && typeof value === 'object'
+    ? (value as CustomSyncSchedule)
+    : undefined;
+
+const mergeSubmittedSchedule = (
+  prev: CustomSyncSchedule | undefined,
+  submitted: CustomSyncSchedule
+): CustomSyncSchedule => {
+  const clean = { ...submitted } as CustomSyncSchedule & {
+    nextSyncAt?: string;
+  };
+  delete clean.anchorAt;
+  delete clean.firstSyncAt;
+  delete clean.nextSyncAt;
+  return { ...prev, ...clean };
+};
+
+const startsNow = (s: CustomSyncSchedule | undefined): boolean =>
+  !!s?.enabled && s.startNow === true && toSpec(s)?.kind !== 'cron';
+
+const reconcileScheduler = async (): Promise<void> => {
+  try {
+    const { IndividualCollectionScheduler } = await import(
+      '@server/lib/collections/services/IndividualCollectionScheduler'
+    );
+    IndividualCollectionScheduler.reconcileJobs();
+  } catch (error) {
+    logger.warn('Failed to update individual collection scheduler:', error);
+  }
+};
+
 const collectionsRoutes = Router();
 
 /**
@@ -220,8 +258,21 @@ collectionsRoutes.get('/', (_req, res) => {
     collectionNames: configs.map((c) => c.name).slice(0, 10),
   });
 
+  const now = new Date();
   return res.status(200).json({
-    collectionConfigs: configs,
+    collectionConfigs: configs.map((c) => {
+      const out = { ...c } as Record<string, unknown>;
+      delete out.nextSyncAt;
+      try {
+        const next = nextSyncAt(c.customSyncSchedule, now);
+        if (next) out.nextSyncAt = next.toISOString();
+      } catch (error) {
+        logger.warn(`Could not compute next sync for ${c.id}: ${error}`, {
+          label: 'Collections API',
+        });
+      }
+      return out;
+    }),
   });
 });
 
@@ -232,10 +283,13 @@ collectionsRoutes.get('/', (_req, res) => {
 collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
   try {
     const { id } = req.params;
+    delete req.body.nextSyncAt;
     const settings = getSettings();
 
-    // Find the existing collection config
     const configs = settings.plex.collectionConfigs || [];
+    // Restored if a later check rejects the save after members were added
+    const configsBefore = [...configs];
+    const rollBack = () => configs.splice(0, configs.length, ...configsBefore);
     const existingConfigIndex = configs.findIndex((c) => c.id === id);
 
     if (existingConfigIndex === -1) {
@@ -313,9 +367,72 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
       });
     }
 
+    // A single-library collection whose libraries change joins a linked
+    // group of its own, so the added/removed library handling below applies.
+    const rawLibraryIds: string[] | undefined = req.body.libraryIds
+      ? (Array.isArray(req.body.libraryIds)
+          ? req.body.libraryIds
+          : [req.body.libraryIds]
+        ).map(String)
+      : undefined;
+    const requestedLibraryIds = rawLibraryIds && [
+      ...new Set<string>(
+        rawLibraryIds.includes('all')
+          ? (settings.plex.libraries || []).map((lib) => lib.key)
+          : rawLibraryIds
+      ),
+    ];
+    if (requestedLibraryIds && requestedLibraryIds.length === 0) {
+      return res.status(400).json({
+        error: 'Invalid library selection',
+        message: 'Select at least one library',
+      });
+    }
+    let promotedLinkId: number | undefined;
+    if (
+      !existingConfig.isLinked &&
+      requestedLibraryIds &&
+      requestedLibraryIds.length > 0 &&
+      (requestedLibraryIds.length !== 1 ||
+        requestedLibraryIds[0] !== existingConfig.libraryId)
+    ) {
+      promotedLinkId = getNextLinkId(configs);
+    }
+    if (
+      requestedLibraryIds &&
+      (promotedLinkId !== undefined ||
+        (existingConfig.isLinked && existingConfig.linkId))
+    ) {
+      const knownLibraryIds = new Set(
+        (settings.plex.libraries || []).map((lib) => lib.key)
+      );
+      const memberLibraryIds = new Set(
+        promotedLinkId !== undefined
+          ? [existingConfig.libraryId]
+          : configs
+              .filter((c) => c.isLinked && c.linkId === existingConfig.linkId)
+              .map((c) => c.libraryId)
+      );
+      const unknown = requestedLibraryIds.filter(
+        (libId) => !knownLibraryIds.has(libId) && !memberLibraryIds.has(libId)
+      );
+      if (unknown.length > 0) {
+        return res.status(400).json({
+          error: 'Invalid library selection',
+          message: `Unknown library: ${unknown.join(', ')}`,
+        });
+      }
+    }
+    const baseConfig: CollectionConfig =
+      promotedLinkId !== undefined
+        ? { ...existingConfig, isLinked: true, linkId: promotedLinkId }
+        : existingConfig;
+
     // Check if this is a linked collection - if so, update all linked configs
     const configsToUpdate = [];
-    if (existingConfig.isLinked && existingConfig.linkId) {
+    if (promotedLinkId !== undefined) {
+      configsToUpdate.push(baseConfig);
+    } else if (existingConfig.isLinked && existingConfig.linkId) {
       // Find all configs with the same linkId
       const linkedConfigs = configs.filter(
         (c) => c.linkId === existingConfig.linkId && c.isLinked
@@ -325,7 +442,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         `Updating ${linkedConfigs.length} linked collection configs`,
         {
           label: 'Collections API',
-          linkId: existingConfig.linkId,
+          linkId: baseConfig.linkId,
           configIds: linkedConfigs.map((c) => c.id),
         }
       );
@@ -333,21 +450,32 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
       configsToUpdate.push(existingConfig);
     }
 
+    const submittedSchedule = bodySchedule(req.body.customSyncSchedule);
+    if (submittedSchedule) {
+      for (const member of configsToUpdate) {
+        const scheduleError = validateScheduleInput(
+          mergeSubmittedSchedule(member.customSyncSchedule, submittedSchedule)
+        );
+        if (scheduleError) {
+          return res.status(400).json({
+            error: 'Invalid sync schedule',
+            message: scheduleError,
+          });
+        }
+      }
+    }
+    const immediateIds: string[] = [];
+    const newMemberIds = new Set<string>();
+
     // Get libraries for template processing
     const libraries = settings.plex.libraries || [];
     const updatedConfigs: CollectionConfig[] = [];
     const affectedLibraryIds: string[] = [];
 
     // Handle library additions/removals for linked collections
-    if (
-      existingConfig.isLinked &&
-      existingConfig.linkId &&
-      req.body.libraryIds
-    ) {
-      const requestedLibraryIds = Array.isArray(req.body.libraryIds)
-        ? req.body.libraryIds
-        : [req.body.libraryIds];
-
+    const removedConfigIds: string[] = [];
+    const modifiedConfigIds: string[] = [];
+    if (baseConfig.isLinked && baseConfig.linkId && requestedLibraryIds) {
       // Get current library IDs from existing linked configs
       const currentLibraryIds = configsToUpdate.map((c) => c.libraryId);
 
@@ -361,12 +489,17 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
 
       logger.info('Library changes detected for linked collection', {
         label: 'Collections API',
-        linkId: existingConfig.linkId,
+        linkId: baseConfig.linkId,
         currentLibraries: currentLibraryIds,
         requestedLibraries: requestedLibraryIds,
         added: addedLibraryIds,
         removed: removedLibraryIds,
       });
+
+      // Reserved up front: generating an id saves settings, which must not
+      // happen while a new member that may still be rejected is in configs
+      const { IdGenerator } = await import('@server/utils/idGenerator');
+      const newConfigIds = IdGenerator.generateIds(addedLibraryIds.length);
 
       // Create new configs for added libraries
       for (const libraryId of addedLibraryIds) {
@@ -470,9 +603,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
           }
         }
 
-        // Generate new ID for this config
-        const { IdGenerator } = await import('@server/utils/idGenerator');
-        const newConfigId = IdGenerator.generateId();
+        const newConfigId = newConfigIds.shift() as string;
 
         // Create new config based on existing config settings
         const newConfig: CollectionConfig = withSupportedTargetUser({
@@ -482,13 +613,36 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
           name: processedName,
           libraryId: libraryId,
           libraryName: library.name,
+          mediaType: libraryMediaType,
+          libraryIds: undefined,
+          libraryNames: undefined,
           customPoster: customPosterForNewLibrary || '',
           customWallpaper: customWallpaperForNewLibrary || '',
           customTheme: customThemeForNewLibrary || '',
           isLinked: true,
-          linkId: existingConfig.linkId,
+          linkId: baseConfig.linkId,
           isActive: false, // Will be computed by sync service
           collectionRatingKey: undefined, // New collection doesn't exist in Plex yet
+          smartCollectionRatingKey: undefined,
+          collectionRatingKeys: undefined,
+          // Per-library state starts fresh, as on create
+          isLibraryPromoted: !(
+            existingConfig.type === 'tmdb' &&
+            existingConfig.subtype === 'auto_franchise'
+          ),
+          everLibraryPromoted: !(
+            existingConfig.type === 'tmdb' &&
+            existingConfig.subtype === 'auto_franchise'
+          ),
+          isPromotedToHub: undefined,
+          sortTitleArticleNormalized: undefined,
+          lastSyncedAt: undefined,
+          lastSyncError: undefined,
+          lastSyncErrorAt: undefined,
+          lastSyncWarning: undefined,
+          lastSyncWarningAt: undefined,
+          missing: undefined,
+          customSyncSchedule: existingConfig.customSyncSchedule, // Never trust the body's runtime fields
           sortOrderHome: existingConfig.sortOrderHome,
           sortOrderLibrary: existingConfig.sortOrderLibrary,
         });
@@ -496,10 +650,11 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         // Add to configs array
         configs.push(newConfig);
         configsToUpdate.push(newConfig);
+        newMemberIds.add(newConfigId);
 
         logger.info('Created new config for added library', {
           label: 'Collections API',
-          linkId: existingConfig.linkId,
+          linkId: baseConfig.linkId,
           libraryId,
           libraryName: library.name,
           configId: newConfigId,
@@ -518,6 +673,10 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
           );
           if (removeIndex >= 0) {
             configs.splice(removeIndex, 1);
+            removedConfigIds.push(configToRemove.id);
+            if (!affectedLibraryIds.includes(configToRemove.libraryId)) {
+              affectedLibraryIds.push(configToRemove.libraryId);
+            }
 
             // Also remove from configsToUpdate so we don't try to update it
             const updateIndex = configsToUpdate.findIndex(
@@ -529,7 +688,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
 
             logger.info('Deleted config for removed library', {
               label: 'Collections API',
-              linkId: existingConfig.linkId,
+              linkId: baseConfig.linkId,
               libraryId,
               configId: configToRemove.id,
               configName: configToRemove.name,
@@ -610,6 +769,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         );
 
         if (duplicateName) {
+          rollBack();
           return res.status(400).json({
             error: `Collection "${processedName}" already exists in this library`,
             message: `A collection with the name "${processedName}" already exists in library "${library?.name}". Please choose a different name or template.`,
@@ -628,6 +788,7 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         );
 
         if (duplicatePreExisting) {
+          rollBack();
           return res.status(400).json({
             error: `Collection "${processedName}" already exists in this library`,
             message: `A pre-existing collection with the name "${processedName}" already exists in library "${library?.name}". Please choose a different name or template.`,
@@ -769,8 +930,17 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         // For linked collections, preserve library-specific fields
         libraryId: configToUpdate.libraryId, // Don't change the library assignment
         libraryName: configToUpdate.libraryName, // Don't change the library name
+        ...(library && { mediaType: libraryMediaType }),
+        libraryIds: undefined, // The form's selection, owned by the linked group above
+        libraryNames: undefined,
+        // The form echoes the stored link fields, which would undo a promotion
+        ...(promotedLinkId !== undefined && {
+          isLinked: true,
+          linkId: promotedLinkId,
+        }),
         // Preserve library-specific Plex state fields (CRITICAL: prevents cross-library ratingKey bugs)
         collectionRatingKey: configToUpdate.collectionRatingKey, // Plex collection rating key is library-specific
+        collectionRatingKeys: configToUpdate.collectionRatingKeys,
         smartCollectionRatingKey: configToUpdate.smartCollectionRatingKey, // Legacy smart collection rating key is library-specific
         sortOrderHome: configToUpdate.sortOrderHome, // Home screen position is library-specific
         sortOrderLibrary: configToUpdate.sortOrderLibrary, // Library tab position is library-specific
@@ -787,6 +957,8 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         missing: configToUpdate.missing, // Missing status is per-library (can exist in one library but not another)
       });
 
+      updatedConfig = clearNulledFields(updatedConfig, req.body);
+
       if (
         pendingRepositionRank !== undefined &&
         configToUpdate.id === existingConfig.id
@@ -802,26 +974,23 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         updatedConfig = { ...updatedConfig, everLibraryPromoted: true };
       }
 
-      // Handle firstSyncAt for custom sync schedules
-      if (updatedConfig.customSyncSchedule?.enabled) {
-        const oldSchedule = configToUpdate.customSyncSchedule;
-        const newSchedule = req.body.customSyncSchedule;
-
-        // Set firstSyncAt if this is a new custom schedule with startNow
-        if (!oldSchedule?.enabled && newSchedule?.startNow) {
-          updatedConfig.customSyncSchedule.firstSyncAt =
-            new Date().toISOString();
+      const isNewMember = newMemberIds.has(configToUpdate.id);
+      const prevSchedule = isNewMember
+        ? existingConfig.customSyncSchedule
+        : configToUpdate.customSyncSchedule;
+      if (submittedSchedule) {
+        const { schedule, immediate } = reconcileSchedule(
+          prevSchedule,
+          mergeSubmittedSchedule(prevSchedule, submittedSchedule),
+          new Date(),
+          configToUpdate.id
+        );
+        updatedConfig = { ...updatedConfig, customSyncSchedule: schedule };
+        if (immediate || (isNewMember && startsNow(schedule))) {
+          immediateIds.push(configToUpdate.id);
         }
-        // Preserve existing firstSyncAt if it exists
-        else if (oldSchedule?.firstSyncAt) {
-          updatedConfig.customSyncSchedule.firstSyncAt =
-            oldSchedule.firstSyncAt;
-        }
-        // If changing to startNow=true and no firstSyncAt exists, set it
-        else if (newSchedule?.startNow && !oldSchedule?.firstSyncAt) {
-          updatedConfig.customSyncSchedule.firstSyncAt =
-            new Date().toISOString();
-        }
+      } else if (isNewMember && startsNow(prevSchedule)) {
+        immediateIds.push(configToUpdate.id);
       }
 
       // Update the config in place
@@ -836,8 +1005,11 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         affectedLibraryIds.push(libraryId);
       }
 
-      // Mark collection as needing sync due to modification
-      settings.markCollectionModified(configToUpdate.id, 'collection');
+      modifiedConfigIds.push(configToUpdate.id);
+    }
+
+    for (const cid of modifiedConfigIds) {
+      settings.markCollectionModified(cid, 'collection');
     }
 
     if (
@@ -893,26 +1065,18 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
 
     settings.plex.collectionConfigs = configs;
     settings.save();
+    removedConfigIds.forEach((cid) =>
+      rotationGroupService.onCollectionDeleted(cid)
+    );
     rotationGroupService.reassertManagedFields();
 
-    // Update individual collection scheduler for edited collections only
     try {
       const { IndividualCollectionScheduler } = await import(
         '@server/lib/collections/services/IndividualCollectionScheduler'
       );
-
-      // Update scheduler for each edited collection
-      for (const config of updatedConfigs) {
-        const customSync = config.customSyncSchedule;
-        if (customSync?.enabled) {
-          // Use refreshAllJobs to handle the new format properly
-          // This will re-evaluate all jobs with the new schedule parsing
-          await IndividualCollectionScheduler.refreshAllJobs();
-          break; // Only need to refresh once for all configs
-        } else {
-          // Cancel scheduling if custom sync was disabled
-          IndividualCollectionScheduler.cancelCollectionSync(config.id);
-        }
+      IndividualCollectionScheduler.reconcileJobs();
+      for (const cid of immediateIds) {
+        void IndividualCollectionScheduler.syncNowOnce(cid);
       }
     } catch (error) {
       logger.warn('Failed to update individual collection scheduler:', error);
@@ -923,8 +1087,8 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
       updatedCount: updatedConfigs.length,
       configIds: updatedConfigs.map((c) => c.id),
       configNames: updatedConfigs.map((c) => c.name),
-      isLinked: existingConfig.isLinked,
-      linkId: existingConfig.linkId || 'none',
+      isLinked: baseConfig.isLinked,
+      linkId: baseConfig.linkId || 'none',
     });
 
     // Auto-reorder after visibility changes to assign proper sort orders
@@ -1137,6 +1301,7 @@ collectionsRoutes.delete(
       settings.plex.hubConfigs = filteredHubs;
       settings.plex.preExistingCollectionConfigs = filteredPreExisting;
       settings.save();
+      await reconcileScheduler();
 
       const message =
         hubDeleteCount > 0
@@ -1352,6 +1517,7 @@ collectionsRoutes.delete('/:id', isAuthenticated(), async (req, res) => {
     // Save updated configs (auto-reordering will handle sort order cleanup)
     settings.plex.collectionConfigs = remainingConfigs;
     settings.save();
+    await reconcileScheduler();
     deletedConfigIds.forEach((cid) =>
       rotationGroupService.onCollectionDeleted(cid)
     );
@@ -1658,6 +1824,19 @@ collectionsRoutes.post('/create', isAuthenticated(), async (req, res) => {
     // Get libraries for proper media type detection
     const libraries = settings.plex.libraries || [];
     const existingConfigs = settings.plex.collectionConfigs || [];
+    delete req.body.nextSyncAt;
+    const submittedSchedule = bodySchedule(req.body.customSyncSchedule);
+    const scheduleError = validateScheduleInput(
+      submittedSchedule && mergeSubmittedSchedule(undefined, submittedSchedule)
+    );
+    if (scheduleError) {
+      return res.status(400).json({
+        error: 'Invalid sync schedule',
+        message: scheduleError,
+      });
+    }
+    const immediateIds: string[] = [];
+
     const createdConfigs = [];
 
     // Generate linkId for multi-library collections
@@ -1800,12 +1979,15 @@ collectionsRoutes.post('/create', isAuthenticated(), async (req, res) => {
         libraryNames: undefined,
       });
 
-      // Set firstSyncAt for custom sync schedules that use startNow
-      if (
-        newConfig.customSyncSchedule?.enabled &&
-        newConfig.customSyncSchedule?.startNow
-      ) {
-        newConfig.customSyncSchedule.firstSyncAt = new Date().toISOString();
+      if (submittedSchedule) {
+        const { schedule, immediate } = reconcileSchedule(
+          undefined,
+          mergeSubmittedSchedule(undefined, submittedSchedule),
+          new Date(),
+          newConfig.id
+        );
+        newConfig.customSyncSchedule = schedule;
+        if (immediate) immediateIds.push(newConfig.id);
       }
 
       createdConfigs.push(newConfig);
@@ -1867,20 +2049,13 @@ collectionsRoutes.post('/create', isAuthenticated(), async (req, res) => {
       }
     }
 
-    // Schedule individual collections with custom sync schedules (without affecting existing schedules)
     try {
       const { IndividualCollectionScheduler } = await import(
         '@server/lib/collections/services/IndividualCollectionScheduler'
       );
-
-      // Only schedule newly created collections with custom sync
-      for (const config of createdConfigs) {
-        const customSync = config.customSyncSchedule;
-        if (customSync?.enabled) {
-          // Use refreshAllJobs to handle the new format properly
-          await IndividualCollectionScheduler.refreshAllJobs();
-          break; // Only need to refresh once for all configs
-        }
+      IndividualCollectionScheduler.reconcileJobs();
+      for (const cid of immediateIds) {
+        void IndividualCollectionScheduler.syncNowOnce(cid);
       }
     } catch (error) {
       logger.warn('Failed to schedule individual collections:', error);

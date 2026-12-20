@@ -344,7 +344,8 @@ export const prepareLinkedConfigForEditing = <
 
     return linkedConfigForEditing;
   } else {
-    return config;
+    // A stored selection with no linked siblings behind it is stale
+    return { ...config, libraryIds: undefined, libraryNames: undefined };
   }
 };
 

@@ -13,6 +13,7 @@ import {
   type OverlayArtworkTarget,
 } from '@server/lib/overlays/overlayTargets';
 import axios from 'axios';
+import { useRouter } from 'next/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
@@ -185,6 +186,7 @@ const LibraryPreviewLarge: React.FC<{
 const LibraryConfigView: React.FC = () => {
   const intl = useIntl();
   const { addToast } = useToasts();
+  const router = useRouter();
   const [selectedLibraryId, setSelectedLibraryId] = useState<string | null>(
     null
   );
@@ -418,6 +420,25 @@ const LibraryConfigView: React.FC = () => {
   }>('/api/v1/overlay-settings');
 
   const posterSource = overlaySettings?.defaultPosterSource || 'tmdb';
+
+  const configureQuery = router.query.configure;
+  useEffect(() => {
+    if (typeof configureQuery !== 'string' || !librariesData) return;
+    const library = librariesData.find((l) => l.key === configureQuery);
+    if (library) {
+      setSelectedLibraryId(library.key);
+      setSelectedLibraryName(library.name);
+      setSelectedLibraryType(library.type);
+    }
+    router
+      .replace(
+        { pathname: router.pathname, query: { tab: 'libraries' } },
+        undefined,
+        { shallow: true }
+      )
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configureQuery, librariesData]);
 
   if (librariesError) {
     return (

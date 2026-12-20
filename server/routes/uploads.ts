@@ -1,4 +1,4 @@
-import { getRepository } from '@server/datasource';
+import dataSource, { getRepository } from '@server/datasource';
 import type {
   ApplicationCondition,
   OverlayTemplateData,
@@ -8,6 +8,20 @@ import { OverlayTemplate } from '@server/entity/OverlayTemplate';
 import type { PosterTemplateData } from '@server/entity/PosterTemplate';
 import { PosterTemplate } from '@server/entity/PosterTemplate';
 import { initializeIconStorage, uploadIcon } from '@server/lib/iconManager';
+import {
+  NOT_OVERLAY_FILE_MESSAGE,
+  SetFormatError,
+} from '@server/lib/overlays/overlaySets/format';
+import {
+  importArchive,
+  inspectArchive,
+  readArchive,
+} from '@server/lib/overlays/overlaySets/import';
+import {
+  MAX_ZIP_ENTRY_BYTES,
+  MAX_ZIP_UPLOAD_BYTES,
+  validateZipEntries,
+} from '@server/lib/overlays/overlaySets/zipLimits';
 import { savePosterFile } from '@server/lib/posterStorage';
 import {
   sanitizeTemplateData,
@@ -24,9 +38,17 @@ import {
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
 import { fileRouteLimiter } from '@server/middleware/rateLimit';
+import { sendSetError } from '@server/routes/overlaySets';
 import { isContainedPath } from '@server/utils/fileSystemHelpers';
+import { getInstalledFontFamilies } from '@server/utils/fontFamilies';
+import {
+  collectTemplateAssetPaths,
+  importTemplateAssets,
+  remapTemplateAssets,
+  sanitizeImportedTags,
+} from '@server/utils/templateAssets';
 import archiver from 'archiver';
-import { randomUUID } from 'crypto';
+import type { RequestHandler, Response } from 'express';
 import { Router } from 'express';
 import fs from 'fs';
 import multer from 'multer';
@@ -35,40 +57,6 @@ import os from 'os';
 import path from 'path';
 
 const router = Router();
-
-const MAX_ZIP_ENTRIES = 100;
-const MAX_ZIP_EXPANDED_BYTES = 50 * 1024 * 1024;
-const MAX_ZIP_ENTRY_BYTES = 20 * 1024 * 1024;
-const MAX_ZIP_RATIO = 1000;
-
-function validateZipEntries(
-  entries: Record<string, { size: number; compressedSize: number }>
-): void {
-  const keys = Object.keys(entries);
-  if (keys.length > MAX_ZIP_ENTRIES) {
-    throw new Error(`Archive has too many entries (${keys.length})`);
-  }
-  let totalExpanded = 0;
-  for (const name of keys) {
-    const entry = entries[name];
-    if (entry.size > MAX_ZIP_ENTRY_BYTES) {
-      throw new Error(`Entry too large: ${name}`);
-    }
-    if (entry.size > 0 && entry.compressedSize === 0) {
-      throw new Error(`Invalid entry metadata: ${name}`);
-    }
-    if (
-      entry.compressedSize > 0 &&
-      entry.size / entry.compressedSize > MAX_ZIP_RATIO
-    ) {
-      throw new Error(`Suspicious compression ratio: ${name}`);
-    }
-    totalExpanded += entry.size;
-  }
-  if (totalExpanded > MAX_ZIP_EXPANDED_BYTES) {
-    throw new Error(`Archive expanded size exceeds limit`);
-  }
-}
 
 router.use(isAuthenticated());
 
@@ -103,7 +91,7 @@ const iconUpload = multer({
 
 const zipUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 50 * 1024 * 1024 },
+  limits: { fileSize: MAX_ZIP_UPLOAD_BYTES },
   fileFilter: (_req, file, cb) => {
     if (
       file.mimetype === 'application/zip' ||
@@ -294,62 +282,12 @@ router.post('/poster-template', (req, res) => {
         templateData = templateJson.templateData;
         version = templateJson.version;
 
-        for (const entryName of Object.keys(entries)) {
-          if (entryName.startsWith('assets/')) {
-            const entryData = await zip.entryData(entryName);
-            if (entryData.length > MAX_ZIP_ENTRY_BYTES) {
-              throw new Error(`Entry too large after extraction: ${entryName}`);
-            }
-
-            if (entryName.startsWith('assets/icons/')) {
-              const originalFilename = path.basename(entryName);
-              const fileExtension = path
-                .extname(originalFilename)
-                .toLowerCase();
-              const mimeTypeMap: Record<string, string> = {
-                '.svg': 'image/svg+xml',
-                '.png': 'image/png',
-                '.jpg': 'image/jpeg',
-                '.jpeg': 'image/jpeg',
-                '.webp': 'image/webp',
-              };
-              const mimeType = mimeTypeMap[fileExtension] || 'image/png';
-
-              const iconMetadata = await uploadIcon(
-                entryData,
-                mimeType,
-                originalFilename,
-                {
-                  name: path.parse(originalFilename).name,
-                  category: 'imported',
-                  tags: ['imported'],
-                  description: 'Imported with template',
-                }
-              );
-              assetMapping.set(originalFilename, iconMetadata.id);
-              logger.debug(
-                `Imported icon: ${originalFilename} -> ${iconMetadata.id}`
-              );
-            } else if (entryName.startsWith('assets/images/')) {
-              const originalFilename = path.basename(entryName);
-              const newFilename = `${randomUUID()}_${originalFilename}`;
-              const uploadsDir = path.join(process.cwd(), 'config', 'uploads');
-
-              if (!fs.existsSync(uploadsDir)) {
-                fs.mkdirSync(uploadsDir, { recursive: true });
-              }
-
-              await fs.promises.writeFile(
-                path.join(uploadsDir, newFilename),
-                entryData
-              );
-              assetMapping.set(originalFilename, newFilename);
-              logger.debug(
-                `Imported raster image: ${originalFilename} -> ${newFilename}`
-              );
-            }
-          }
-        }
+        const imported = await importTemplateAssets(
+          zip,
+          Object.keys(entries),
+          MAX_ZIP_ENTRY_BYTES
+        );
+        imported.forEach((v, k) => assetMapping.set(k, v));
 
         await zip.close();
       } catch (zipError) {
@@ -379,25 +317,7 @@ router.post('/poster-template', (req, res) => {
       }
 
       if (assetMapping.size > 0) {
-        templateData.elements?.forEach((element) => {
-          if (element.type === 'svg') {
-            const svgProps = element.properties as { iconPath?: string };
-            if (svgProps.iconPath) {
-              const newPath = assetMapping.get(
-                path.basename(svgProps.iconPath)
-              );
-              if (newPath) svgProps.iconPath = newPath;
-            }
-          } else if (element.type === 'raster') {
-            const rasterProps = element.properties as { imagePath?: string };
-            if (rasterProps.imagePath) {
-              const newPath = assetMapping.get(
-                path.basename(rasterProps.imagePath)
-              );
-              if (newPath) rasterProps.imagePath = newPath;
-            }
-          }
-        });
+        remapTemplateAssets(templateData, assetMapping);
       }
 
       const sanitizedData = sanitizeTemplateData(templateData);
@@ -481,17 +401,7 @@ router.get(
       }
 
       const templateData = template.getTemplateData();
-      const assetPaths = new Set<string>();
-
-      templateData.elements?.forEach((element) => {
-        if (element.type === 'svg') {
-          const svgProps = element.properties as { iconPath?: string };
-          if (svgProps.iconPath) assetPaths.add(svgProps.iconPath);
-        } else if (element.type === 'raster') {
-          const rasterProps = element.properties as { imagePath?: string };
-          if (rasterProps.imagePath) assetPaths.add(rasterProps.imagePath);
-        }
-      });
+      const assetPaths = collectTemplateAssetPaths(templateData);
 
       const archive = archiver('zip', { zlib: { level: 9 } });
       const filename = `${template.name.replace(
@@ -517,6 +427,7 @@ router.get(
         name: template.name,
         description: template.description,
         type: template.type,
+        tags: template.getTags(),
         templateData,
         applicationCondition: template.getApplicationCondition(),
         exportedAt: new Date().toISOString(),
@@ -619,6 +530,7 @@ router.post('/overlay-template', (req, res) => {
     let type: OverlayTemplateType;
     let applicationCondition: ApplicationCondition | undefined;
     let version: string;
+    let tags: string[] | undefined;
     const assetMapping = new Map<string, string>();
 
     const tempPath = path.join(
@@ -648,63 +560,14 @@ router.post('/overlay-template', (req, res) => {
         templateData = templateJson.templateData;
         applicationCondition = templateJson.applicationCondition;
         version = templateJson.version;
+        tags = sanitizeImportedTags(templateJson.tags);
 
-        for (const entryName of Object.keys(entries)) {
-          if (entryName.startsWith('assets/')) {
-            const entryData = await zip.entryData(entryName);
-            if (entryData.length > MAX_ZIP_ENTRY_BYTES) {
-              throw new Error(`Entry too large after extraction: ${entryName}`);
-            }
-
-            if (entryName.startsWith('assets/icons/')) {
-              const originalFilename = path.basename(entryName);
-              const fileExtension = path
-                .extname(originalFilename)
-                .toLowerCase();
-              const mimeTypeMap: Record<string, string> = {
-                '.svg': 'image/svg+xml',
-                '.png': 'image/png',
-                '.jpg': 'image/jpeg',
-                '.jpeg': 'image/jpeg',
-                '.webp': 'image/webp',
-              };
-              const mimeType = mimeTypeMap[fileExtension] || 'image/png';
-
-              const iconMetadata = await uploadIcon(
-                entryData,
-                mimeType,
-                originalFilename,
-                {
-                  name: path.parse(originalFilename).name,
-                  category: 'imported',
-                  tags: ['imported'],
-                  description: 'Imported with overlay template',
-                }
-              );
-              assetMapping.set(originalFilename, iconMetadata.id);
-              logger.debug(
-                `Imported icon: ${originalFilename} -> ${iconMetadata.id}`
-              );
-            } else if (entryName.startsWith('assets/images/')) {
-              const originalFilename = path.basename(entryName);
-              const newFilename = `${randomUUID()}_${originalFilename}`;
-              const uploadsDir = path.join(process.cwd(), 'config', 'uploads');
-
-              if (!fs.existsSync(uploadsDir)) {
-                fs.mkdirSync(uploadsDir, { recursive: true });
-              }
-
-              await fs.promises.writeFile(
-                path.join(uploadsDir, newFilename),
-                entryData
-              );
-              assetMapping.set(originalFilename, newFilename);
-              logger.debug(
-                `Imported raster image: ${originalFilename} -> ${newFilename}`
-              );
-            }
-          }
-        }
+        const imported = await importTemplateAssets(
+          zip,
+          Object.keys(entries),
+          MAX_ZIP_ENTRY_BYTES
+        );
+        imported.forEach((v, k) => assetMapping.set(k, v));
 
         await zip.close();
       } catch (zipError) {
@@ -734,25 +597,7 @@ router.post('/overlay-template', (req, res) => {
       }
 
       if (assetMapping.size > 0) {
-        templateData.elements?.forEach((element) => {
-          if (element.type === 'svg') {
-            const svgProps = element.properties as { iconPath?: string };
-            if (svgProps.iconPath) {
-              const newPath = assetMapping.get(
-                path.basename(svgProps.iconPath)
-              );
-              if (newPath) svgProps.iconPath = newPath;
-            }
-          } else if (element.type === 'raster') {
-            const rasterProps = element.properties as { imagePath?: string };
-            if (rasterProps.imagePath) {
-              const newPath = assetMapping.get(
-                path.basename(rasterProps.imagePath)
-              );
-              if (newPath) rasterProps.imagePath = newPath;
-            }
-          }
-        });
+        remapTemplateAssets(templateData, assetMapping);
       }
 
       const templateRepository = getRepository(OverlayTemplate);
@@ -778,6 +623,7 @@ router.post('/overlay-template', (req, res) => {
 
       newTemplate.setTemplateData(templateData);
       newTemplate.setApplicationCondition(applicationCondition);
+      newTemplate.setTags(tags);
 
       const savedTemplate = await templateRepository.save(newTemplate);
 
@@ -796,6 +642,7 @@ router.post('/overlay-template', (req, res) => {
         isDefault: savedTemplate.isDefault,
         templateData: savedTemplate.getTemplateData(),
         applicationCondition: savedTemplate.getApplicationCondition(),
+        tags: savedTemplate.getTags(),
         createdAt: savedTemplate.createdAt,
         updatedAt: savedTemplate.updatedAt,
       });
@@ -808,5 +655,78 @@ router.post('/overlay-template', (req, res) => {
     }
   });
 });
+
+// --- POST /api/v1/uploads/overlay-set/inspect and /import ---
+
+const overlaySetUpload = (
+  handle: (
+    file: Buffer,
+    body: Record<string, unknown>,
+    res: Response
+  ) => Promise<unknown>
+): RequestHandler => {
+  return (req, res) => {
+    zipUpload(req, res, async (uploadError) => {
+      if (uploadError) {
+        return res.status(400).json({
+          code: 'NOT_OVERLAY_FILE',
+          error: NOT_OVERLAY_FILE_MESSAGE,
+        });
+      }
+      if (!req.file) {
+        return res.status(400).json({ error: 'ZIP file is required' });
+      }
+      try {
+        await handle(req.file.buffer, req.body ?? {}, res);
+      } catch (error) {
+        if (sendSetError(res, error)) return;
+        logger.error('Overlay set upload failed:', error);
+        return res.status(500).json({ error: 'Failed to process overlay set' });
+      }
+    });
+  };
+};
+
+router.post(
+  '/overlay-set/inspect',
+  fileRouteLimiter,
+  overlaySetUpload(async (file, body, res) => {
+    const archive = await readArchive(file);
+    if (archive.kind === 'template') {
+      return res.status(200).json({ kind: 'template' });
+    }
+    const expectSetUuid =
+      typeof body.expectSetUuid === 'string' && body.expectSetUuid
+        ? body.expectSetUuid
+        : undefined;
+    return res
+      .status(200)
+      .json(
+        await inspectArchive(
+          dataSource,
+          archive,
+          { expectSetUuid },
+          { installedFonts: getInstalledFontFamilies }
+        )
+      );
+  })
+);
+
+router.post(
+  '/overlay-set/import',
+  fileRouteLimiter,
+  overlaySetUpload(async (file, body, res) => {
+    const archive = await readArchive(file);
+    if (archive.kind === 'template') {
+      throw new SetFormatError('NOT_OVERLAY_FILE', NOT_OVERLAY_FILE_MESSAGE);
+    }
+    const result = await importArchive(dataSource, archive, body.choices);
+    logger.info('Imported overlay set', {
+      set: result.set.name,
+      revision: result.set.revision,
+    });
+    return res.status(200).json(result);
+  })
+);
 
 export default router;

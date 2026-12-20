@@ -106,8 +106,8 @@ const messages = defineMessages({
   mdblistConnectionFailure: 'Failed to connect to MDBList',
   myanimelistSettings: 'MyAnimeList Settings',
   myanimelistSettingsDescription:
-    'Configure your MyAnimeList API key to enable MyAnimeList-based anime collections.',
-  myanimelistApiKey: 'MyAnimeList API Key',
+    'Configure your MyAnimeList Client ID to enable MyAnimeList-based anime collections.',
+  myanimelistApiKey: 'MyAnimeList Client ID',
   toastMyanimelistSettingsSuccess: 'MyAnimeList settings saved successfully!',
   toastMyanimelistSettingsFailure:
     'Something went wrong while saving MyAnimeList settings.',
@@ -149,7 +149,7 @@ const messages = defineMessages({
   mdblistApiKeyTip:
     'Get your API key from <code>https://mdblist.com/preferences/</code> and generate a new API key.',
   myanimelistApiKeyTip:
-    'Get your API key from <code>https://myanimelist.net/apiconfig</code> and copy the <code>Client ID</code>. Critical fields: App Type - <code>Web</code>, App Redirect URL - <code>http://localhost/</code>, Homepage URL - <code>https://github.com/agregarr/agregarr</code>, <code>Non-Commercial</code>, <code>Hobbyist</code>.',
+    'Get your Client ID from <code>https://myanimelist.net/apiconfig</code>: create an app and copy the <code>Client ID</code>. Critical fields: App Type - <code>Web</code>, App Redirect URL - <code>http://localhost/</code>, Homepage URL - <code>https://github.com/agregarr/agregarr</code>, <code>Non-Commercial</code>, <code>Hobbyist</code>.',
   overseerrDownloadsPageInfo:
     'To use Seerr Requests as a collection source, Radarr/Sonarr tags and "Coming Soon" collections, or to enable automatic downloading of missing items, configure these services on the <strong>Downloads</strong> page (next step in setup).',
   overseerrDownloadsPageInfoSettings:
@@ -916,6 +916,7 @@ const SettingsSources = ({ onComplete }: SettingsSourcesProps) => {
             } catch (error) {
               const serverMessage =
                 error.response?.data?.message ||
+                error.response?.data?.error ||
                 intl.formatMessage(messages.traktConnectFailed);
               addToast(serverMessage, {
                 appearance: 'error',

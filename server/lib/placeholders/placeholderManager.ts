@@ -6,7 +6,11 @@ import { isContainedPath } from '@server/utils/fileSystemHelpers';
 import { constants as fsConstants } from 'fs';
 import fs from 'fs/promises';
 import path from 'path';
-import type { PlaceholderOptions, PlaceholderResult } from './types';
+import type {
+  PlaceholderOptions,
+  PlaceholderResult,
+  TvFolderId,
+} from './types';
 
 /**
  * Ownership proof required to delete a placeholder file. removePlaceholder
@@ -113,7 +117,7 @@ export function resolvePlaceholderPaths(
     tvdbId,
     sonarrFolderName,
     tmdbFolderHint,
-    tvdbFolderHint,
+    tvFolderId,
   } = options;
 
   let result: ResolvedPlaceholderPaths;
@@ -138,8 +142,10 @@ export function resolvePlaceholderPaths(
     } else {
       const yearStr = year ? ` (${year})` : '';
       baseFolderName = `${sanitizeFilename(title)}${yearStr}`;
-      if (tvdbFolderHint && tvdbId) {
+      if (tvFolderId === 'tvdb' && tvdbId) {
         baseFolderName += ` {tvdb-${tvdbId}}`;
+      } else if (tvFolderId === 'tmdb' && tmdbId) {
+        baseFolderName += ` {tmdb-${tmdbId}}`;
       }
     }
     const useEditions =
@@ -201,36 +207,42 @@ async function pathExists(target: string): Promise<boolean | 'error'> {
   }
 }
 
-// An existing placeholder keeps its folder (either form) whatever the setting;
+// An existing placeholder keeps its folder (any form) whatever the setting;
 // only untracked ones reach this, DB rows never re-resolve their path.
-export async function wantsTvdbFolderHint(
-  options: Omit<PlaceholderOptions, 'trailerPath' | 'tvdbFolderHint'>
-): Promise<boolean> {
-  if (
-    options.mediaType !== 'tv' ||
-    !options.tvdbId ||
-    options.sonarrFolderName
-  ) {
-    return false;
+export async function wantsTvFolderId(
+  options: Omit<PlaceholderOptions, 'trailerPath' | 'tvFolderId'>
+): Promise<TvFolderId | undefined> {
+  if (options.mediaType !== 'tv' || options.sonarrFolderName) {
+    return undefined;
   }
+  const hasId = (id: TvFolderId) =>
+    !!(id === 'tvdb' ? options.tvdbId : options.tmdbId);
   const legacyPath = resolvePlaceholderPaths(options).destinationPath;
   const legacy = await pathExists(legacyPath);
-  if (legacy === 'error') return false;
+  if (legacy === 'error') return undefined;
   if (legacy === true) {
     const marker = await readPlaceholderMarker(path.dirname(legacyPath));
     const otherShow =
-      marker?.tvdbId !== undefined
+      marker?.tvdbId !== undefined && options.tvdbId
         ? marker.tvdbId !== options.tvdbId
         : marker?.tmdbId !== undefined && marker.tmdbId !== options.tmdbId;
-    if (!otherShow) return false;
+    if (!otherShow) return undefined;
   }
-  const hinted = await pathExists(
-    resolvePlaceholderPaths({ ...options, tvdbFolderHint: true })
-      .destinationPath
-  );
-  if (hinted === true) return true;
-  if (hinted === 'error') return false;
-  return !!getSettings().main.placeholderFolderTvdbId;
+  let probeFailed = false;
+  for (const id of ['tvdb', 'tmdb'] as const) {
+    if (!hasId(id)) continue;
+    const hinted = await pathExists(
+      resolvePlaceholderPaths({ ...options, tvFolderId: id }).destinationPath
+    );
+    if (hinted === true) return id;
+    if (hinted === 'error') probeFailed = true;
+  }
+  if (probeFailed) return undefined;
+  const main = getSettings().main;
+  if (!main.placeholderFolderTvdbId) return undefined;
+  const wanted: TvFolderId =
+    main.placeholderFolderTvIdType === 'tmdb' ? 'tmdb' : 'tvdb';
+  return hasId(wanted) ? wanted : undefined;
 }
 
 /**

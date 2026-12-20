@@ -52,6 +52,10 @@ export class OverlayLibraryConfig {
   @Column({ type: 'boolean', default: false })
   public enableEpisodeScanning: boolean;
 
+  // Show poster quality rollup counts only seasons Sonarr monitors.
+  @Column({ type: 'boolean', default: false })
+  public qualityMonitoredSeasonsOnly: boolean;
+
   @Column({ type: 'boolean', default: false })
   public enableMaintainerrSeasonOverlays: boolean;
 

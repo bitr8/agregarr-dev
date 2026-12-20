@@ -28,6 +28,7 @@ vi.mock('@server/api/themoviedb', () => ({
 }));
 
 import {
+  NoBasePosterError,
   plexBasePosterManager,
   resolveBasePosterSource,
   resolveBasePosterSourceWithTrail,
@@ -358,19 +359,20 @@ describe('getBasePosterForOverlay driven by resolveBasePosterSource (fork#110)',
       'getTmdbPosterUrl'
     ).mockResolvedValue(undefined);
 
-    await expect(
-      plexBasePosterManager.getBasePosterForOverlay(
-        plexApiStub(null),
-        testItem,
-        'lib-1',
-        'Shows',
-        'show',
-        'tmdb',
-        {}
-      )
-    ).rejects.toThrow(
+    const result = plexBasePosterManager.getBasePosterForOverlay(
+      plexApiStub(null),
+      testItem,
+      'lib-1',
+      'Shows',
+      'show',
+      'tmdb',
+      {}
+    );
+
+    await expect(result).rejects.toThrow(
       'No base poster available. Tried: TMDB (no poster on TMDB), Plex (item has no poster in Plex)'
     );
+    await expect(result).rejects.toBeInstanceOf(NoBasePosterError);
   });
 
   it('names the missing TMDB id and Plex when neither source has a poster', async () => {

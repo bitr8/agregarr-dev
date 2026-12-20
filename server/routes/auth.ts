@@ -4,6 +4,7 @@ import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
 import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
+import { isPlexUserAllowed } from '@server/lib/userAccess';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
 import { Router } from 'express';
@@ -26,7 +27,6 @@ authRoutes.get('/me', isAuthenticated(), async (req, res) => {
 });
 
 authRoutes.post('/plex', async (req, res, next) => {
-  const settings = getSettings();
   const userRepository = getRepository(User);
   const body = req.body as { authToken?: string };
 
@@ -45,10 +45,15 @@ authRoutes.post('/plex', async (req, res, next) => {
     let user = await userRepository
       .createQueryBuilder('user')
       .where('user.plexId = :id', { id: account.id })
-      .orWhere('user.email = :email', {
-        email: account.email.toLowerCase(),
-      })
       .getOne();
+
+    if (!user) {
+      user = await userRepository
+        .createQueryBuilder('user')
+        .where('user.email = :email', { email: account.email.toLowerCase() })
+        .andWhere('user.plexId IS NULL')
+        .getOne();
+    }
 
     if (!user && !(await userRepository.count())) {
       user = new User({
@@ -89,10 +94,14 @@ authRoutes.post('/plex', async (req, res, next) => {
         });
       }
 
-      if (
+      const isOwner =
         account.id === mainUser.plexId ||
-        (account.email === mainUser.email && !mainUser.plexId) ||
-        (await mainPlexTv.checkUserAccess(account.id))
+        (account.email === mainUser.email && !mainUser.plexId);
+
+      if (
+        isOwner ||
+        (isPlexUserAllowed(account.id) &&
+          (await mainPlexTv.checkUserAccess(account.id)))
       ) {
         if (user) {
           if (!user.plexId) {
@@ -126,24 +135,9 @@ authRoutes.post('/plex', async (req, res, next) => {
             const settings = getSettings();
             settings.updateAdminPlexInfo(account.username, account.title);
           }
-        } else if (!settings.main.newPlexLogin) {
-          logger.warn(
-            'Failed sign-in attempt by unimported Plex user with access to the media server',
-            {
-              label: 'API',
-              ip: req.ip,
-              email: account.email,
-              plexId: account.id,
-              plexUsername: account.username,
-            }
-          );
-          return next({
-            status: 403,
-            message: 'Access denied.',
-          });
         } else {
           logger.info(
-            'Sign-in attempt from Plex user with access to the media server; creating new Overseerr user',
+            'Sign-in attempt from Plex user with access to the media server; creating new user',
             {
               label: 'API',
               ip: req.ip,
@@ -167,7 +161,7 @@ authRoutes.post('/plex', async (req, res, next) => {
         }
       } else {
         logger.warn(
-          'Failed sign-in attempt by Plex user without access to the media server',
+          'Failed sign-in attempt by Plex user who is not the server owner or on the allowed list',
           {
             label: 'API',
             ip: req.ip,
@@ -185,6 +179,9 @@ authRoutes.post('/plex', async (req, res, next) => {
 
     // Set logged in session
     if (req.session) {
+      await new Promise<void>((resolve, reject) =>
+        req.session.regenerate((err) => (err ? reject(err) : resolve()))
+      );
       req.session.userId = user.id;
     }
 

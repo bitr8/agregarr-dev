@@ -47,6 +47,7 @@ vi.mock('@server/api/plexapi', () => ({
 
 import metadataTrackingService from '@server/lib/metadata/MetadataTrackingService';
 import logger from '@server/logger';
+import { AGREGARR_OVERLAY_MARKER } from './posterOwnershipMetadata';
 import { posterResetJob } from './PosterResetJob';
 
 describe('poster reset child artwork', () => {
@@ -132,6 +133,41 @@ describe('poster reset child artwork', () => {
     await posterResetJob.resetLibraryPosters('2');
     expect(mocks.upload).not.toHaveBeenCalled();
     expect(mocks.getMetadataBatch).not.toHaveBeenCalled();
+  });
+
+  it('refuses to upload a marked base and keeps the ownership columns', async () => {
+    await seed([
+      {
+        plexItemRatingKey: 'episode',
+        lastPosterUploadUrl: '/uploaded',
+        lastOverlayAppliedAt: new Date(),
+      },
+    ]);
+    mocks.base.mockResolvedValueOnce({
+      posterBuffer: await sharp({
+        create: { width: 16, height: 9, channels: 3, background: '#334455' },
+      })
+        .withExifMerge({ IFD0: { ImageDescription: AGREGARR_OVERLAY_MARKER } })
+        .webp()
+        .toBuffer(),
+      sourceUrl: '/poisoned',
+      filename: 'poisoned.webp',
+    });
+    await posterResetJob.resetLibraryPosters('2');
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(posterResetJob.status).toMatchObject({ failed: 1 });
+    const row = await database
+      .getRepository(MediaItemMetadata)
+      .findOneByOrFail({ plexItemRatingKey: 'episode' });
+    expect(row.ourOverlayPosterUrl).toBe('/overlay');
+    expect(row.lastPosterUploadUrl).toBe('/uploaded');
+    expect(row.lastOverlayAppliedAt).toBeTruthy();
+    expect(logger.error).toHaveBeenCalledWith(
+      'Failed to reset poster for item',
+      expect.objectContaining({
+        error: expect.stringContaining('our own overlay'),
+      })
+    );
   });
 
   it('shows the child total and stops after an in-flight batch when cancelled', async () => {
