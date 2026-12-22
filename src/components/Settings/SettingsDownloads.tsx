@@ -67,9 +67,14 @@ const messages = defineMessages({
   placeholderFolderTmdbId: 'Add TMDB ID to movie placeholder folders',
   placeholderFolderTmdbIdDescription:
     "Name new movie placeholder folders like Title (Year) '{'tmdb-12345'}' so different movies with the same title and year get separate folders. Existing folders are not renamed.",
-  placeholderFolderTvdbId: 'Add TVDB ID to TV placeholder folders',
+  placeholderFolderTvdbId: 'Add ID to TV placeholder folders',
   placeholderFolderTvdbIdDescription:
-    "Name new TV placeholder folders for shows that are not in Sonarr like Title (Year) '{'tvdb-12345'}'. Shows already in Sonarr keep Sonarr's folder name. Existing folders are not renamed.",
+    "Name new TV placeholder folders for shows that are not in Sonarr like Title (Year) '{'tmdb-12345'}' or Title (Year) '{'tvdb-12345'}'. Shows already in Sonarr keep Sonarr's folder name. Existing folders are not renamed.",
+  placeholderFolderTvIdType: 'TV folder ID',
+  placeholderFolderTvIdTypeDescription:
+    'Which ID to add. Shows without that ID keep the Title (Year) name. Plex no longer uses TheTVDB as a metadata source from 3 December 2026.',
+  placeholderFolderTvIdTypeTmdb: 'TMDB',
+  placeholderFolderTvIdTypeTvdb: 'TVDB',
   browse: 'Browse',
   toastPlaceholderSettingsSuccess: 'Placeholder settings saved successfully!',
   toastPlaceholderSettingsFailure:
@@ -101,7 +106,7 @@ const messages = defineMessages({
   noLibrariesFound: 'No libraries found. Configure your Plex connection first.',
   skipYoutubeTrailerDownloads: 'Skip YouTube Trailer Downloads',
   skipYoutubeTrailerDownloadsDescription:
-    'Use only the hardcoded placeholder video instead of downloading YouTube trailers. This dramatically speeds up placeholder creation, but placeholders will use a generic video instead of actual trailers.',
+    'Use only the hardcoded placeholder video instead of downloading YouTube trailers, including the ones TMDB lists. This dramatically speeds up placeholder creation, but placeholders will use a generic video instead of actual trailers.',
   preferTmdbTrailers: 'Prefer TMDB Trailers',
   preferTmdbTrailersDescription:
     'Resolve trailers from TMDB video metadata before falling back to YouTube search. More accurate — uses the authoritative trailer linked to the title rather than a search guess.',
@@ -120,6 +125,10 @@ const messages = defineMessages({
     'The webhook now requires a token, so the URL is different. If you registered this webhook in Plex before updating, copy the new URL below and paste it into Plex under Settings, Webhooks. The old URL will be rejected.',
   plexWebhookTokenWarning:
     'This URL contains a secret that authenticates the webhook. Treat it like a password and do not share it.',
+  placeholderSwapOnPlexWebhook:
+    'Swap placeholders when Plex announces the new item',
+  placeholderSwapOnPlexWebhookDescription:
+    'When the real movie or show arrives in Plex, swap out its trailer placeholder as soon as Plex sends the new-item webhook instead of waiting for the next Collections Quick Sync. Requires the Plex webhook below to be registered in Plex (Plex Pass).',
   plexWebhookDescription:
     'Automatically resets the Plex watched status when a placeholder trailer is played. Effective for tools that sync watched state from Plex. Cannot prevent real-time scrobbles already sent to external services — exclude placeholder items in your scrobbler settings for full coverage. Requires Plex Pass. Register the webhook in Plex under Settings → Webhooks.',
 });
@@ -425,7 +434,7 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
       {/* Modals */}
       {editOverseerrModal.open && (
         <OverseerrModal
-          overseerr={dataOverseerr || null}
+          overseerr={dataOverseerr?.hostname ? dataOverseerr : null}
           onClose={() => setEditOverseerrModal({ open: false })}
           onSave={() => {
             revalidateOverseerr();
@@ -670,6 +679,8 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
             placeholderTVRootFolders: dataMain?.placeholderTVRootFolders || {},
             placeholderFolderTmdbId: dataMain?.placeholderFolderTmdbId || false,
             placeholderFolderTvdbId: dataMain?.placeholderFolderTvdbId || false,
+            placeholderFolderTvIdType:
+              dataMain?.placeholderFolderTvIdType ?? 'tvdb',
           }}
           enableReinitialize
           onSubmit={async (values) => {
@@ -698,6 +709,7 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
                 ),
                 placeholderFolderTmdbId: values.placeholderFolderTmdbId,
                 placeholderFolderTvdbId: values.placeholderFolderTvdbId,
+                placeholderFolderTvIdType: values.placeholderFolderTvIdType,
               });
 
               addToast(
@@ -916,6 +928,42 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
                   />
                 </div>
               </div>
+
+              {values.placeholderFolderTvdbId && (
+                <div className="form-row">
+                  <label
+                    htmlFor="placeholderFolderTvIdType"
+                    className="text-label"
+                  >
+                    {intl.formatMessage(messages.placeholderFolderTvIdType)}
+                    <span className="label-tip">
+                      {intl.formatMessage(
+                        messages.placeholderFolderTvIdTypeDescription
+                      )}
+                    </span>
+                  </label>
+                  <div className="form-input-area">
+                    <div className="form-input-field">
+                      <Field
+                        as="select"
+                        id="placeholderFolderTvIdType"
+                        name="placeholderFolderTvIdType"
+                      >
+                        <option value="tmdb">
+                          {intl.formatMessage(
+                            messages.placeholderFolderTvIdTypeTmdb
+                          )}
+                        </option>
+                        <option value="tvdb">
+                          {intl.formatMessage(
+                            messages.placeholderFolderTvIdTypeTvdb
+                          )}
+                        </option>
+                      </Field>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="actions">
                 <div className="flex justify-end">
@@ -1280,6 +1328,45 @@ const SettingsDownloads = ({ onComplete }: SettingsDownloadsProps) => {
           <LoadingSpinner />
         ) : (
           <div className="space-y-2 text-sm text-stone-400">
+            <div className="form-row">
+              <label
+                htmlFor="placeholderSwapOnPlexWebhook"
+                className="checkbox-label"
+              >
+                <span className="mr-2">
+                  {intl.formatMessage(messages.placeholderSwapOnPlexWebhook)}
+                </span>
+                <span className="label-tip">
+                  {intl.formatMessage(
+                    messages.placeholderSwapOnPlexWebhookDescription
+                  )}
+                </span>
+              </label>
+              <div className="form-input-area">
+                <input
+                  type="checkbox"
+                  id="placeholderSwapOnPlexWebhook"
+                  name="placeholderSwapOnPlexWebhook"
+                  checked={dataMain.placeholderSwapOnPlexWebhook ?? false}
+                  onChange={async (e) => {
+                    try {
+                      await axios.post('/api/v1/settings/main', {
+                        placeholderSwapOnPlexWebhook: e.target.checked,
+                      });
+                    } catch (error) {
+                      addToast(
+                        intl.formatMessage(
+                          messages.toastPlaceholderSettingsFailure
+                        ),
+                        { appearance: 'error', autoDismiss: true }
+                      );
+                    } finally {
+                      revalidateMain();
+                    }
+                  }}
+                />
+              </div>
+            </div>
             <p>
               Webhook path:{' '}
               <code className="rounded bg-stone-700 px-1 py-0.5 font-mono text-stone-200">

@@ -35,6 +35,7 @@ interface SonarrTagCollectionItem extends CollectionItem {
  */
 export class SonarrTagCollectionSync extends BaseCollectionSync<'sonarrtag'> {
   private sonarrClients: Map<number, SonarrAPI> = new Map();
+  private tagLabels = new Map<string, string>();
 
   constructor() {
     super('sonarrtag');
@@ -164,7 +165,42 @@ export class SonarrTagCollectionSync extends BaseCollectionSync<'sonarrtag'> {
       ...this.templateEngine.getDefaultContext(),
       mediaType,
       source: 'sonarrtag' as const,
+      tagLabel: await this.resolveTagLabel(config),
     };
+  }
+
+  private async resolveTagLabel(
+    config: CollectionConfig
+  ): Promise<string | undefined> {
+    if (!config.sonarrTagId) return undefined;
+    const cached = this.tagLabels.get(config.id);
+    if (cached) return cached;
+    const usesTagLabel = [
+      config.template,
+      config.customMovieTemplate,
+      config.customTVTemplate,
+      config.name,
+    ].some((t) => t?.includes('{tagLabel}'));
+    if (!usesTagLabel) return undefined;
+    try {
+      return await this.fetchTagLabel(config);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async fetchTagLabel(config: CollectionConfig): Promise<string> {
+    const settings = getSettings();
+    const instance =
+      config.sonarrInstanceId !== undefined
+        ? settings.sonarr.find((i) => i.id === config.sonarrInstanceId)
+        : settings.sonarr.find((i) => i.isDefault) || settings.sonarr[0];
+    if (!instance) throw new Error('No Sonarr instance available');
+    const tags = await this.getSonarrClient(instance.id).getTags();
+    return (
+      tags.find((t) => t.id === config.sonarrTagId)?.label ||
+      `Tag ID ${config.sonarrTagId}`
+    );
   }
 
   /**
@@ -217,6 +253,7 @@ export class SonarrTagCollectionSync extends BaseCollectionSync<'sonarrtag'> {
       const tags = await sonarr.getTags();
       const tag = tags.find((t) => t.id === config.sonarrTagId);
       const tagLabel = tag?.label || `Tag ID ${config.sonarrTagId}`;
+      this.tagLabels.set(config.id, tagLabel);
 
       // Filter TV shows that have the specified tag
       const sonarrTagId = config.sonarrTagId; // Already checked above, guaranteed to be defined

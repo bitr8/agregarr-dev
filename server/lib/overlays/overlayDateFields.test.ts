@@ -10,8 +10,8 @@ describe('overlay date fields', () => {
     expect(isOverlayDateField('lastFinaleDate')).toBe(true);
   });
 
-  it('lists the thirteen fields the format dropdown is offered on', () => {
-    expect(OVERLAY_DATE_FIELDS).toHaveLength(13);
+  it('lists the fifteen fields the format dropdown is offered on', () => {
+    expect(OVERLAY_DATE_FIELDS).toHaveLength(15);
   });
 
   it('rejects other fields', () => {

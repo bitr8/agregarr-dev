@@ -344,7 +344,8 @@ export const prepareLinkedConfigForEditing = <
 
     return linkedConfigForEditing;
   } else {
-    return config;
+    // A stored selection with no linked siblings behind it is stale
+    return { ...config, libraryIds: undefined, libraryNames: undefined };
   }
 };
 
@@ -450,6 +451,30 @@ export function isLibraryEssentialsPattern(
     type === 'plex' &&
     LIBRARY_ESSENTIALS_SUBTYPES.includes(subtype as LibraryEssentialsSubtype)
   );
+}
+
+export interface VisibilityFlags {
+  usersHome: boolean;
+  serverOwnerHome: boolean;
+  libraryRecommended: boolean;
+}
+
+/** Visibility to apply when a form moves into or out of Library Essentials; undefined means leave it alone */
+export function getEssentialsVisibilityChange(
+  from: { type?: string; subtype?: string },
+  to: { type?: string; subtype?: string }
+): VisibilityFlags | undefined {
+  if (isLibraryEssentialsPattern(to.type, to.subtype)) {
+    return {
+      usersHome: false,
+      serverOwnerHome: false,
+      libraryRecommended: false,
+    };
+  }
+  if (isLibraryEssentialsPattern(from.type, from.subtype)) {
+    return { usersHome: true, serverOwnerHome: true, libraryRecommended: true };
+  }
+  return undefined;
 }
 
 /** Individual episode hubs: the server skips auto posters and exclusions for them */

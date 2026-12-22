@@ -523,3 +523,37 @@ describe('Returning Soon and Tomorrow presets', () => {
     expect(matches(true)).toBe(false);
   });
 });
+
+describe('Maintainerr Deleting Soon preset', () => {
+  const preset = PRESET_TEMPLATES.find(
+    (p) => p.name === 'Maintainerr Deleting Soon'
+  );
+  const drawnIds = (daysUntilAction?: number) => {
+    const ctx = { mediaType: 'show' as const, daysUntilAction };
+    if (!evaluateCondition(preset?.applicationCondition, ctx)) return null;
+    return (preset?.templateData.elements ?? [])
+      .filter((el) => evaluateCondition(el.condition, ctx))
+      .map((el) => el.id);
+  };
+
+  it('exists', () => {
+    expect(preset).toBeDefined();
+  });
+
+  it('does not apply to an item with no countdown', () => {
+    expect(drawnIds(undefined)).toBeNull();
+  });
+
+  it.each([
+    [2, 'maintainerr-deleting-text'],
+    [1, 'maintainerr-deleting-tomorrow'],
+    [0, 'maintainerr-deleting-today'],
+    [-1, 'maintainerr-deleting-today'],
+    [-30, 'maintainerr-deleting-today'],
+  ])('at %i days draws the banner and %s', (days, elementId) => {
+    expect(drawnIds(days)).toEqual([
+      'maintainerr-deleting-banner-bg',
+      elementId,
+    ]);
+  });
+});

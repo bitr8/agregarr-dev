@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   },
   topCollections: vi.fn(),
   homeStats: vi.fn(),
+  info: vi.fn(),
   tracearrInputs: vi.fn(),
   tracearrCollections: vi.fn(),
 }));
@@ -44,6 +45,7 @@ vi.mock('@server/api/tautulli', () => ({
   default: class {
     getTopCollections = mocks.topCollections;
     getHomeStats = mocks.homeStats;
+    getInfo = mocks.info;
   },
 }));
 vi.mock('@server/lib/statistics/tracearrDashboard', () => ({
@@ -82,6 +84,7 @@ describe('dashboard statistics provider switch', () => {
     vi.clearAllMocks();
     mocks.settings.tautulli = { hostname: 'tautulli.example', apiKey: 't' };
     mocks.settings.tracearr = undefined;
+    mocks.info.mockResolvedValue({});
     mocks.topCollections.mockResolvedValue([
       { title: 'Movie Night', media_type: 'collection', total_plays: 7 },
     ]);
@@ -172,6 +175,25 @@ describe('dashboard statistics provider switch', () => {
       error: '[Tracearr] down',
     });
     expect(body.activity).toBeNull();
+  });
+
+  it('reports Tautulli as disconnected when the health check fails', async () => {
+    mocks.info.mockRejectedValue(new Error('[Tautulli] unreachable'));
+
+    const body = await stats();
+
+    expect(body.tautulli).toEqual({
+      isConnected: false,
+      error: '[Tautulli] unreachable',
+    });
+  });
+
+  it('stays connected when Tautulli is healthy but stats calls fail', async () => {
+    mocks.homeStats.mockRejectedValue(new Error('stats broke'));
+
+    const body = await stats();
+
+    expect(body.tautulli).toMatchObject({ isConnected: true });
   });
 
   it('clamps collection stats days to 365 for Tracearr', async () => {

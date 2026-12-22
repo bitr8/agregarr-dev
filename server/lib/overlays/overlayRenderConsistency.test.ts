@@ -1,4 +1,5 @@
 import type { MaintainerrCollection } from '@server/api/maintainerr';
+import { MaintainerrArrAction } from '@server/api/maintainerr';
 import type PlexAPI from '@server/api/plexapi';
 import type { PlexLibraryItem, PlexMetadata } from '@server/api/plexapi';
 import type { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     plex: { libraries: [] },
   },
   base: vi.fn(),
+  NoBasePosterError: class extends Error {},
   writeFile: vi.fn(),
   record: vi.fn(),
 }));
@@ -47,12 +49,17 @@ vi.mock('./PlexBasePosterManager', () => ({
   resolveBasePosterSource: () => 'plex',
   resolveBasePosterSourceWithTrail: () => ({ source: 'plex', tried: [] }),
   plexBasePosterManager: { getBasePosterForOverlay: mocks.base },
+  NoBasePosterError: mocks.NoBasePosterError,
 }));
 
 import * as hashing from '@server/utils/metadataHashing';
 import { NO_SEASON_FALLBACK } from './maintainerrCountdown';
-import { overlayLibraryService as service } from './OverlayLibraryService';
+import {
+  overlayLibraryService as service,
+  TransientOverlayError,
+} from './OverlayLibraryService';
 import { overlayTemplateRenderer } from './OverlayTemplateRenderer';
+import { AGREGARR_OVERLAY_MARKER } from './posterOwnershipMetadata';
 
 const renderService = service as unknown as {
   fetchSeasonImdbRatings: (typeof service)['fetchSeasonImdbRatings'];
@@ -95,6 +102,7 @@ describe('overlay render consistency', () => {
     lockPoster: vi.fn(),
     addLabelToItem: vi.fn(),
     getMetadataBatch: vi.fn().mockResolvedValue(new Map([['season-1', item]])),
+    getMetadataSafe: vi.fn(),
   };
 
   beforeEach(() => {
@@ -140,7 +148,7 @@ describe('overlay render consistency', () => {
       expect(hash.mock.calls[0][0].renderOptions).toEqual(
         enabled
           ? { format: 'jpeg', jpegQuality: 80, chromaSubsampling: '4:4:4' }
-          : undefined
+          : { format: 'webp', marker: 1 }
       );
       const [filename, buffer] = mocks.writeFile.mock.calls[0];
       expect(filename).toMatch(enabled ? /\.jpg$/ : /\.webp$/);
@@ -150,6 +158,99 @@ describe('overlay render consistency', () => {
       expect(mocks.record.mock.calls[0][2]).toBe(hash.mock.results[0].value);
     }
   );
+
+  it.each([
+    [
+      'a failed base poster download as worth retrying',
+      () => mocks.base.mockRejectedValueOnce(new Error('timeout')),
+      true,
+    ],
+    [
+      'no poster while Plex is down as worth retrying',
+      () => {
+        mocks.base.mockRejectedValueOnce(new mocks.NoBasePosterError('none'));
+        plex.getMetadataSafe.mockResolvedValueOnce({ status: 'error' });
+      },
+      true,
+    ],
+    [
+      'no poster anywhere as final',
+      () => {
+        mocks.base.mockRejectedValueOnce(new mocks.NoBasePosterError('none'));
+        plex.getMetadataSafe.mockResolvedValueOnce({ status: 'ok' });
+      },
+      false,
+    ],
+    [
+      'a failed poster upload as worth retrying',
+      () =>
+        plex.uploadPosterFromFile.mockRejectedValueOnce(
+          new Error('ECONNRESET')
+        ),
+      true,
+    ],
+  ])('reports %s', async (_name, fail, transient) => {
+    mocks.settings.overlays.posterizarrIntegrationEnabled = false;
+    const image = await sharp({
+      create: { width: 16, height: 24, channels: 3, background: '#445566' },
+    })
+      .png()
+      .toBuffer();
+    mocks.base.mockResolvedValue({
+      posterBuffer: image,
+      sourceUrl: '/base',
+      filename: 'base.png',
+    });
+    vi.spyOn(
+      overlayTemplateRenderer,
+      'renderOverlayElements'
+    ).mockResolvedValue([{ input: image, left: 0, top: 0 }]);
+    fail();
+
+    const error = await service['applyOverlaysToItem'](
+      plex as unknown as PlexAPI,
+      item as unknown as PlexLibraryItem,
+      [template],
+      'show',
+      '2',
+      'Shows',
+      undefined,
+      NO_SEASON_FALLBACK
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error instanceof TransientOverlayError).toBe(transient);
+  });
+
+  it('skips a marked cached base without compositing or uploading', async () => {
+    mocks.settings.overlays.posterizarrIntegrationEnabled = false;
+    const marked = await sharp({
+      create: { width: 16, height: 24, channels: 3, background: '#445566' },
+    })
+      .withExif({ IFD0: { ImageDescription: AGREGARR_OVERLAY_MARKER } })
+      .webp()
+      .toBuffer();
+    mocks.base.mockResolvedValue({
+      posterBuffer: marked,
+      basePosterChanged: false,
+      sourceUrl: '/base',
+      filename: 'base.webp',
+    });
+    const render = vi.spyOn(overlayTemplateRenderer, 'renderOverlayElements');
+    const result = await service['applyOverlaysToItem'](
+      plex as unknown as PlexAPI,
+      item as unknown as PlexLibraryItem,
+      [template],
+      'show',
+      '2',
+      'Shows',
+      undefined,
+      NO_SEASON_FALLBACK
+    );
+    expect(result).toEqual({ skipped: true });
+    expect(render).not.toHaveBeenCalled();
+    expect(plex.uploadPosterFromFile).not.toHaveBeenCalled();
+  });
 
   it.each([false, true])(
     'only overrides Maintainerr season IMDb context with Posterizarr enabled (%s)',
@@ -169,6 +270,8 @@ describe('overlay render consistency', () => {
       } as OverlayLibraryConfig;
       const collection = {
         type: 'season',
+        isActive: true,
+        arrAction: MaintainerrArrAction.DELETE,
         deleteAfterDays: 30,
         media: [
           { mediaServerId: 'season-1', addDate: new Date().toISOString() },
@@ -207,6 +310,8 @@ describe('overlay render consistency', () => {
       } as OverlayLibraryConfig;
       const collection = {
         type: 'season',
+        isActive: true,
+        arrAction: MaintainerrArrAction.DELETE,
         deleteAfterDays: 30,
         media: [
           { mediaServerId: 'season-1', addDate: new Date().toISOString() },
@@ -225,4 +330,55 @@ describe('overlay render consistency', () => {
       expect(apply.mock.calls[0][8]).toHaveProperty('imdbRating', 7.4);
     }
   );
+
+  it('only draws the season whose collection is active and removes it', async () => {
+    const apply = vi
+      .spyOn(renderService, 'applyOverlaysToItem')
+      .mockResolvedValue({ skipped: false });
+    const season2 = { ...item, ratingKey: 'season-2', index: 2 };
+    const season3 = { ...item, ratingKey: 'season-3', index: 3 };
+    plex.getMetadataBatch.mockResolvedValueOnce(
+      new Map([
+        ['season-1', item],
+        ['season-2', season2],
+        ['season-3', season3],
+      ])
+    );
+    const config = {
+      libraryId: '2',
+      libraryName: 'Shows',
+      mediaType: 'show',
+      fullSyncTargets: ['main'],
+    } as OverlayLibraryConfig;
+    const addDate = new Date().toISOString();
+    const deleting = {
+      type: 'season',
+      isActive: true,
+      arrAction: MaintainerrArrAction.DELETE,
+      deleteAfterDays: 30,
+      media: [{ mediaServerId: 'season-1', addDate }],
+    } as MaintainerrCollection;
+    const unmonitoring = {
+      ...deleting,
+      arrAction: MaintainerrArrAction.UNMONITOR,
+      media: [{ mediaServerId: 'season-2', addDate }],
+    } as MaintainerrCollection;
+    const inactive = {
+      ...deleting,
+      isActive: false,
+      media: [{ mediaServerId: 'season-3', addDate }],
+    } as MaintainerrCollection;
+    const result = await service['applyMaintainerrSeasonOverlays'](
+      plex as unknown as PlexAPI,
+      '2',
+      config,
+      [template],
+      { status: 'ok', collections: [deleting, unmonitoring, inactive] }
+    );
+    expect(plex.getMetadataBatch).toHaveBeenCalledWith(['season-1']);
+    expect(apply).toHaveBeenCalledOnce();
+    expect(apply.mock.calls[0][1]).toMatchObject({ ratingKey: 'season-1' });
+    expect(result.activeSeasonKeys).toEqual(new Set(['season-1']));
+    expect(result.resolutionComplete).toBe(true);
+  });
 });

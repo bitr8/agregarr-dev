@@ -616,15 +616,19 @@ export class HubSyncService {
             // Use the collection name from Plex
             const collectionName = preExistingConfig.name;
 
-            const defaultTemplate = preExistingConfig.autoPosterTemplate
+            const { resolveActiveTemplateId } = await import(
+              '@server/lib/posterTemplates'
+            );
+            const autoPosterTemplate = await resolveActiveTemplateId(
+              preExistingConfig.autoPosterTemplate
+            );
+            const defaultTemplate = autoPosterTemplate
               ? null
               : await (
                   await import('@server/lib/posterGeneration')
                 ).getDefaultPosterTemplate();
             const effectiveTemplateId =
-              preExistingConfig.autoPosterTemplate ??
-              defaultTemplate?.id ??
-              null;
+              autoPosterTemplate ?? defaultTemplate?.id ?? null;
 
             // Fetch collection items from Plex for content grid
             let posterItems: CollectionItemWithPoster[] | undefined;
@@ -634,14 +638,14 @@ export class HubSyncService {
               // Get template to determine how many items we need
               let maxItems = 12; // Default fallback
 
-              if (preExistingConfig.autoPosterTemplate || defaultTemplate) {
+              if (autoPosterTemplate || defaultTemplate) {
                 const { getRepository } = await import('@server/datasource');
                 const { PosterTemplate } = await import(
                   '@server/entity/PosterTemplate'
                 );
                 const templateRepository = getRepository(PosterTemplate);
 
-                const explicitId = preExistingConfig.autoPosterTemplate;
+                const explicitId = autoPosterTemplate;
 
                 const template =
                   defaultTemplate ??
@@ -774,14 +778,14 @@ export class HubSyncService {
               let templateData: unknown = null;
               if (defaultTemplate) {
                 templateData = defaultTemplate.templateData;
-              } else if (preExistingConfig.autoPosterTemplate) {
+              } else if (autoPosterTemplate) {
                 const { getRepository } = await import('@server/datasource');
                 const { PosterTemplate } = await import(
                   '@server/entity/PosterTemplate'
                 );
                 const templateRepo = getRepository(PosterTemplate);
                 const template = await templateRepo.findOne({
-                  where: { id: preExistingConfig.autoPosterTemplate },
+                  where: { id: autoPosterTemplate },
                 });
                 templateData = template?.templateData;
               }
@@ -873,7 +877,7 @@ export class HubSyncService {
                     collectionType: 'pre_existing', // Use pre_existing as the collection type
                     mediaType: preExistingConfig.mediaType,
                     items: posterItems,
-                    autoPosterTemplate: preExistingConfig.autoPosterTemplate,
+                    autoPosterTemplate,
                     itemCount: totalItemCount,
                     conditionCollectionType: 'plex',
                   },
@@ -1769,11 +1773,12 @@ export class HubSyncService {
             );
             // An override is always Agregarr imposing a value, so this
             // path always locks.
-            await plexClient.updateCollectionSortTitle(
+            const written = await plexClient.updateCollectionSortTitle(
               config.collectionRatingKey,
               overrideSortTitle,
               config.titleSort ?? config.name
             );
+            if (written === false) continue;
             // Same reason as the computed branch below: the stored copy is
             // what the UI reads until discovery runs, so leaving it behind
             // means the panel keeps reporting a sort title that was just
@@ -1866,11 +1871,15 @@ export class HubSyncService {
           // collections have none stored, and the skip is gated on the value
           // being defined. Absent means "currently sorts by its name", which
           // is exactly what needs comparing against.
-          await plexClient.updateCollectionSortTitle(
+          const written = await plexClient.updateCollectionSortTitle(
             config.collectionRatingKey,
             sortTitle,
-            config.titleSort ?? config.name
+            // A reset always writes: the stored copy can predate an edit made in Plex.
+            config.sortTitleResetRequested
+              ? undefined
+              : config.titleSort ?? config.name
           );
+          if (written === false) continue;
 
           // Keep the stored copy in step with what was just written.
           // Discovery refreshes it on its own pass, but until that runs the

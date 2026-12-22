@@ -30,6 +30,33 @@ sourceColorsRoutes.get('/', isAuthenticated(), async (req, res) => {
 });
 
 /**
+ * GET /api/v1/source-colors/export
+ * Export all source color schemes as JSON
+ */
+sourceColorsRoutes.get('/export', isAuthenticated(), async (req, res) => {
+  try {
+    const sourceColors = await sourceColorsService.getAllSourceColors();
+
+    const exportData = {
+      sourceColors,
+      exportedAt: new Date().toISOString(),
+      version: '1.0',
+    };
+
+    // Set headers for file download
+    res.set({
+      'Content-Type': 'application/json',
+      'Content-Disposition': 'attachment; filename="source_colors.json"',
+    });
+
+    res.json(exportData);
+  } catch (error) {
+    logger.error('Failed to export source colors:', error);
+    res.status(500).json({ error: 'Failed to export source colors' });
+  }
+});
+
+/**
  * GET /api/v1/source-colors/:sourceType
  * Get specific source color scheme
  */
@@ -133,33 +160,6 @@ sourceColorsRoutes.delete(
     }
   }
 );
-
-/**
- * GET /api/v1/source-colors/export
- * Export all source color schemes as JSON
- */
-sourceColorsRoutes.get('/export', isAuthenticated(), async (req, res) => {
-  try {
-    const sourceColors = await sourceColorsService.getAllSourceColors();
-
-    const exportData = {
-      sourceColors,
-      exportedAt: new Date().toISOString(),
-      version: '1.0',
-    };
-
-    // Set headers for file download
-    res.set({
-      'Content-Type': 'application/json',
-      'Content-Disposition': 'attachment; filename="source_colors.json"',
-    });
-
-    res.json(exportData);
-  } catch (error) {
-    logger.error('Failed to export source colors:', error);
-    res.status(500).json({ error: 'Failed to export source colors' });
-  }
-});
 
 /**
  * POST /api/v1/source-colors/import

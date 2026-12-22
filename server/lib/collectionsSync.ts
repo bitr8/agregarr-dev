@@ -14,6 +14,8 @@ import { collectionSyncService } from './collections/services/CollectionSyncServ
 
 // MAIN COLLECTIONS SYNC SERVICE
 
+const INDIVIDUAL_SYNC_WAIT_MS = 2 * 60 * 60 * 1000;
+
 class CollectionsSync {
   public running = false;
   // Set while waiting for other jobs to finish, before real work begins.
@@ -64,6 +66,11 @@ class CollectionsSync {
 
   public cancel(): void {
     this.cancelled = true;
+    this.rerunRequested = false;
+    if (this.queuedRunTimer) {
+      clearTimeout(this.queuedRunTimer);
+      this.queuedRunTimer = null;
+    }
     collectionSyncService.cancel();
   }
 
@@ -215,7 +222,57 @@ class CollectionsSync {
     }
   }
 
-  public async run(): Promise<void> {
+  private rerunRequested = false;
+  private queuedRunTimer: NodeJS.Timeout | null = null;
+
+  public requestRunAfterCurrent(): void {
+    this.rerunRequested = true;
+  }
+
+  public async run(queued = false): Promise<void | 'skipped'> {
+    if (this.running || this.pending) {
+      if (queued) this.rerunRequested = true;
+      logger.warn('Collections Sync is already running, skipping this run', {
+        label: 'Collections Sync',
+      });
+      return 'skipped';
+    }
+    let result: void | 'skipped';
+    try {
+      result = await this.runClaimed();
+    } catch (error) {
+      // A throw before the try/finally in runClaimed would otherwise leave the claim stuck and block every later sync
+      this.pending = false;
+      if (this.running) {
+        this.running = false;
+        const { IndividualCollectionScheduler } = await import(
+          '@server/lib/collections/services/IndividualCollectionScheduler'
+        );
+        IndividualCollectionScheduler.setFullSyncRunning(false);
+      }
+      throw error;
+    } finally {
+      const retryLater = queued && result === 'skipped' && !this.cancelled;
+      if (this.rerunRequested || retryLater) {
+        this.rerunRequested = false;
+        this.queuedRunTimer = setTimeout(
+          () => {
+            this.queuedRunTimer = null;
+            this.run(true).catch((error) => {
+              logger.error('Queued collections sync failed', {
+                label: 'Collections Sync',
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+          },
+          retryLater ? 30_000 : 0
+        );
+      }
+    }
+    return result;
+  }
+
+  private async runClaimed(): Promise<void | 'skipped'> {
     // This check and the pending claim below are deliberately synchronous.
     // Posterizarr enqueue performs the inverse check, so only one side can win
     // before either path reaches its first await.
@@ -224,7 +281,7 @@ class CollectionsSync {
         'Posterizarr item triggers are running or queued, skipping this Collections Sync; retry manually or wait for the next scheduled run',
         { label: 'Collections Sync' }
       );
-      return;
+      return 'skipped';
     }
 
     // Mark pending (not running) so the UI shows the waiting state without the
@@ -233,6 +290,8 @@ class CollectionsSync {
     // Overlay Application, which waits on collectionsSync.status.running.
     this.pending = true;
     this.cancelled = false;
+    // This run satisfies any request made before it claimed
+    this.rerunRequested = false;
 
     // Check if discovery is running to prevent race conditions
     const { discoveryService } = await import(
@@ -361,7 +420,19 @@ class CollectionsSync {
         }
       );
 
-      await IndividualCollectionScheduler.waitForIndividualSyncsToComplete();
+      const cleared =
+        await IndividualCollectionScheduler.waitForIndividualSyncsToComplete(
+          () => this.cancelled,
+          INDIVIDUAL_SYNC_WAIT_MS
+        );
+      if (!cleared && !this.cancelled) {
+        logger.warn(
+          'Individual collection syncs did not finish in time, skipping this Collections Sync',
+          { label: 'Collections Sync' }
+        );
+        this.pending = false;
+        return 'skipped';
+      }
     }
 
     if (this.cancelled) {

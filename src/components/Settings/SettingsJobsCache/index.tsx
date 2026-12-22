@@ -7,10 +7,15 @@ import PageTitle from '@app/components/Common/PageTitle';
 import Table from '@app/components/Common/Table';
 import useLocale from '@app/hooks/useLocale';
 import globalMessages from '@app/i18n/globalMessages';
+import { formatBytes } from '@app/utils/numberHelpers';
 import { nextRunRelativeTimeProps } from '@app/utils/relativeTimeProps';
 import { Transition } from '@headlessui/react';
-import { PlayIcon, StopIcon } from '@heroicons/react/24/outline';
+import { PlayIcon, StopIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { PencilIcon } from '@heroicons/react/24/solid';
+import type {
+  CacheItem,
+  CacheResponse,
+} from '@server/interfaces/api/settingsInterfaces';
 import type { JobId } from '@server/lib/settings';
 import axios from 'axios';
 import cronstrue from 'cronstrue/i18n';
@@ -19,6 +24,7 @@ import type { MessageDescriptor } from 'react-intl';
 import { defineMessages, FormattedRelativeTime, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
 import useSWR from 'swr';
+import { cronPartsToMinutes, minutesToCronParts } from './jobCron';
 
 const messages: { [messageName: string]: MessageDescriptor } = defineMessages({
   jobsandcache: 'Jobs',
@@ -38,6 +44,8 @@ const messages: { [messageName: string]: MessageDescriptor } = defineMessages({
   cacheDescription:
     'Agregarr caches requests to external API endpoints to optimize performance and avoid making unnecessary API calls.',
   cacheflushed: '{cachename} cache flushed.',
+  cacheflushfailed:
+    'Something went wrong while flushing the {cachename} cache.',
   cachename: 'Cache Name',
   cachehits: 'Hits',
   cachemisses: 'Misses',
@@ -67,7 +75,7 @@ const messages: { [messageName: string]: MessageDescriptor } = defineMessages({
   'plex-collections-quick-syncDescription':
     'Adds newly downloaded items to collections they were missing from, and removes their placeholders.',
   'plex-randomize-home-orderDescription':
-    'Shuffles the home screen order of collections and hubs set to randomize.',
+    'Shuffles the home screen order of collections and hubs set to randomize. A full collections sync also does this at the end of each run.',
   'overlay-applicationDescription':
     'Full pass: re-checks every item in overlay-enabled libraries, skipping unchanged ones.',
   'overlay-quick-syncDescription':
@@ -85,6 +93,7 @@ const messages: { [messageName: string]: MessageDescriptor } = defineMessages({
     'Every {jobScheduleHours, plural, one {hour} other {{jobScheduleHours} hours}}',
   editJobScheduleSelectorMinutes:
     'Every {jobScheduleMinutes, plural, one {minute} other {{jobScheduleMinutes} minutes}}',
+  editJobScheduleSelectorEveryFiveHours: 'Every 5 hours (from midnight)',
   editJobScheduleSelectorSeconds:
     'Every {jobScheduleSeconds, plural, one {second} other {{jobScheduleSeconds} seconds}}',
   editJobScheduleUsePreset: 'Use Preset Intervals',
@@ -173,9 +182,7 @@ const parseCronToInterval = (
       return match ? parseInt(match[1], 10) : undefined;
     } else if (interval === 'minutes') {
       // Pattern: * */{minutes} ...
-      const minutesPart = parts[1];
-      const match = minutesPart.match(/^\*\/(\d+)$/);
-      return match ? parseInt(match[1], 10) : undefined;
+      return cronPartsToMinutes(parts[1], parts[2]);
     } else if (interval === 'hours') {
       // Pattern: 0 */{hours} ...
       const hoursPart = parts[2];
@@ -266,6 +273,12 @@ const SettingsJobs = () => {
   } = useSWR<Job[]>('/api/v1/settings/jobs', {
     refreshInterval: 5000,
   });
+  const { data: cacheData, mutate: cacheRevalidate } = useSWR<CacheResponse>(
+    '/api/v1/settings/cache',
+    {
+      refreshInterval: 10000,
+    }
+  );
 
   const [jobModalState, dispatch] = useReducer(jobModalReducer, {
     isOpen: false,
@@ -319,6 +332,30 @@ const SettingsJobs = () => {
     revalidate();
   };
 
+  const flushCache = async (cache: CacheItem) => {
+    try {
+      await axios.post(`/api/v1/settings/cache/${cache.id}/flush`);
+      addToast(
+        intl.formatMessage(messages.cacheflushed, { cachename: cache.name }),
+        {
+          appearance: 'success',
+          autoDismiss: true,
+        }
+      );
+      cacheRevalidate();
+    } catch (e) {
+      addToast(
+        intl.formatMessage(messages.cacheflushfailed, {
+          cachename: cache.name,
+        }),
+        {
+          appearance: 'error',
+          autoDismiss: true,
+        }
+      );
+    }
+  };
+
   const scheduleJob = async () => {
     let scheduleExpression = '';
 
@@ -351,7 +388,11 @@ const SettingsJobs = () => {
             '*'
           );
         } else if (jobModalState.job?.interval === 'minutes') {
-          jobScheduleCron[1] = `*/${jobModalState.scheduleMinutes}`;
+          const [minutePart, hourPart] = minutesToCronParts(
+            jobModalState.scheduleMinutes
+          );
+          jobScheduleCron[1] = minutePart;
+          jobScheduleCron[2] = hourPart;
         } else if (jobModalState.job?.interval === 'hours') {
           jobScheduleCron[2] = `*/${jobModalState.scheduleHours}`;
         } else {
@@ -539,12 +580,16 @@ const SettingsJobs = () => {
                             ];
                             return presets.map((v) => (
                               <option value={v} key={`jobScheduleMinutes-${v}`}>
-                                {intl.formatMessage(
-                                  messages.editJobScheduleSelectorMinutes,
-                                  {
-                                    jobScheduleMinutes: v,
-                                  }
-                                )}
+                                {v === 300
+                                  ? intl.formatMessage(
+                                      messages.editJobScheduleSelectorEveryFiveHours
+                                    )
+                                  : intl.formatMessage(
+                                      messages.editJobScheduleSelectorMinutes,
+                                      {
+                                        jobScheduleMinutes: v,
+                                      }
+                                    )}
                               </option>
                             ));
                           })()}
@@ -825,6 +870,45 @@ const SettingsJobs = () => {
                       <span>{intl.formatMessage(messages.runnow)}</span>
                     </Button>
                   )}
+                </Table.TD>
+              </tr>
+            ))}
+          </Table.TBody>
+        </Table>
+      </div>
+      <div>
+        <h3 className="heading">{intl.formatMessage(messages.cache)}</h3>
+        <p className="description">
+          {intl.formatMessage(messages.cacheDescription)}
+        </p>
+      </div>
+      <div className="section">
+        <Table>
+          <thead>
+            <tr>
+              <Table.TH>{intl.formatMessage(messages.cachename)}</Table.TH>
+              <Table.TH>{intl.formatMessage(messages.cachehits)}</Table.TH>
+              <Table.TH>{intl.formatMessage(messages.cachemisses)}</Table.TH>
+              <Table.TH>{intl.formatMessage(messages.cachekeys)}</Table.TH>
+              <Table.TH>{intl.formatMessage(messages.cacheksize)}</Table.TH>
+              <Table.TH>{intl.formatMessage(messages.cachevsize)}</Table.TH>
+              <Table.TH></Table.TH>
+            </tr>
+          </thead>
+          <Table.TBody>
+            {cacheData?.apiCaches.map((cache) => (
+              <tr key={`cache-list-${cache.id}`}>
+                <Table.TD>{cache.name}</Table.TD>
+                <Table.TD>{intl.formatNumber(cache.stats.hits)}</Table.TD>
+                <Table.TD>{intl.formatNumber(cache.stats.misses)}</Table.TD>
+                <Table.TD>{intl.formatNumber(cache.stats.keys)}</Table.TD>
+                <Table.TD>{formatBytes(cache.stats.ksize)}</Table.TD>
+                <Table.TD>{formatBytes(cache.stats.vsize)}</Table.TD>
+                <Table.TD alignText="right">
+                  <Button buttonType="danger" onClick={() => flushCache(cache)}>
+                    <TrashIcon />
+                    <span>{intl.formatMessage(messages.flushcache)}</span>
+                  </Button>
                 </Table.TD>
               </tr>
             ))}

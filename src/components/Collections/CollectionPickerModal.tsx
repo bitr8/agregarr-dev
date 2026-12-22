@@ -83,12 +83,22 @@ const CollectionPickerModal: React.FC<CollectionPickerModalProps> = ({
     });
   };
 
-  const selectAll = () =>
+  const selectAll = () => {
+    setSourceSelections((prev) => {
+      const next = { ...prev };
+      filtered.forEach((i) => {
+        if (i.sources?.length) {
+          next[i.id] = new Set(i.sources.map((s) => s.id));
+        }
+      });
+      return next;
+    });
     setSelectedIds((prev) => {
       const next = new Set(prev);
       filtered.forEach((i) => next.add(i.id));
       return next;
     });
+  };
   const deselectAll = () =>
     setSelectedIds((prev) => {
       const next = new Set(prev);

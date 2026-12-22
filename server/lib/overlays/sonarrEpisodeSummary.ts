@@ -40,7 +40,26 @@ export type SonarrEpisodeSummary = {
   daysUntilNextUndownloadedEpisode?: number;
   nextUndownloadedSeasonNumber?: number;
   nextUndownloadedEpisodeNumber?: number;
+  episodeAirDate?: string;
+  daysSinceEpisodeAired?: number;
+  episodeFinaleType?: SonarrFinaleType;
+  seasonReleaseStatus?: 'upcoming' | 'airing' | 'complete';
+  seasonCompletedDate?: string;
+  daysSinceSeasonCompleted?: number;
+  releasedEpisodeCount?: number;
+  localReleasedEpisodeCount?: number;
+  missingReleasedEpisodeCount?: number;
+  seasonLocalStatus?: 'all' | 'partial' | 'none';
+  releasedSeasonCount?: number;
+  completeSeasonCount?: number;
+  missingReleasedSeasonCount?: number;
+  partialReleasedSeasonCount?: number;
 };
+
+export interface SonarrEpisodeScope {
+  seasonNumber: number;
+  episodeNumber?: number;
+}
 
 export const SONARR_EPISODE_SUMMARY_FIELDS = [
   'episodesAiringToday',
@@ -66,6 +85,20 @@ export const SONARR_EPISODE_SUMMARY_FIELDS = [
   'daysUntilNextUndownloadedEpisode',
   'nextUndownloadedSeasonNumber',
   'nextUndownloadedEpisodeNumber',
+  'episodeAirDate',
+  'daysSinceEpisodeAired',
+  'episodeFinaleType',
+  'seasonReleaseStatus',
+  'seasonCompletedDate',
+  'daysSinceSeasonCompleted',
+  'releasedEpisodeCount',
+  'localReleasedEpisodeCount',
+  'missingReleasedEpisodeCount',
+  'seasonLocalStatus',
+  'releasedSeasonCount',
+  'completeSeasonCount',
+  'missingReleasedSeasonCount',
+  'partialReleasedSeasonCount',
 ] as const satisfies readonly (keyof SonarrEpisodeSummary)[];
 
 interface DatedEpisode {
@@ -80,14 +113,22 @@ interface DatedEpisode {
   hasFile: boolean;
 }
 
+const summariseDated = (e: SonarrEpisodeRow) => {
+  if (!e.airDateUtc || Number.isNaN(new Date(e.airDateUtc).getTime())) return;
+  return {
+    airDateUtc: e.airDateUtc,
+    daysSince: calculateDaysSince(toServerCalendarDate(e.airDateUtc)),
+  };
+};
+
 const byAirOrder = (a: DatedEpisode, b: DatedEpisode) =>
   a.instant - b.instant || a.season - b.season || a.episode - b.episode;
 
 /** Show-level episode events from a tracked series' Sonarr list; specials and undated episodes ignored. */
 export function summariseSonarrEpisodes(
-  episodes: readonly SonarrEpisodeRow[]
+  episodes: readonly SonarrEpisodeRow[],
+  now = Date.now()
 ): SonarrEpisodeSummary {
-  const now = Date.now();
   const byKey = new Map<string, DatedEpisode>();
   for (const e of episodes) {
     if (e.seasonNumber <= 0 || !e.airDateUtc) continue;
@@ -165,6 +206,119 @@ export function summariseSonarrEpisodes(
   return summary;
 }
 
+const isFinaleFlag = (e: SonarrEpisodeRow) =>
+  e.finaleType === 'season' || e.finaleType === 'series';
+
+const airedAt = (e: SonarrEpisodeRow, now: number) => {
+  const instant = e.airDateUtc ? new Date(e.airDateUtc).getTime() : NaN;
+  return !Number.isNaN(instant) && instant <= now;
+};
+
+interface SeasonStats {
+  total: number;
+  aired: number;
+  local: number;
+  finaleAired: boolean;
+  lastAirDateUtc?: string;
+  lastInstant?: number;
+}
+
+function seasonStats(rows: readonly SonarrEpisodeRow[], now: number) {
+  const stats = new Map<number, SeasonStats>();
+  for (const e of rows) {
+    if (e.seasonNumber <= 0) continue;
+    const st = stats.get(e.seasonNumber) ?? {
+      total: 0,
+      aired: 0,
+      local: 0,
+      finaleAired: false,
+    };
+    st.total++;
+    if (airedAt(e, now)) {
+      st.aired++;
+      if (e.hasFile) st.local++;
+      if (isFinaleFlag(e)) st.finaleAired = true;
+      const instant = new Date(e.airDateUtc as string).getTime();
+      if (st.lastInstant === undefined || instant > st.lastInstant) {
+        st.lastInstant = instant;
+        st.lastAirDateUtc = e.airDateUtc;
+      }
+    }
+    stats.set(e.seasonNumber, st);
+  }
+  const status = (n: number, st: SeasonStats) =>
+    st.aired === 0
+      ? 'upcoming'
+      : st.aired < st.total
+      ? 'airing'
+      : st.finaleAired ||
+        [...stats].some(([other, o]) => other > n && o.aired > 0)
+      ? 'complete'
+      : undefined;
+  return { stats, status };
+}
+
+const localStatus = (st: SeasonStats) =>
+  st.aired === 0
+    ? undefined
+    : st.local === st.aired
+    ? 'all'
+    : st.local === 0
+    ? 'none'
+    : 'partial';
+
+/** Release completion and local availability of one season from the show's merged rows. */
+export function summariseSeasonCompletion(
+  rows: readonly SonarrEpisodeRow[],
+  seasonNumber: number,
+  now = Date.now()
+): SonarrEpisodeSummary {
+  const { stats, status } = seasonStats(rows, now);
+  const st = stats.get(seasonNumber);
+  if (!st) return {};
+  const summary: SonarrEpisodeSummary = {
+    releasedEpisodeCount: st.aired,
+    localReleasedEpisodeCount: st.local,
+    missingReleasedEpisodeCount: st.aired - st.local,
+  };
+  const releaseStatus = status(seasonNumber, st);
+  if (releaseStatus) summary.seasonReleaseStatus = releaseStatus;
+  if (releaseStatus === 'complete' && st.lastAirDateUtc) {
+    summary.seasonCompletedDate = st.lastAirDateUtc;
+    summary.daysSinceSeasonCompleted = calculateDaysSince(
+      toServerCalendarDate(st.lastAirDateUtc)
+    );
+  }
+  const local = localStatus(st);
+  if (local) summary.seasonLocalStatus = local;
+  return summary;
+}
+
+/** Released-but-missing rollup across a show's seasons from its merged rows. */
+export function summariseShowCompletion(
+  rows: readonly SonarrEpisodeRow[],
+  now = Date.now()
+): SonarrEpisodeSummary {
+  const { stats, status } = seasonStats(rows, now);
+  if (stats.size === 0) return {};
+  const released = [...stats].filter(([, st]) => st.aired > 0);
+  return {
+    releasedSeasonCount: released.length,
+    completeSeasonCount: [...stats].filter(
+      ([n, st]) => status(n, st) === 'complete'
+    ).length,
+    missingReleasedSeasonCount: released.filter(([, st]) => st.local === 0)
+      .length,
+    partialReleasedSeasonCount: released.filter(
+      ([, st]) => st.local > 0 && st.local < st.aired
+    ).length,
+    missingReleasedEpisodeCount: released.reduce(
+      (sum, [, st]) => sum + st.aired - st.local,
+      0
+    ),
+  };
+}
+
 /** One row per season/episode across instances: the first instance's row, finale type from any, hasFile if any has the file. */
 export function mergeSonarrEpisodes<T extends SonarrEpisodeRow>(
   lists: readonly (readonly T[])[]
@@ -198,13 +352,45 @@ const episodeKey = (e: { seasonNumber: number; episodeNumber: number }) =>
  * Summary across Sonarr instances. hasFile is true if any instance has the file;
  * the undownloaded candidate is picked per instance so a row's date and monitored
  * flag always come from the same instance.
- * The downloaded flags describe the episodes the next-episode / next-season countdowns resolved to.
+ * The downloaded flags describe the episodes the next-episode / next-season countdowns resolved to
+ * and are only set for the whole show. With a scope the event fields cover that season or episode only.
  */
 export function summariseSonarrEpisodeLists(
-  lists: readonly (readonly SonarrEpisodeRow[])[],
-  targets: NextEpisodeTargets = {}
+  allLists: readonly (readonly SonarrEpisodeRow[])[],
+  targets: NextEpisodeTargets = {},
+  scope?: SonarrEpisodeScope
 ): SonarrEpisodeSummary {
-  const summary = summariseSonarrEpisodes(lists.flat());
+  if (scope && scope.seasonNumber <= 0) return {};
+  const inScope = (e: SonarrEpisodeRow) =>
+    e.seasonNumber === scope?.seasonNumber &&
+    (scope.episodeNumber === undefined ||
+      e.episodeNumber === scope.episodeNumber);
+  const lists = scope ? allLists.map((l) => l.filter(inScope)) : allLists;
+  if (scope && lists.every((l) => l.length === 0)) return {};
+  const now = Date.now();
+  const summary = summariseSonarrEpisodes(lists.flat(), now);
+
+  if (scope?.episodeNumber !== undefined) {
+    const [row] = mergeSonarrEpisodes(lists);
+    const dated = lists.flat().map(summariseDated).find(Boolean);
+    if (dated) {
+      summary.episodeAirDate = dated.airDateUtc;
+      summary.daysSinceEpisodeAired = dated.daysSince;
+    } else {
+      delete summary.episodesAiringToday;
+    }
+    if (FINALE_TYPES.includes(row.finaleType ?? '')) {
+      summary.episodeFinaleType = row.finaleType as SonarrFinaleType;
+    }
+  } else {
+    const merged = mergeSonarrEpisodes(allLists);
+    Object.assign(
+      summary,
+      scope
+        ? summariseSeasonCompletion(merged, scope.seasonNumber, now)
+        : summariseShowCompletion(merged, now)
+    );
+  }
 
   const filed = new Set<string>();
   const known = new Set<string>();
@@ -214,10 +400,10 @@ export function summariseSonarrEpisodeLists(
   }
   const downloaded = (t: { seasonNumber: number; episodeNumber: number }) =>
     known.has(episodeKey(t)) ? filed.has(episodeKey(t)) : undefined;
-  if (targets.nextEpisode) {
+  if (!scope && targets.nextEpisode) {
     summary.nextEpisodeDownloaded = downloaded(targets.nextEpisode);
   }
-  if (targets.nextSeason) {
+  if (!scope && targets.nextSeason) {
     summary.nextSeasonDownloaded = downloaded(targets.nextSeason);
   }
 
@@ -252,4 +438,45 @@ export function summariseSonarrEpisodeLists(
   }
 
   return summary;
+}
+
+function guidId(
+  guids: readonly { id?: string }[] | undefined,
+  prefix: 'tmdb' | 'tvdb'
+): number | undefined {
+  const match = guids
+    ?.find((g) => g.id?.startsWith(`${prefix}://`))
+    ?.id?.match(/\/\/(\d+)/);
+  return match ? parseInt(match[1]) : undefined;
+}
+
+/** The show ids and season/episode scope for a season or episode item, read from its parent show's Guids. */
+export function sonarrChildScope(
+  item: { type?: string; index?: number; parentIndex?: number },
+  parentGuids: readonly { id?: string }[] | undefined,
+  overrides?: { seasonNumber?: number; episodeNumber?: number }
+):
+  | {
+      tmdbId?: number;
+      tvdbId?: number;
+      scope: SonarrEpisodeScope;
+    }
+  | undefined {
+  if (!parentGuids || (item.type !== 'season' && item.type !== 'episode')) {
+    return undefined;
+  }
+  const seasonNumber =
+    overrides?.seasonNumber ??
+    (item.type === 'season' ? item.index : item.parentIndex);
+  const episodeNumber =
+    item.type === 'episode'
+      ? overrides?.episodeNumber ?? item.index
+      : undefined;
+  if (seasonNumber === undefined || seasonNumber <= 0) return undefined;
+  if (item.type === 'episode' && episodeNumber === undefined) return undefined;
+  return {
+    tmdbId: guidId(parentGuids, 'tmdb'),
+    tvdbId: guidId(parentGuids, 'tvdb'),
+    scope: { seasonNumber, episodeNumber },
+  };
 }

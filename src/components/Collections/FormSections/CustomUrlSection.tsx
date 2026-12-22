@@ -24,7 +24,7 @@ const messages = defineMessages({
   letterboxdWatchlistUrl: 'Letterboxd Watchlist URL',
   letterboxdWatchlistHelp: 'Enter the full URL to your Letterboxd watchlist.',
   anilistUrlExample:
-    'Example: https://anilist.co/animelist/listname or https://anilist.co/user/username/animelist/listname',
+    'Example: https://anilist.co/user/username/animelist/listname or https://anilist.co/search/anime?genres=Comedy',
   tvdbUrlExample:
     'Examples: https://thetvdb.com/lists/matrix (official list) or https://thetvdb.com/lists/7149 (user list)',
   mdblistUrlExample: 'Example: https://mdblist.com/lists/username/list-name',
@@ -395,7 +395,7 @@ const CustomUrlSection = ({
             type="url"
             id="anilistCustomListUrl"
             name="anilistCustomListUrl"
-            placeholder="https://anilist.co/animelist/{listname} or https://anilist.co/user/{username}/animelist/{listname}"
+            placeholder="https://anilist.co/user/{username}/animelist/{listname}"
             className="flex-1 rounded-md border border-gray-600 bg-gray-700 px-3 py-2 text-white placeholder-gray-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500"
           />
           {fetchAnilistTitle && (

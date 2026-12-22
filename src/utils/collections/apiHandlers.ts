@@ -382,6 +382,9 @@ export const saveIndividualConfigs = async (
         ...(collectionConfig.minimumImdbVotes !== undefined && {
           minimumImdbVotes: collectionConfig.minimumImdbVotes,
         }),
+        ...(collectionConfig.minimumRuntime !== undefined && {
+          minimumRuntime: collectionConfig.minimumRuntime,
+        }),
         ...(collectionConfig.minimumRottenTomatoesRating !== undefined && {
           minimumRottenTomatoesRating:
             collectionConfig.minimumRottenTomatoesRating,

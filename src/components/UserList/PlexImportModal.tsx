@@ -1,6 +1,5 @@
 import Alert from '@app/components/Common/Alert';
 import Modal from '@app/components/Common/Modal';
-import useSettings from '@app/hooks/useSettings';
 import globalMessages from '@app/i18n/globalMessages';
 import axios from 'axios';
 import { useState } from 'react';
@@ -20,13 +19,10 @@ const messages = defineMessages({
     '<strong>{userCount}</strong> Plex {userCount, plural, one {user} other {users}} imported successfully!',
   user: 'User',
   nouserstoimport: 'There are no Plex users to import.',
-  newplexsigninenabled:
-    'The <strong>Enable New Plex Sign-In</strong> setting is currently enabled. Plex users with library access do not need to be imported in order to sign in.',
 });
 
 const PlexImportModal = ({ onCancel, onComplete }: PlexImportProps) => {
   const intl = useIntl();
-  const settings = useSettings();
   const { addToast } = useToasts();
   const [isImporting, setImporting] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
@@ -115,16 +111,6 @@ const PlexImportModal = ({ onCancel, onComplete }: PlexImportProps) => {
     >
       {data?.length ? (
         <>
-          {settings.currentSettings.newPlexLogin && (
-            <Alert
-              title={intl.formatMessage(messages.newplexsigninenabled, {
-                strong: (msg: React.ReactNode) => (
-                  <strong className="font-semibold text-white">{msg}</strong>
-                ),
-              })}
-              type="info"
-            />
-          )}
           <div className="flex flex-col">
             <div className="-mx-4 sm:mx-0">
               <div className="inline-block min-w-full py-2 align-middle">

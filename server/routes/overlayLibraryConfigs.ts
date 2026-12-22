@@ -190,6 +190,10 @@ router.post('/:libraryId', async (req, res, next) => {
       if ('enableEpisodeScanning' in req.body) {
         config.enableEpisodeScanning = !!req.body.enableEpisodeScanning;
       }
+      if ('qualityMonitoredSeasonsOnly' in req.body) {
+        config.qualityMonitoredSeasonsOnly =
+          !!req.body.qualityMonitoredSeasonsOnly;
+      }
       if ('enableMaintainerrSeasonOverlays' in req.body) {
         config.enableMaintainerrSeasonOverlays =
           !!req.body.enableMaintainerrSeasonOverlays;
@@ -211,6 +215,7 @@ router.post('/:libraryId', async (req, res, next) => {
         quickSyncTargets,
         tmdbLanguage: tmdbLanguage || undefined,
         enableEpisodeScanning: !!req.body.enableEpisodeScanning,
+        qualityMonitoredSeasonsOnly: !!req.body.qualityMonitoredSeasonsOnly,
         enableMaintainerrSeasonOverlays:
           !!req.body.enableMaintainerrSeasonOverlays,
         requireAllSeasonsLeaving: !!req.body.requireAllSeasonsLeaving,

@@ -61,6 +61,10 @@ dashboardRoutes.get('/stats', isAuthenticated(), async (req, res) => {
           }
         }
 
+        if (!tracearrActive) {
+          await tautulli.getInfo();
+        }
+
         // Get collection stats and weekly activity stats
         const [collectionStats, weeklyMovies, weeklyTV] = tracearrActive
           ? await getTracearrDashboardInputs(collectionRatingKeys)

@@ -2,7 +2,6 @@ import ImdbRatingsAPI from '@server/api/imdbRatings';
 import RottenTomatoes from '@server/api/rottentomatoes';
 import TheMovieDb from '@server/api/themoviedb';
 import { getRepository } from '@server/datasource';
-import { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
 import type {
   OverlayTileElementProps,
   OverlayVariableElementProps,
@@ -13,6 +12,7 @@ import {
 } from '@server/entity/OverlayTemplate';
 import { sampleCollectionRankContext } from '@server/lib/overlays/collectionRank';
 import { hasEffectiveCondition } from '@server/lib/overlays/conditionEvaluator';
+import { deleteOverlayTemplate } from '@server/lib/overlays/deleteOverlayTemplate';
 import { extractStreamingProvider } from '@server/lib/overlays/OverlayContextBuilder';
 import { overlayOutputFormat } from '@server/lib/overlays/overlayOutputQuality';
 import { createOverlayPreviewArtwork } from '@server/lib/overlays/overlayPreviewArtwork';
@@ -725,50 +725,25 @@ router.delete('/:id', async (req, res, next) => {
     }
 
     const templateId = parseInt(req.params.id);
-    const templateRepository = getRepository(OverlayTemplate);
+    const result = await deleteOverlayTemplate(templateId);
 
-    const template = await templateRepository.findOne({
-      where: { id: templateId, isActive: true },
-    });
-
-    if (!template) {
+    if (result.status === 'not_found') {
       return res.status(404).json({
         error: 'Template not found',
       });
     }
 
     // Prevent deleting system default templates
-    if (template.isDefault) {
+    if (result.status === 'forbidden') {
       return res.status(403).json({
         error: 'Cannot delete system default templates',
       });
     }
 
-    // Hard delete user-created templates
-    await templateRepository.remove(template);
-
-    // Clean up orphaned references in library configs
-    const libraryConfigRepository = getRepository(OverlayLibraryConfig);
-    const allLibraryConfigs = await libraryConfigRepository.find();
-
-    let cleanedConfigsCount = 0;
-    for (const config of allLibraryConfigs) {
-      const originalLength = config.enabledOverlays.length;
-      config.enabledOverlays = config.enabledOverlays.filter(
-        (overlay) => overlay.templateId !== templateId
-      );
-
-      // Only save if we actually removed something
-      if (config.enabledOverlays.length < originalLength) {
-        await libraryConfigRepository.save(config);
-        cleanedConfigsCount++;
-      }
-    }
-
     logger.info('Deleted overlay template', {
-      templateId: template.id,
-      name: template.name,
-      cleanedLibraryConfigs: cleanedConfigsCount,
+      templateId,
+      name: result.name,
+      cleanedLibraryConfigs: result.cleanedLibraryConfigs,
       userId: req.user?.id,
     });
 

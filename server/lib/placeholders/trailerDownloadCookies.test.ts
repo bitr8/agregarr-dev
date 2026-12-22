@@ -11,6 +11,9 @@ vi.mock('child_process', () => ({ spawn: spawnMock, execFile: execFileMock }));
 vi.mock('@server/logger', () => ({
   default: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+vi.mock('fs/promises', () => ({
+  default: { access: vi.fn().mockResolvedValue(undefined) },
+}));
 vi.mock('./youtubeCookies', () => ({
   getYoutubeCookiesState: stateMock,
   youtubeCookiesPath: () => '/cfg/youtube-cookies.txt',
@@ -82,6 +85,13 @@ describe('downloadWithYtDlp argv', () => {
     await downloadWithYtDlp('https://youtu.be/x', '/tmp/100%(id)s_trailer.mp4');
     const args = spawnMock.mock.calls[0][1] as string[];
     expect(args[args.indexOf('-o') + 1]).toBe('/tmp/100%%(id)s_trailer.mp4');
+  });
+
+  it('caps the download size', async () => {
+    await downloadWithYtDlp('https://youtu.be/x', '/tmp/out.mp4');
+    const args = spawnMock.mock.calls[0][1] as string[];
+    expect(args[args.indexOf('--max-filesize') + 1]).toBe('500M');
+    expect(args).toContain('--part');
   });
 
   it('keeps the binary from YT_DLP_PATH', async () => {

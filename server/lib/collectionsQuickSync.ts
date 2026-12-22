@@ -16,6 +16,11 @@ interface MissingItemMatch {
   missingItem: CollectionMissingItems;
 }
 
+interface SwapTarget {
+  config: CollectionConfig;
+  collectionRatingKey: string;
+}
+
 export interface ItemQuickSyncResult {
   libraryId: string;
   title: string;
@@ -242,6 +247,8 @@ class CollectionsQuickSync {
           );
 
           placeholdersDeleted += cleanupResult.deletedCount;
+          collectionsUpdated += cleanupResult.collectionsUpdated;
+          itemsAdded += cleanupResult.itemsAdded;
           if (cleanupResult.cleanedEntries.length > 0) {
             const existing = foldersNeedingScanByLibrary.get(library.key) || [];
             foldersNeedingScanByLibrary.set(library.key, [
@@ -416,8 +423,10 @@ class CollectionsQuickSync {
         libraryId,
         title: metadata.title,
         itemsMatched: collectionResult.matched,
-        collectionsUpdated: collectionResult.collectionsUpdated,
-        itemsAdded: collectionResult.itemsAdded,
+        collectionsUpdated:
+          collectionResult.collectionsUpdated +
+          cleanupResult.collectionsUpdated,
+        itemsAdded: collectionResult.itemsAdded + cleanupResult.itemsAdded,
         placeholdersDeleted: cleanupResult.deletedCount,
       };
 
@@ -443,6 +452,126 @@ class CollectionsQuickSync {
   }
 
   /**
+   * Ensure recent items that are still placeholders carry the exclusion label,
+   * so a late-indexed or re-added placeholder cannot leak into filtered hubs.
+   */
+  private async ensurePlaceholderLabels(
+    recentItems: PlexLibraryItem[],
+    libraryId: string,
+    plexClient: PlexAPI
+  ): Promise<void> {
+    try {
+      const settings = getSettings();
+      const configIds = (settings.plex.collectionConfigs ?? [])
+        .filter(
+          (c) =>
+            (Array.isArray(c.libraryId)
+              ? c.libraryId.includes(libraryId)
+              : c.libraryId === libraryId) && placeholdersEnabled(c)
+        )
+        .map((c) => c.id);
+      if (configIds.length === 0) return;
+
+      const { placeholderContextService } = await import(
+        '@server/lib/placeholders/services/PlaceholderContextService'
+      );
+      const libraryType = settings.plex.libraries?.find(
+        (l) => l.key === libraryId
+      )?.type;
+      const mediaType = libraryType === 'show' ? 'tv' : 'movie';
+      const records = (
+        await getRepository(ComingSoonItem)
+          .createQueryBuilder('placeholder')
+          .where('placeholder.mediaType = :mediaType', { mediaType })
+          .getMany()
+      ).filter((r) =>
+        configIds.includes(r.configId.replace(/-source-\d+$/, ''))
+      );
+      const dbRecordsByTmdb = new Map<number, typeof records>();
+      for (const r of records) {
+        const list = dbRecordsByTmdb.get(r.tmdbId) ?? [];
+        list.push(r);
+        dbRecordsByTmdb.set(r.tmdbId, list);
+      }
+      const editionTitles =
+        mediaType === 'tv'
+          ? ['trailer', 'placeholder', 'coming soon']
+          : ['trailer'];
+
+      for (const item of recentItems) {
+        const extended = item as PlexLibraryItem & {
+          childCount?: number;
+          Children?: { Metadata?: unknown[]; Directory?: unknown[] };
+          seasonCount?: number;
+          leafCount?: number;
+          Label?: { tag: string }[];
+        };
+        if (
+          extended.Label?.some(
+            (l) => l.tag?.toLowerCase() === 'trailer-placeholder'
+          )
+        ) {
+          continue;
+        }
+
+        const tmdbId = this.extractTmdbId(item);
+        const reason: 'db' | 'edition' | undefined =
+          tmdbId !== undefined &&
+          dbRecordsByTmdb
+            .get(tmdbId)
+            ?.some((r) => r.plexRatingKey === item.ratingKey)
+            ? 'db'
+            : editionTitles.includes(
+                extended.editionTitle?.toLowerCase().trim() ?? ''
+              )
+            ? 'edition'
+            : undefined;
+        if (!reason) continue;
+
+        if (
+          !placeholderContextService.isPlaceholderItem({
+            type: extended.type,
+            guid: extended.guid,
+            editionTitle: extended.editionTitle,
+            Guid: extended.Guid,
+            childCount: extended.childCount,
+            Children: extended.Children,
+            seasonCount: extended.seasonCount,
+            leafCount: extended.leafCount,
+          })
+        ) {
+          continue;
+        }
+
+        try {
+          await plexClient.addLabelToItem(
+            item.ratingKey,
+            'trailer-placeholder'
+          );
+          logger.info('Quick sync: applied missing placeholder label', {
+            label: 'Collections Quick Sync',
+            title: item.title,
+            ratingKey: item.ratingKey,
+            reason,
+          });
+        } catch (error) {
+          logger.warn('Quick sync: failed to apply placeholder label', {
+            label: 'Collections Quick Sync',
+            title: item.title,
+            ratingKey: item.ratingKey,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } catch (error) {
+      logger.warn('Quick sync: placeholder label check failed', {
+        label: 'Collections Quick Sync',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
    * Check recently added Plex items against placeholders and delete placeholders for real items
    * This prevents placeholder accumulation when real content is added
    */
@@ -454,7 +583,11 @@ class CollectionsQuickSync {
     deletedCount: number;
     affectedLibraries: Set<string>;
     cleanedEntries: GhostDeletion[];
+    itemsAdded: number;
+    collectionsUpdated: number;
   }> {
+    await this.ensurePlaceholderLabels(recentItems, libraryId, plexClient);
+
     const placeholderRepository = getRepository(ComingSoonItem);
     const { placeholderContextService } = await import(
       '@server/lib/placeholders/services/PlaceholderContextService'
@@ -467,8 +600,11 @@ class CollectionsQuickSync {
     );
 
     let deletedCount = 0;
+    let itemsAdded = 0;
+    let collectionsUpdated = 0;
     const affectedLibraries = new Set<string>();
     const cleanedEntries: GhostDeletion[] = [];
+    const exclusionCache = new Map<string, Set<string>>();
 
     // Get all placeholders for this library
     const settings = getSettings();
@@ -482,7 +618,13 @@ class CollectionsQuickSync {
     );
 
     if (!collectionsForLibrary || collectionsForLibrary.length === 0) {
-      return { deletedCount: 0, affectedLibraries, cleanedEntries };
+      return {
+        deletedCount: 0,
+        affectedLibraries,
+        cleanedEntries,
+        itemsAdded: 0,
+        collectionsUpdated: 0,
+      };
     }
 
     const configIds = collectionsForLibrary.map((c) => c.id);
@@ -493,7 +635,13 @@ class CollectionsQuickSync {
       .getMany();
 
     if (placeholders.length === 0) {
-      return { deletedCount: 0, affectedLibraries, cleanedEntries };
+      return {
+        deletedCount: 0,
+        affectedLibraries,
+        cleanedEntries,
+        itemsAdded: 0,
+        collectionsUpdated: 0,
+      };
     }
 
     logger.info('Checking recently added items against placeholders', {
@@ -602,6 +750,17 @@ class CollectionsQuickSync {
         continue;
       }
 
+      const swapTargets =
+        libraryMediaType === 'movie'
+          ? await this.planRealItemAdds(
+              allPlaceholderRecords,
+              recentItem,
+              collectionsForLibrary,
+              plexClient,
+              exclusionCache
+            )
+          : [];
+
       // Resolve the file from a record whose config is on THIS library (C2/§7),
       // not allPlaceholderRecords[0] blindly (its root may differ).
       const recordForFile =
@@ -687,6 +846,15 @@ class CollectionsQuickSync {
 
       // Delete ALL database records for this placeholder across ALL collections
       if (fileDeleted) {
+        if (swapTargets.length > 0) {
+          const swapped = await this.applyRealItemAdds(
+            swapTargets,
+            recentItem,
+            plexClient
+          );
+          itemsAdded += swapped.itemsAdded;
+          collectionsUpdated += swapped.collectionsUpdated;
+        }
         try {
           await placeholderRepository.remove(allPlaceholderRecords);
           deletedCount += allPlaceholderRecords.length;
@@ -719,7 +887,125 @@ class CollectionsQuickSync {
       });
     }
 
-    return { deletedCount, affectedLibraries, cleanedEntries };
+    return {
+      deletedCount,
+      affectedLibraries,
+      cleanedEntries,
+      itemsAdded,
+      collectionsUpdated,
+    };
+  }
+
+  // Reads only; the adds happen once the placeholder file is actually gone
+  private async planRealItemAdds(
+    records: ComingSoonItem[],
+    realItem: PlexLibraryItem,
+    libraryConfigs: CollectionConfig[],
+    plexClient: PlexAPI,
+    exclusionCache: Map<string, Set<string>>
+  ): Promise<SwapTarget[]> {
+    const targets: SwapTarget[] = [];
+    for (const config of libraryConfigs) {
+      const placeholderKeys = new Set(
+        records
+          .filter((r) => r.configId.replace(/-source-\d+$/, '') === config.id)
+          .map((r) => r.plexRatingKey)
+          .filter((k): k is string => !!k)
+      );
+      if (placeholderKeys.size === 0 || this.needsResync(config)) continue;
+      const isSmart =
+        config.showUnwatchedOnly &&
+        !(config.type === 'overseerr' && config.subtype === 'users');
+      if (isSmart) continue;
+      const collectionKeys = config.collectionRatingKeys?.length
+        ? config.collectionRatingKeys
+        : config.collectionRatingKey
+        ? [config.collectionRatingKey]
+        : [];
+      if (collectionKeys.length === 0) continue;
+
+      try {
+        const excluded = [
+          ...(await this.resolveCollectionExcludedKeys(
+            config,
+            plexClient,
+            exclusionCache,
+            true
+          )),
+          ...(await this.resolveLabelExcludedKeys(
+            config,
+            plexClient,
+            exclusionCache,
+            true
+          )),
+        ];
+        if (excluded.includes(realItem.ratingKey)) continue;
+      } catch (error) {
+        logger.warn('Could not check exclusions for placeholder swap', {
+          label: 'Collections Quick Sync',
+          configId: config.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+
+      for (const collectionRatingKey of collectionKeys) {
+        try {
+          const members = await plexClient.getCollectionItemsOrThrow(
+            collectionRatingKey
+          );
+          if (
+            !members.includes(realItem.ratingKey) &&
+            members.some((m) => placeholderKeys.has(m))
+          ) {
+            targets.push({ config, collectionRatingKey });
+          }
+        } catch (error) {
+          logger.warn('Could not read collection for placeholder swap', {
+            label: 'Collections Quick Sync',
+            collectionRatingKey,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
+    return targets;
+  }
+
+  // Appended at the end; the next full sync restores order
+  private async applyRealItemAdds(
+    targets: SwapTarget[],
+    realItem: PlexLibraryItem,
+    plexClient: PlexAPI
+  ): Promise<{ itemsAdded: number; collectionsUpdated: number }> {
+    let itemsAdded = 0;
+    let collectionsUpdated = 0;
+    for (const { config, collectionRatingKey } of targets) {
+      try {
+        const { successful } = await plexClient.addItemsToCollection(
+          collectionRatingKey,
+          [{ ratingKey: realItem.ratingKey, title: realItem.title }]
+        );
+        if (successful > 0) {
+          itemsAdded += successful;
+          collectionsUpdated++;
+          logger.info('Added real item to collection its placeholder was in', {
+            label: 'Collections Quick Sync',
+            title: realItem.title,
+            collectionName: config.name,
+            collectionRatingKey,
+          });
+        }
+      } catch (error) {
+        logger.warn('Could not add real item to placeholder collection', {
+          label: 'Collections Quick Sync',
+          title: realItem.title,
+          collectionRatingKey,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return { itemsAdded, collectionsUpdated };
   }
 
   /**
@@ -1010,7 +1296,8 @@ class CollectionsQuickSync {
   private async resolveCollectionExcludedKeys(
     config: CollectionConfig,
     plexClient: PlexAPI,
-    cache: Map<string, Set<string>>
+    cache: Map<string, Set<string>>,
+    strict = false
   ): Promise<Set<string>> {
     const excludedRatingKeys = new Set<string>();
     if (!config.excludeFromCollections?.length) return excludedRatingKeys;
@@ -1036,13 +1323,16 @@ class CollectionsQuickSync {
         }
 
         try {
-          const itemKeys = await plexClient.getCollectionItems(cacheKey);
+          const itemKeys = strict
+            ? await plexClient.getCollectionItemsOrThrow(cacheKey)
+            : await plexClient.getCollectionItems(cacheKey);
           const keySet = new Set(itemKeys);
           cache.set(cacheKey, keySet);
           for (const key of keySet) {
             excludedRatingKeys.add(key);
           }
         } catch (error) {
+          if (strict) throw error;
           logger.warn(
             `Failed to fetch items from excluded collection "${excludedConfig.name}"`,
             {
@@ -1055,6 +1345,7 @@ class CollectionsQuickSync {
         }
       }
     } catch (error) {
+      if (strict) throw error;
       logger.warn('Failed to apply collection exclusions in quick sync', {
         label: 'Collections Quick Sync',
         configId: config.id,
@@ -1068,7 +1359,8 @@ class CollectionsQuickSync {
   private async resolveLabelExcludedKeys(
     config: CollectionConfig,
     plexClient: PlexAPI,
-    cache: Map<string, Set<string>>
+    cache: Map<string, Set<string>>,
+    strict = false
   ): Promise<Set<string>> {
     const excludedRatingKeys = new Set<string>();
     const labels = (config.excludeLabels ?? [])
@@ -1094,6 +1386,7 @@ class CollectionsQuickSync {
         }
       }
     } catch (error) {
+      if (strict) throw error;
       logger.warn('Failed to apply label exclusions in quick sync', {
         label: 'Collections Quick Sync',
         configId: config.id,

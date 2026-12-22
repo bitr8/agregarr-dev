@@ -11,7 +11,8 @@ import PosterSelectionPopover from './PosterSelectionPopover';
 const messages = defineMessages({
   posterUploadHelpMulti:
     'Upload custom poster images for each selected library. Posters will be applied to Plex collections during the next sync.',
-  posterRemoveConfirm: 'Poster will be removed on next collection sync',
+  posterRemoveConfirm:
+    'Poster removed. Save to apply; a poster already applied in Plex stays until you change it there.',
   posterUploadSuccessWithSyncNote:
     'Poster uploaded successfully. Will be applied on next collection sync.',
   autoPoster: 'Auto-generate Collection posters',
@@ -87,19 +88,6 @@ const PosterUploadSection = ({
     '/api/v1/posters/templates'
   );
   const templates = templatesResponse?.templates;
-
-  // Convert library type to media type for poster generation
-  const getMediaTypeFromLibraryType = (libraryType: string): 'movie' | 'tv' => {
-    switch (libraryType.toLowerCase()) {
-      case 'movie':
-        return 'movie';
-      case 'show':
-      case 'tv':
-        return 'tv';
-      default:
-        return 'movie'; // Default fallback
-    }
-  };
 
   // Get current poster data as Record<string, string>
   const currentPosters = (() => {
@@ -450,16 +438,6 @@ const PosterUploadSection = ({
                       currentPoster={libraryPoster}
                       libraryName={library.name}
                       addToast={addToast}
-                      collectionConfig={{
-                        id: values.id,
-                        name: values.name || 'Collection',
-                        type: values.type,
-                        subtype: values.subtype,
-                        mediaType: getMediaTypeFromLibraryType(library.type),
-                        template: values.template,
-                        customMovieTemplate: values.customMovieTemplate,
-                        customTVTemplate: values.customTVTemplate,
-                      }}
                     />
                   </div>
                 </div>

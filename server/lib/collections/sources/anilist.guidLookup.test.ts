@@ -1,5 +1,6 @@
 import { loadAnimeIds } from '@server/api/animeIds';
 import type PlexAPI from '@server/api/plexapi';
+import { mappingRelease } from '@server/api/__fixtures__/anibridge';
 import { prefetchAllLibraryItems } from '@server/lib/collections/core/CollectionUtilities';
 import { autoRequestService } from '@server/lib/collections/services/AutoRequestService';
 import { handlePlaceholderCleanup } from '@server/lib/placeholders/services/PlaceholderCleanup';
@@ -55,7 +56,7 @@ const overgeared = {
   'mal:64340': episodes,
   'anidb:20077:R': episodes,
 };
-const data = {
+const data = mappingRelease({
   $meta: { schema_version: '3.0.3' },
   'mal:20505': { 'anilist:20480': episodes, 'tmdb_movie:726213': episodes },
   'anilist:20480': { 'tmdb_movie:726213': episodes },
@@ -72,7 +73,25 @@ const data = {
     'tvdb_show:478752:s2': episodes,
   },
   'anilist:5': { 'tmdb_show:21:s1': { '1-': null } },
-};
+  'anilist:7': { 'tmdb_show:12:s0': episodes, 'tvdb_show:14:s0': episodes },
+  'mal:2724': {
+    'anilist:2724': { '1': '1' },
+    'anilist:121664': { '2': '1' },
+    'imdb_movie:tt2121749': { '2': '1' },
+    'imdb_movie:tt3066198': { '1': '1' },
+    'tmdb_movie:99662': { '1': '1' },
+    'tvdb_movie:127367': { '2': '1' },
+    'tvdb_movie:200134': { '1': '1' },
+  },
+  'anilist:2724': {
+    'tvdb_movie:200134': { '1': '1' },
+    'tmdb_movie:99662': { '1': '1' },
+  },
+  'anilist:121664': {
+    'tvdb_movie:127367': { '1': '1' },
+    'imdb_movie:tt2121749': { '1': '1' },
+  },
+});
 
 beforeEach(async () => {
   vi.stubGlobal(
@@ -311,6 +330,60 @@ describe('AniBridge collection matching', () => {
     anilistId,
     title: 'Source title',
     raw: { format: 'TV', idMal },
+  });
+
+  it('matches both films by their own IDs when MAL 2724 names both', async () => {
+    const rows = [121664, 2724].map((anilistId) => ({
+      ...entry(anilistId),
+      raw: { format: 'MOVIE', idMal: 2724 },
+    }));
+    const result = await new AnilistCollectionSync().mapSourceDataToItems(
+      rows,
+      { ...config, libraryId: '2' },
+      undefined,
+      {
+        '2': [
+          {
+            ratingKey: 'agent',
+            title: 'Both films',
+            guid: 'com.plexapp.agents.myanimelist://2724',
+          },
+          {
+            ratingKey: 'first',
+            title: 'Film one',
+            Guid: [{ id: 'tvdb://200134' }],
+          },
+          {
+            ratingKey: 'second',
+            title: 'Film two',
+            Guid: [{ id: 'tvdb://127367' }],
+          },
+        ],
+      }
+    );
+    expect(result.items.map((item) => item.ratingKey)).toEqual([
+      'second',
+      'first',
+    ]);
+  });
+
+  it('does not request a parent show for a season-zero special with a TMDB link', async () => {
+    const special = {
+      ...entry(7),
+      raw: {
+        format: 'SPECIAL',
+        externalLinks: [
+          { site: 'TMDB', url: 'https://www.themoviedb.org/tv/12' },
+        ],
+      },
+    };
+    const result = await new AnilistCollectionSync().mapSourceDataToItems(
+      [special],
+      config,
+      undefined,
+      { '1': [] }
+    );
+    expect(result.missingItems).toEqual([]);
   });
 
   it('matches a MAL-agent show by its AniList alias when the row has only a movie ID', async () => {

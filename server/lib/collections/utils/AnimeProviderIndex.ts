@@ -1,5 +1,5 @@
 import {
-  aniListIdsForMal,
+  aniListIdForMal,
   lookupByMal,
   type AnimeProviderIds,
 } from '@server/api/animeIds';
@@ -141,7 +141,8 @@ export function buildProviderIndex(
                 ? itemTvdbId ?? (ids?.tvdb ? Number(ids.tvdb) : undefined)
                 : undefined,
           };
-          for (const id of aniListIdsForMal(malId)) anilist.set(id, hit);
+          const alias = aniListIdForMal(malId);
+          if (alias) anilist.set(alias, hit);
           if (ids?.tmdb) tmdb.set(ids.tmdb, hit);
           if (ids?.tvdb) tvdb.set(ids.tvdb, hit);
           if (ids?.imdb) imdb.set(ids.imdb, hit);

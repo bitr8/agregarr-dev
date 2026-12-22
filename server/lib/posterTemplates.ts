@@ -228,6 +228,41 @@ function normalizeTextTransforms(
   };
 }
 
+export async function resolveActiveTemplateId(
+  templateId: number | null | undefined,
+  options?: { fallbackName?: string }
+): Promise<number | null | undefined> {
+  if (templateId === null || templateId === undefined) {
+    return templateId;
+  }
+
+  const templateRepository = getRepository(PosterTemplate);
+  const active = await templateRepository.findOne({
+    where: { id: templateId, isActive: true },
+  });
+  if (active) {
+    return templateId;
+  }
+
+  const fallback = await templateRepository.findOne({
+    where: options?.fallbackName
+      ? { name: options.fallbackName, isActive: true }
+      : { isDefault: true, isActive: true },
+    order: { updatedAt: 'DESC' },
+  });
+
+  logger.warn(
+    `Poster template ${templateId} is missing or inactive, using ${
+      fallback
+        ? `${options?.fallbackName ?? 'default'} template ${fallback.id}`
+        : 'no template'
+    }`,
+    { label: 'Poster Templates', templateId, fallbackId: fallback?.id }
+  );
+
+  return fallback?.id ?? null;
+}
+
 /**
  * Apply a template to generate a poster using collection data
  */

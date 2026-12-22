@@ -34,6 +34,7 @@ import type {
   SyncResult,
 } from '@server/lib/collections/core/types';
 import { CollectionSyncErrorType } from '@server/lib/collections/core/types';
+import { resolveActiveTemplateId } from '@server/lib/posterTemplates';
 import {
   getSettings,
   getTmdbLanguage,
@@ -679,8 +680,9 @@ export class PlexLibraryCollectionSync extends BaseCollectionSync<'plex'> {
       // Generate poster via pipeline; use config template if set, fall back to built-in Separator
       const separatorTemplateId = uploadedPoster
         ? undefined
-        : config.autoPosterTemplate ??
-          (await this.resolveSeparatorTemplateId());
+        : (await resolveActiveTemplateId(config.autoPosterTemplate, {
+            fallbackName: 'Separator',
+          })) ?? (await this.resolveSeparatorTemplateId());
 
       if (separatorTemplateId) {
         try {

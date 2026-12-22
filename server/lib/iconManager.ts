@@ -1,7 +1,8 @@
 import logger from '@server/logger';
+import { userIconUrl } from '@server/utils/templateAssets';
 import { validateExternalUrl } from '@server/utils/urlValidator';
 import axios from 'axios';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
@@ -284,6 +285,91 @@ export async function uploadIcon(
     logger.error('Failed to upload icon:', error);
     throw error;
   }
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+};
+
+const MAX_SET_ICON_DIMENSION = 750;
+
+export async function prepareIcon(
+  fileBuffer: Buffer,
+  ext: string
+): Promise<{ bytes: Buffer; filename: string }> {
+  const mimeType = MIME_BY_EXT[ext.replace(/^\./, '').toLowerCase()];
+  if (!mimeType) {
+    throw new Error(`Unsupported file type: ${ext}`);
+  }
+  if (fileBuffer.length > MAX_ICON_SIZE) {
+    throw new Error(
+      `File too large. Maximum size: ${MAX_ICON_SIZE / (1024 * 1024)}MB`
+    );
+  }
+
+  let bytes = fileBuffer;
+  let extension = '.svg';
+  if (mimeType === 'image/svg+xml') {
+    await assertSafeSvg(fileBuffer);
+  } else {
+    extension = '.png';
+    const {
+      format,
+      width = 0,
+      height = 0,
+    } = await sharp(fileBuffer).metadata();
+    const alreadyStored =
+      format === 'png' &&
+      width <= MAX_SET_ICON_DIMENSION &&
+      height <= MAX_SET_ICON_DIMENSION;
+    if (!alreadyStored) {
+      bytes = await sharp(fileBuffer)
+        .resize(MAX_SET_ICON_DIMENSION, MAX_SET_ICON_DIMENSION, {
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .png({ quality: 90 })
+        .toBuffer();
+    }
+  }
+
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  return { bytes, filename: `set-${hash}${extension}` };
+}
+
+/**
+ * Store an icon under a content-addressed name; identical bytes never rewrite.
+ */
+export async function ensureIcon(
+  fileBuffer: Buffer,
+  ext: string
+): Promise<string> {
+  const { bytes, filename } = await prepareIcon(fileBuffer, ext);
+  await fs.promises.mkdir(ICONS_STORAGE_DIR, { recursive: true });
+  const finalPath = path.join(ICONS_STORAGE_DIR, filename);
+  const tmpPath = path.join(ICONS_STORAGE_DIR, `.tmp-${randomUUID()}`);
+  try {
+    await fs.promises.writeFile(tmpPath, bytes);
+    try {
+      await fs.promises.link(tmpPath, finalPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const existing = await fs.promises.readFile(finalPath);
+      const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+      if (sha(existing) !== sha(bytes)) {
+        throw new Error(
+          `Stored icon ${filename} does not match its content hash`
+        );
+      }
+    }
+  } finally {
+    await fs.promises.unlink(tmpPath).catch(() => undefined);
+  }
+  return userIconUrl(filename);
 }
 
 /**

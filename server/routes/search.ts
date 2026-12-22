@@ -122,11 +122,13 @@ searchRouter.get('/search', async (req, res) => {
     if (searchResults.MediaContainer?.Hub) {
       for (const hub of searchResults.MediaContainer.Hub) {
         if (hub.Metadata) {
-          // Filter out results with a "reason" field - these are related matches, not direct title matches
-          // Direct matches won't have a reason field
-          const directMatches = hub.Metadata.filter(
-            (item) => !(item as { reason?: string }).reason
-          );
+          // Direct hits carry no reason, "section" or "originalTitle"; other reasons are related matches
+          const directMatches = hub.Metadata.filter((item) => {
+            const reason = (item as { reason?: string }).reason;
+            return (
+              !reason || reason === 'section' || reason === 'originalTitle'
+            );
+          });
           rawResults.push(...directMatches);
         }
       }
@@ -134,8 +136,14 @@ searchRouter.get('/search', async (req, res) => {
 
     // Keep every artwork type supported by the overlay system.
     const filteredResults: PlexSearchResult[] = [];
+    const seenRatingKeys = new Set<string>();
 
     for (const item of rawResults) {
+      if (seenRatingKeys.has(item.ratingKey)) {
+        continue;
+      }
+      seenRatingKeys.add(item.ratingKey);
+
       if (
         item.type !== 'movie' &&
         item.type !== 'show' &&

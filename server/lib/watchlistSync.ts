@@ -233,6 +233,7 @@ class WatchlistSync {
 
       let totalItemsProcessed = 0;
       let totalItemsAdded = 0;
+      const userErrors: string[] = [];
 
       // Process each user's watchlist
       for (const user of usersToSync) {
@@ -265,19 +266,36 @@ class WatchlistSync {
             user: user.displayName,
             error: error instanceof Error ? error.message : String(error),
           });
+          userErrors.push(
+            `${user.displayName}: ${
+              error instanceof Error ? error.message : String(error)
+            }`
+          );
           // Continue with next user
         }
       }
 
-      logger.info('Watchlist sync completed', {
-        label: 'Watchlist Sync',
-        itemsProcessed: totalItemsProcessed,
-        itemsAdded: totalItemsAdded,
-      });
+      const allFailed = userErrors.length === usersToSync.length;
+      const errorSummary = userErrors.length
+        ? `Failed to sync ${userErrors.length} user(s): ${userErrors.join(
+            '; '
+          )}`
+        : undefined;
 
-      // Update last sync timestamp
-      settings.watchlistSync.lastSyncAt = new Date();
-      settings.watchlistSync.lastSyncError = undefined;
+      if (allFailed) {
+        logger.error('Watchlist sync failed for every user', {
+          label: 'Watchlist Sync',
+          error: errorSummary,
+        });
+      } else {
+        logger.info('Watchlist sync completed', {
+          label: 'Watchlist Sync',
+          itemsProcessed: totalItemsProcessed,
+          itemsAdded: totalItemsAdded,
+        });
+        settings.watchlistSync.lastSyncAt = new Date();
+      }
+      settings.watchlistSync.lastSyncError = errorSummary;
       settings.save();
     } catch (error) {
       logger.error('Watchlist sync failed', {
@@ -380,7 +398,9 @@ class WatchlistSync {
     // Find the Radarr server to use
     const radarrServerId = radarrSettings.serverId;
     const radarrServer = settings.radarr.find((r) =>
-      radarrServerId ? r.id === radarrServerId : r.isDefault && !r.is4k
+      radarrServerId !== undefined
+        ? r.id === radarrServerId
+        : r.isDefault && !r.is4k
     );
 
     if (!radarrServer) {
@@ -547,7 +567,9 @@ class WatchlistSync {
     // Find the Sonarr server to use
     const sonarrServerId = sonarrSettings.serverId;
     const sonarrServer = settings.sonarr.find((s) =>
-      sonarrServerId ? s.id === sonarrServerId : s.isDefault && !s.is4k
+      sonarrServerId !== undefined
+        ? s.id === sonarrServerId
+        : s.isDefault && !s.is4k
     );
 
     if (!sonarrServer) {

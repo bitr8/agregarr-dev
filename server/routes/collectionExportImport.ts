@@ -1,3 +1,4 @@
+import { reconcileSchedule } from '@server/lib/collections/schedule/syncSchedule';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
 import rotationGroupService from '@server/lib/rotation/RotationGroupService';
 import type { CollectionConfig } from '@server/lib/settings';
@@ -66,6 +67,7 @@ const portableFields = [
   'minimumYear',
   'minimumImdbRating',
   'minimumImdbVotes',
+  'minimumRuntime',
   'minimumRottenTomatoesRating',
   'minimumRottenTomatoesAudienceRating',
   'sortOrder',
@@ -221,7 +223,12 @@ function stripScheduleRuntimeFields(
   schedule: Record<string, unknown>
 ): Record<string, unknown> {
   const cleaned = { ...schedule };
+  if (cleaned.startNow === true) {
+    delete cleaned.startDate;
+    delete cleaned.startTime;
+  }
   delete cleaned.firstSyncAt;
+  delete cleaned.anchorAt;
   delete cleaned.startNow;
   return cleaned;
 }
@@ -308,6 +315,13 @@ export function buildConfigFromImport(
       config.customSyncSchedule as Record<string, unknown>
     );
   }
+
+  config.visibilityConfig = {
+    usersHome: false,
+    serverOwnerHome: false,
+    libraryRecommended: false,
+    ...(config.visibilityConfig as object | undefined),
+  };
 
   config.id = id;
   config.libraryId = libraryId;
@@ -453,6 +467,7 @@ collectionExportImportRoutes.post(
         nameOverrides && typeof nameOverrides === 'object' ? nameOverrides : {};
 
       const created: CollectionConfig[] = [];
+      const now = new Date();
 
       for (let i = 0; i < collections.length; i++) {
         const entry = collections[i];
@@ -468,13 +483,36 @@ collectionExportImportRoutes.post(
           name
         );
 
-        created.push(config);
+        created.push(
+          config.customSyncSchedule &&
+            typeof config.customSyncSchedule === 'object'
+            ? {
+                ...config,
+                customSyncSchedule: reconcileSchedule(
+                  undefined,
+                  config.customSyncSchedule,
+                  now,
+                  config.id,
+                  'past'
+                ).schedule,
+              }
+            : config
+        );
       }
 
       const configs = settings.plex.collectionConfigs || [];
       configs.push(...created);
       settings.plex.collectionConfigs = configs;
       settings.save();
+
+      try {
+        const { IndividualCollectionScheduler } = await import(
+          '@server/lib/collections/services/IndividualCollectionScheduler'
+        );
+        IndividualCollectionScheduler.reconcileJobs();
+      } catch (error) {
+        logger.warn('Failed to schedule imported collections:', error);
+      }
 
       logger.info('Imported collection configs', {
         label: 'Collections API',

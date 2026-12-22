@@ -211,9 +211,20 @@ export async function processPlaceholdersForMissingItems(
   const tmdbIdsWithSourceData = new Set(
     filteredSourceData.map((s) => s.tmdbId)
   );
-  const filteredMissingItems = missingItems.filter((item) =>
-    tmdbIdsWithSourceData.has(item.tmdbId)
+  const enrichedTvdbIds = new Map(
+    filteredSourceData
+      .filter((s) => s.mediaType === 'tv' && s.tvdbId)
+      .map((s) => [s.tmdbId, s.tvdbId])
   );
+  const filteredMissingItems = missingItems
+    .filter((item) => tmdbIdsWithSourceData.has(item.tmdbId))
+    .map((item) =>
+      item.mediaType === 'tv' &&
+      !item.tvdbId &&
+      enrichedTvdbIds.has(item.tmdbId)
+        ? { ...item, tvdbId: enrichedTvdbIds.get(item.tmdbId) }
+        : item
+    );
 
   // Check *arr download status before creating placeholders
   // This prevents re-creating placeholders when content has been downloaded
@@ -536,7 +547,7 @@ export async function createPlaceholderFile(
     createPlaceholder,
     resolvePlaceholderPaths,
     wantsTmdbFolderHint,
-    wantsTvdbFolderHint,
+    wantsTvFolderId,
     readPlaceholderMarker,
     clearMarkerOrphaned,
   } = await import('@server/lib/placeholders/placeholderManager');
@@ -557,11 +568,11 @@ export async function createPlaceholderFile(
     sonarrFolderName,
   };
   const tmdbFolderHint = await wantsTmdbFolderHint(pathOptions);
-  const tvdbFolderHint = await wantsTvdbFolderHint(pathOptions);
+  const tvFolderId = await wantsTvFolderId(pathOptions);
   const { destinationPath } = resolvePlaceholderPaths({
     ...pathOptions,
     tmdbFolderHint,
-    tvdbFolderHint,
+    tvFolderId,
   });
   const markerDir = path.dirname(destinationPath);
   const relativePath = path.relative(libraryPath, destinationPath);
@@ -662,7 +673,7 @@ export async function createPlaceholderFile(
     trailerPath,
     sonarrFolderName,
     tmdbFolderHint,
-    tvdbFolderHint,
+    tvFolderId,
   });
 
   markPlaceholderWanted(libraryKey, sourceItem.mediaType, relativePath);

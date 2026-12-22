@@ -11,15 +11,15 @@ let loadInFlight: Promise<void> | null = null;
 
 // Maximum allowed response size (50MB - the mapping file is typically ~10-20MB)
 const MAX_RESPONSE_SIZE = 50 * 1024 * 1024;
-// Request timeout (30 seconds)
-const FETCH_TIMEOUT_MS = 30000;
+// Allow slow links to keep streaming while aborting stalled downloads.
+const FETCH_IDLE_TIMEOUT_MS = 30_000;
 
 export async function loadAnimeIds(
   url = 'https://github.com/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json'
 ): Promise<void> {
   // Create abort controller for timeout
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), FETCH_IDLE_TIMEOUT_MS);
 
   try {
     const res = await fetch(url, {
@@ -51,6 +51,7 @@ export async function loadAnimeIds(
     try {
       // eslint-disable-next-line no-constant-condition -- standard streaming read pattern
       while (true) {
+        timeoutId.refresh();
         const { done, value } = await reader.read();
         if (done) break;
 
@@ -97,17 +98,20 @@ export function lookupByAniList(
   malId?: number | null
 ) {
   const mapped = mappings.get(`anilist:${id}`)?.[type];
-  return mapped === undefined && malId ? lookupByMal(malId, type) : mapped;
+  return mapped === undefined && malId
+    ? mappings.get(`mal:${malId}`)?.[type]
+    : mapped;
 }
 
 export function lookupByMal(id: number, type: MediaType) {
-  return mappings.get(`mal:${id}`)?.[type];
+  const row = mappings.get(`mal:${id}`);
+  // Follow at most one alias. Never override a direct or conflicting target.
+  if (row?.[type] === undefined && row?.anilistId) {
+    return mappings.get(`anilist:${row.anilistId}`)?.[type];
+  }
+  return row?.[type];
 }
 
-export function aniListIdsForMal(id: number) {
-  return mappings.get(`mal:${id}`)?.anilistIds ?? [];
-}
-
-export function lookupByAniDB(id: number, type: MediaType) {
-  return mappings.get(`anidb:${id}:R`)?.[type];
+export function aniListIdForMal(id: number) {
+  return mappings.get(`mal:${id}`)?.anilistId;
 }

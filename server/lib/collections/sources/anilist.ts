@@ -415,7 +415,7 @@ export class AnilistCollectionSync extends BaseCollectionSync<'anilist'> {
                   m?.format &&
                   tvFormats.includes(m.format as (typeof tvFormats)[number])
               );
-        return adapt(medias.slice(0, perPage));
+        return adapt(medias);
       }
 
       // Legacy support: use config.anilistCustomListUrl when subtype === 'custom'
@@ -608,7 +608,7 @@ export class AnilistCollectionSync extends BaseCollectionSync<'anilist'> {
                       m?.format &&
                       tvFormats.includes(m.format as (typeof tvFormats)[number])
                   );
-            return adapt(medias.slice(0, perPage));
+            return adapt(medias);
           }
         }
       }
@@ -706,7 +706,8 @@ export class AnilistCollectionSync extends BaseCollectionSync<'anilist'> {
         continue;
       }
       const itemMediaType = raw?.format === 'MOVIE' ? 'movie' : 'tv';
-      if (ids === null || itemMediaType !== mediaType) continue;
+      if (ids === null || ids?.specialsOnly || itemMediaType !== mediaType)
+        continue;
       const tmdbId =
         (ids && (await resolveAnimeTmdbId(ids, mediaType))) ||
         linkedTmdbId ||
