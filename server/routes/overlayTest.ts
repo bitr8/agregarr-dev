@@ -12,6 +12,7 @@ import {
   checkMonitoringStatus,
   fetchReleaseDateInfo,
   fetchSonarrEpisodeContext,
+  inheritedSonarrContext,
   nextEpisodeTargets,
   type ReleaseDateInfo,
 } from '@server/lib/overlays/OverlayContextBuilder';
@@ -37,6 +38,7 @@ import {
 import {
   deriveReleaseDateContext,
   preferRadarrReleaseDate,
+  standInReleaseDateContext,
   type RadarrReleaseDates,
 } from '@server/lib/overlays/releaseDateContext';
 import {
@@ -279,6 +281,7 @@ overlayTestRouter.post('/', async (req, res) => {
       sortedTemplates.map((template) => template.getApplicationCondition())
     );
 
+    const sonarrCache = new Map<string, SonarrSeries[]>();
     let fallbackContext: Partial<OverlayRenderContext> = {};
     let parentShowGuids: { id?: string }[] | undefined;
     let showTmdbId: number | undefined;
@@ -298,7 +301,19 @@ overlayTestRouter.post('/', async (req, res) => {
           requiredContextFields,
           seasonFallbackFor(config)
         );
-        fallbackContext = fallbackResult.context;
+        const sonarrContext = await inheritedSonarrContext(
+          fallbackMetadata.Guid,
+          requiredContextFields,
+          sonarrCache
+        );
+        if (!sonarrContext) {
+          // A real sync would skip this item and keep its poster.
+          logger.warn(
+            'Sonarr lookup for the parent show failed during overlay test - proceeding anyway',
+            { label: 'OverlayTest', ratingKey }
+          );
+        }
+        fallbackContext = { ...fallbackResult.context, ...sonarrContext };
       } catch (error) {
         logger.warn('Failed to build parent-show context for overlay test', {
           label: 'OverlayTest',
@@ -412,10 +427,12 @@ overlayTestRouter.post('/', async (req, res) => {
     // Fetch release date information if TMDB ID available
     let releaseDateContext: Partial<OverlayRenderContext> = {};
     let releaseDateInfo: ReleaseDateInfo | undefined;
-    const sonarrCache = new Map<string, SonarrSeries[]>();
-    if (tmdbId) {
+    // A whole-show placeholder's Specials season stands in for the show
+    const standsInForShow = target === 'season' && isPlaceholder;
+    const releaseTmdbId = standsInForShow ? showTmdbId : tmdbId;
+    if (releaseTmdbId) {
       releaseDateInfo = await fetchReleaseDateInfo(
-        tmdbId,
+        releaseTmdbId,
         actualMediaType,
         sonarrCache,
         undefined,
@@ -428,7 +445,9 @@ overlayTestRouter.post('/', async (req, res) => {
         // Same shared read-time derivation as the overlay sync path, so the
         // test route and the real render can never diverge on a passed
         // next-episode date (fork#35).
-        releaseDateContext = deriveReleaseDateContext(releaseDateInfo);
+        releaseDateContext = standsInForShow
+          ? standInReleaseDateContext(releaseDateInfo)
+          : deriveReleaseDateContext(releaseDateInfo);
       }
     }
 

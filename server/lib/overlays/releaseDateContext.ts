@@ -6,6 +6,7 @@ import {
   isDateInFuture,
   toServerCalendarDate,
 } from '@server/utils/dateHelpers';
+import { omit } from 'lodash';
 import type { ReleaseDateInfo } from './OverlayContextBuilder';
 import type { OverlayRenderContext } from './OverlayTemplateRenderer';
 
@@ -251,4 +252,14 @@ export function deriveReleaseDateContext(
     seasonNumber: info.seasonNumber,
     episodeNumber: info.episodeNumber,
   };
+}
+
+/** A whole-show placeholder's Specials season takes its show's dates but keeps its own season number. */
+export function standInReleaseDateContext(
+  info: ReleaseDateInfo
+): Partial<OverlayRenderContext> {
+  return omit(deriveReleaseDateContext(info), [
+    'seasonNumber',
+    'episodeNumber',
+  ]);
 }

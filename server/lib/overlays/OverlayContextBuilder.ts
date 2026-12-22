@@ -21,6 +21,7 @@ import {
   toServerCalendarDate,
 } from '@server/utils/dateHelpers';
 import { detectAudioProfile } from '@server/utils/mediaCapabilities';
+import { pick } from 'lodash';
 import { getAdaptiveTtl, getNullRatingTtl } from './adaptiveTtl';
 import { hasStreamingProviderIcon } from './DefaultMappingsService';
 import type { SeasonFallback } from './maintainerrCountdown';
@@ -45,7 +46,11 @@ import {
   type SonarrEpisodeScope,
   type SonarrEpisodeSummary,
 } from './sonarrEpisodeSummary';
-import { toTmdbRatingContext, usesTmdbRatingFields } from './tmdbRatingPolicy';
+import {
+  extractTmdbId,
+  toTmdbRatingContext,
+  usesTmdbRatingFields,
+} from './tmdbRatingPolicy';
 
 // Captured defensively: the app replaces the global Intl with the andyearnshaw
 // `intl` SSR polyfill (src/pages/_app.tsx), which does NOT provide DisplayNames.
@@ -2162,6 +2167,33 @@ export async function checkMonitoringStatus(
     });
     return mediaType === 'show' ? { sonarrLookupFailed: true } : {};
   }
+}
+
+const SERIES_SONARR_FIELDS = ['inSonarr', 'isMonitored', 'sonarrTags'] as const;
+
+/** Whether templates read the Sonarr status seasons and episodes take from their show. */
+export function usesSeriesSonarrFields(fields: ReadonlySet<string>): boolean {
+  return SERIES_SONARR_FIELDS.some((field) => fields.has(field));
+}
+
+/** The show's series-level Sonarr status for its seasons and episodes; undefined if the lookup failed. */
+export async function inheritedSonarrContext(
+  showGuids: PlexLibraryItem['Guid'],
+  requiredFields: ReadonlySet<string>,
+  sonarrCache?: Map<string, SonarrSeries[]>
+): Promise<Partial<OverlayRenderContext> | undefined> {
+  const tmdbId = extractTmdbId(showGuids);
+  if (!tmdbId || !usesSeriesSonarrFields(requiredFields)) return {};
+  const status = await checkMonitoringStatus(
+    tmdbId,
+    'show',
+    undefined,
+    sonarrCache
+  );
+  // A series one instance found stands even if another instance failed
+  return status.sonarrLookupFailed && !status.inSonarr
+    ? undefined
+    : pick(status, SERIES_SONARR_FIELDS);
 }
 
 // Only a TVDB-id match is trusted to scope quality badges; a title match can

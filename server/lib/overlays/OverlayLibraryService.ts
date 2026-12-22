@@ -58,7 +58,9 @@ import {
   checkMonitoringStatus,
   fetchReleaseDateInfo,
   fetchSonarrEpisodeContext,
+  inheritedSonarrContext,
   nextEpisodeTargets,
+  usesSeriesSonarrFields,
   type ReleaseDateInfo,
 } from './OverlayContextBuilder';
 import { getOverlayLibraryType } from './overlayLibraryType';
@@ -101,6 +103,7 @@ import {
   latestAiredSeasonDate,
   movieReleaseInfoFromTmdb,
   preferRadarrReleaseDate,
+  standInReleaseDateContext,
   type RadarrReleaseDates,
 } from './releaseDateContext';
 import {
@@ -296,6 +299,8 @@ const SEERR_SHOW_SKIP_MESSAGE =
 
 const MAINTAINERR_OUTAGE_SKIP_MESSAGE =
   'Maintainerr could not be reached; artwork was left unchanged';
+const SONARR_LOOKUP_SKIP_MESSAGE =
+  'Sonarr lookup for the show failed; artwork was left unchanged';
 
 // What a configured Maintainerr's 4xx most likely means
 const MAINTAINERR_HINT_BY_STATUS: Partial<Record<number, string>> = {
@@ -3280,6 +3285,7 @@ class OverlayLibraryService {
           string,
           Partial<OverlayRenderContext>
         >();
+        const sonarrFailedShows = new Set<string>();
         for (const fallbackRatingKey of new Set(
           normalizedItems
             .map((item) => item.contextFallbackRatingKey)
@@ -3287,6 +3293,12 @@ class OverlayLibraryService {
         )) {
           const fallbackMetadata = batchMeta.get(fallbackRatingKey);
           if (!fallbackMetadata) continue;
+          const sonarrContext = await inheritedSonarrContext(
+            fallbackMetadata.Guid,
+            childRequiredContextFields,
+            this.sonarrSeriesCache
+          );
+          if (!sonarrContext) sonarrFailedShows.add(fallbackRatingKey);
 
           const fallbackItem = {
             ...fallbackMetadata,
@@ -3312,7 +3324,10 @@ class OverlayLibraryService {
             seasonFallbackFor(config)
           );
           if (!fallbackResult.criticalApiFailed) {
-            fallbackContexts.set(fallbackRatingKey, fallbackResult.context);
+            fallbackContexts.set(fallbackRatingKey, {
+              ...fallbackResult.context,
+              ...sonarrContext,
+            });
           }
         }
 
@@ -3517,6 +3532,24 @@ class OverlayLibraryService {
                   'skipped',
                   outcomeItem,
                   SEERR_OUTAGE_SKIP_MESSAGE,
+                  true
+                );
+                continue;
+              }
+              if (
+                sonarrFailedShows.has(contextFallbackRatingKey ?? '') &&
+                usesSeriesSonarrFields(
+                  await this.templateFields(templatesToApply)
+                )
+              ) {
+                logger.debug(
+                  'Skipping overlay application - Sonarr lookup for the show failed',
+                  { label: 'OverlayLibrary', ratingKey, target }
+                );
+                reportOutcome(
+                  'skipped',
+                  outcomeItem,
+                  SONARR_LOOKUP_SKIP_MESSAGE,
                   true
                 );
                 continue;
@@ -3871,10 +3904,15 @@ class OverlayLibraryService {
       // Uses preloaded data from batch prefetch when available
       let releaseDateContext: Partial<OverlayRenderContext> = {};
       let releaseDateInfo: ReleaseDateInfo | undefined;
-      if (tmdbId) {
+      // A whole-show placeholder's Specials season stands in for the show
+      const standsInForShow = item.type === 'season' && isPlaceholder;
+      const releaseTmdbId = standsInForShow
+        ? extractTmdbId(parentShowGuids)
+        : tmdbId;
+      if (releaseTmdbId) {
         const releaseDateFetch = { failed: false };
         releaseDateInfo = await fetchReleaseDateInfo(
-          tmdbId,
+          releaseTmdbId,
           actualMediaType,
           this.sonarrSeriesCache,
           this.preloadedTmdbReleaseDates,
@@ -3909,7 +3947,9 @@ class OverlayLibraryService {
           // Shared read-time derivation: clears a next-episode countdown whose
           // date has already passed (fork#35), used identically here and by the
           // overlay-test route so the two cannot diverge.
-          releaseDateContext = deriveReleaseDateContext(releaseDateInfo);
+          releaseDateContext = standsInForShow
+            ? standInReleaseDateContext(releaseDateInfo)
+            : deriveReleaseDateContext(releaseDateInfo);
           logger.debug('Release date calculation', {
             label: 'OverlayLibrary',
             itemTitle: item.title,
@@ -3945,13 +3985,14 @@ class OverlayLibraryService {
         item.type === 'season'
           ? item.parentRatingKey
           : (item as { grandparentRatingKey?: string }).grandparentRatingKey;
-      if (
-        episodeListNeeded &&
-        !isShowItem &&
-        parentKey &&
-        !parentShowGuids &&
-        (getSettings().sonarr ?? []).some((sonarr) => sonarr.hostname)
-      ) {
+      const itemFields = await this.templateFields(templates);
+      const needsParentShow =
+        (standsInForShow &&
+          RELEASE_DATE_CONTEXT_FIELDS.some((f) => itemFields.has(f))) ||
+        (((episodeListNeeded && !isShowItem) ||
+          usesSeriesSonarrFields(itemFields)) &&
+          (getSettings().sonarr ?? []).some((sonarr) => sonarr.hostname));
+      if (needsParentShow && parentKey && !parentShowGuids) {
         logger.info(
           'Skipping overlay application - parent show metadata unavailable',
           {
@@ -4740,8 +4781,14 @@ class OverlayLibraryService {
       fetchSeerr && readsSeerrFields(seasonRequiredContextFields)
         ? await fetchSeerr(libraryId)
         : { status: 'unavailable' };
+    // A placeholder Specials season takes its show's release dates
+    const needsReleaseDates = RELEASE_DATE_CONTEXT_FIELDS.some((field) =>
+      seasonRequiredContextFields.has(field)
+    );
     const parentShows =
       needsSonarrEpisodeList(seasonRequiredContextFields, false) ||
+      usesSeriesSonarrFields(seasonRequiredContextFields) ||
+      needsReleaseDates ||
       seerrResult.status === 'ok'
         ? await plexApi.getMetadataBatch([
             ...new Set(
@@ -4757,6 +4804,21 @@ class OverlayLibraryService {
         const show = this.showTmdbIdFrom(parentShows, key);
         if (show) seasonShowTmdbIds.set(key, show.tmdbId);
       }
+    }
+    // The same Sonarr status the season pass gives these seasons, or this pass undoes it
+    const showSonarrContexts = new Map<
+      string,
+      Partial<OverlayRenderContext> | undefined
+    >();
+    for (const [key, show] of parentShows ?? []) {
+      showSonarrContexts.set(
+        key,
+        await inheritedSonarrContext(
+          show.Guid,
+          seasonRequiredContextFields,
+          this.sonarrSeriesCache
+        )
+      );
     }
 
     this.updateProgress(libraryId, (p) => {
@@ -4803,7 +4865,18 @@ class OverlayLibraryService {
           !(
             meta.parentRatingKey && seasonShowTmdbIds.has(meta.parentRatingKey)
           ));
-      if (seerrResult.status === 'unreachable' || showUnread) {
+      const showSonarrFailed =
+        !!meta.parentRatingKey &&
+        showSonarrContexts.has(meta.parentRatingKey) &&
+        !showSonarrContexts.get(meta.parentRatingKey);
+      const skipMessage = showUnread
+        ? SEERR_SHOW_SKIP_MESSAGE
+        : seerrResult.status === 'unreachable'
+        ? SEERR_OUTAGE_SKIP_MESSAGE
+        : showSonarrFailed
+        ? SONARR_LOOKUP_SKIP_MESSAGE
+        : undefined;
+      if (skipMessage) {
         this.updateProgress(libraryId, (p) => {
           this.recordProgressOutcome(
             p,
@@ -4813,7 +4886,7 @@ class OverlayLibraryService {
               target: 'season',
             },
             'skipped',
-            showUnread ? SEERR_SHOW_SKIP_MESSAGE : SEERR_OUTAGE_SKIP_MESSAGE
+            skipMessage
           );
         });
         continue;
@@ -4839,7 +4912,8 @@ class OverlayLibraryService {
         // Guid is deliberately absent. A season's Plex Guid holds a TMDB id from
         // TMDB's season namespace, which resolves to an unrelated show on the
         // endpoints this code calls. Every TMDB and Sonarr branch downstream is
-        // gated on a tmdbId, so omitting it makes them all no-op.
+        // gated on a tmdbId, so omitting it makes them all no-op, except that a
+        // placeholder Specials season fetches release dates by the show's id.
         const item: PlexLibraryItem = {
           ratingKey: meta.ratingKey,
           parentRatingKey: meta.parentRatingKey,
@@ -4875,8 +4949,9 @@ class OverlayLibraryService {
           // so the context says what a season actually is. `episodeNumber` must be
           // spread as an explicit undefined, not omitted, or the leaked value
           // survives the merge. contextOverrides is the last writer for these two
-          // fields only because the spreads after it (releaseDateContext,
-          // monitoringContext) are tmdbId-gated and a season has no tmdbId.
+          // fields only because the spreads after it never set them for a season:
+          // monitoringContext is tmdbId-gated and a season has no tmdbId, and a
+          // placeholder season's release dates omit them.
           {
             seasonNumber: meta.index,
             episodeNumber: undefined,
@@ -4899,7 +4974,7 @@ class OverlayLibraryService {
           // Maintainerr nominated this season; if no template condition matches it,
           // leave its poster alone.
           true,
-          undefined,
+          showSonarrContexts.get(meta.parentRatingKey ?? ''),
           false,
           collectionMembership,
           false,

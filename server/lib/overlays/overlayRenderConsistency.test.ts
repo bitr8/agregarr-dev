@@ -44,6 +44,8 @@ vi.mock('./OverlayContextBuilder', () => ({
     context: { title: 'Season 1' },
     criticalApiFailed: false,
   }),
+  inheritedSonarrContext: vi.fn().mockResolvedValue({}),
+  usesSeriesSonarrFields: () => false,
 }));
 vi.mock('./PlexBasePosterManager', () => ({
   resolveBasePosterSource: () => 'plex',
