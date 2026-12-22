@@ -54,7 +54,9 @@ describe('labels', () => {
 
   it('names the level each field works on', () => {
     expect(label('episodesAiringToday')).toBe('Episodes Airing Today (TV)');
-    expect(label('nextEpisodeDownloaded')).toMatch(/- Show Poster$/);
+    expect(label('nextEpisodeDownloaded')).toBe(
+      'Next Episode Already Downloaded (TV)'
+    );
     expect(label('seasonReleaseStatus')).toMatch(/- Season Poster$/);
     expect(label('daysSinceEpisodeAired')).toMatch(/- Episode$/);
     expect(label('releasedSeasonCount')).toMatch(/- Show Poster$/);

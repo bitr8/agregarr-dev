@@ -39,27 +39,51 @@ vi.mock('@server/lib/metadata/MetadataTrackingService', () => ({
 }));
 
 const NOW = new Date('2026-12-20T12:00:00.000Z');
+const UPCOMING_TV = {
+  name: 'Upcoming Show',
+  first_air_date: '2026-12-25',
+  next_episode_to_air: {
+    air_date: '2026-12-25',
+    season_number: 1,
+    episode_number: 1,
+  },
+  seasons: [
+    { season_number: 0, air_date: '2026-06-01' },
+    { season_number: 1, air_date: '2026-12-25' },
+  ],
+  external_ids: { tvdb_id: 500 },
+};
+// Mid-season: S2 premiered 14 days ago, its E3 airs in 7 days, S3 premieres in 71
+const AIRING_TV = {
+  name: 'Airing Show',
+  first_air_date: '2024-01-10',
+  next_episode_to_air: {
+    air_date: '2026-12-27',
+    season_number: 2,
+    episode_number: 3,
+  },
+  seasons: [
+    { season_number: 0, air_date: '2023-11-01' },
+    { season_number: 1, air_date: '2024-01-10' },
+    { season_number: 2, air_date: '2026-12-06' },
+    { season_number: 3, air_date: '2027-03-01' },
+    { season_number: 4, air_date: null },
+  ],
+  external_ids: { tvdb_id: 501 },
+};
+const mockGetTvShow = vi.fn();
 vi.mock('@server/api/themoviedb', () => ({
   default: class {
-    getTvShow = () =>
-      Promise.resolve({
-        name: 'Upcoming Show',
-        first_air_date: '2026-12-25',
-        next_episode_to_air: {
-          air_date: '2026-12-25',
-          season_number: 1,
-          episode_number: 1,
-        },
-        external_ids: { tvdb_id: 500 },
-      });
+    getTvShow = mockGetTvShow;
   },
 }));
 
 const mockGetSeries = vi.fn();
+const mockGetEpisodes = vi.fn();
 vi.mock('@server/api/servarr/sonarr', () => ({
   default: class {
     getSeries = mockGetSeries;
-    getEpisodesBySeries = () => Promise.resolve([]);
+    getEpisodesBySeries = mockGetEpisodes;
     getTags = () => Promise.resolve([{ id: 3, label: 'anime' }]);
   },
 }));
@@ -237,6 +261,8 @@ beforeEach(() => {
     throw new Error('stop');
   });
   mockGetSettings.mockReturnValue({
+    // `main` lets the show's release-date prefetch run, as in a real sync
+    main: {},
     plex: { collectionConfigs: [], libraries: [] },
     sonarr: [sonarr('sonarr')],
     overlays: {},
@@ -256,10 +282,20 @@ beforeEach(() => {
     template(3, RELEASING_SOON),
   ]);
   mockGetSeries.mockResolvedValue([]);
+  mockGetEpisodes.mockResolvedValue([]);
+  // Only the shows' own ids; a season's TMDB id is from another namespace
+  mockGetTvShow.mockImplementation(({ tvId }: { tvId: number }) =>
+    tvId === 700
+      ? Promise.resolve(UPCOMING_TV)
+      : tvId === 701
+      ? Promise.resolve(AIRING_TV)
+      : Promise.reject(new Error(`no show ${tvId}`))
+  );
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
 
@@ -279,7 +315,7 @@ describe('season and episode posters inherit the show’s Sonarr status', () => 
     expect(season.templateIds).toEqual([1, 2]);
   });
 
-  it('a monitored show is monitored on its seasons and episodes, which get no dates', async () => {
+  it('a monitored show is monitored on its seasons and episodes', async () => {
     mockGetSeries.mockResolvedValue([series(true)]);
     const {
       'Upcoming Show': show,
@@ -299,10 +335,11 @@ describe('season and episode posters inherit the show’s Sonarr status', () => 
       // Whole-series rollups would mislead a season or episode
       expect(child.context.hasFile).toBeUndefined();
       expect(child.context.missingEpisodeCount).toBeUndefined();
-      // Only a whole-show placeholder's Specials season takes the show's dates
-      expect(child.context.daysUntilRelease).toBeUndefined();
-      expect(child.context.releaseDate).toBeUndefined();
     }
+    // Season 1 counts down to its own premiere; a real Specials season and an episode have none
+    expect(s1.context.daysUntilRelease).toBe(5);
+    expect(s0.context.releaseDate).toBeUndefined();
+    expect(ep.context.releaseDate).toBeUndefined();
     // Sonarr's Specials season is unmonitored; the series flag still wins
     expect(s0.context.isMonitored).toBe(true);
   });
@@ -406,5 +443,226 @@ describe('release dates on season posters', () => {
       seasonNumber: 0,
     });
     expect(season.templateIds).toEqual([2, 3]);
+  });
+});
+
+describe('each season’s own dates', () => {
+  const airingShow = {
+    ...realShow,
+    title: 'Airing Show',
+    Guid: [{ id: 'tmdb://701' }, { id: 'tvdb://501' }],
+  };
+  const season = (index: number) => ({
+    ...season1,
+    ratingKey: `${20 + index}`,
+    title: `Season ${index}`,
+    index,
+  });
+  const reads = (...fields: string[]) => ({
+    sections: [
+      {
+        rules: fields.map((field) => ({
+          ...rule(field, 'exists', true),
+          ruleOperator: 'or',
+        })),
+      },
+    ],
+  });
+  const SEASON_DATES = reads(
+    'daysUntilRelease',
+    'daysAgo',
+    'daysUntilNextEpisode',
+    'nextEpisodeDownloaded'
+  );
+  const episodeAt = (s: number, e: number, day: string, hasFile: boolean) => ({
+    seasonNumber: s,
+    episodeNumber: e,
+    airDateUtc: `${day}T02:00:00Z`,
+    monitored: true,
+    hasFile,
+  });
+  const lacks = (context: Record<string, unknown>, fields: string[]) =>
+    fields.forEach((f) => expect(context[f], f).toBeUndefined());
+
+  beforeEach(() => {
+    mockGetSeries.mockResolvedValue([{ ...series(true), tvdbId: 501 }]);
+    mockGetEpisodes.mockResolvedValue([
+      episodeAt(2, 3, '2026-12-27', true),
+      episodeAt(3, 1, '2027-03-01', false),
+    ]);
+    mockFindByIds.mockResolvedValue([template(3, SEASON_DATES)]);
+  });
+
+  it('each season counts down to its own premiere', async () => {
+    const result = await run(airingShow, [
+      specials,
+      ...[1, 2, 3, 4].map(season),
+    ]);
+
+    expect(result['Airing Show'].context.releaseDate).toBe('2024-01-10');
+    expect(result['Season 2'].context).toMatchObject({
+      releaseDate: '2026-12-06',
+      daysAgo: 14,
+    });
+    expect(result['Season 3'].context).toMatchObject({
+      releaseDate: '2027-03-01',
+      daysUntilRelease: 71,
+      daysAgo: undefined,
+      seasonNumber: 3,
+    });
+    // No air date on TMDB, and Specials have no premiere
+    for (const title of ['Season 4', 'Specials']) {
+      lacks(result[title].context, ['releaseDate', 'daysAgo']);
+    }
+  });
+
+  it('an upcoming premiere counts in Sonarr’s local time, falling back to TMDB’s', async () => {
+    // 9pm on the 25th in New York, the 26th in Sydney; TMDB says the 25th
+    vi.stubEnv('TZ', 'Australia/Sydney');
+    const airing = '2026-12-26T02:00:00Z';
+    mockGetSeries.mockResolvedValue([{ ...series(true), nextAiring: airing }]);
+    mockGetEpisodes.mockResolvedValue([episodeAt(1, 1, '2026-12-26', false)]);
+    mockFindByIds.mockResolvedValue([template(3, reads('daysUntilRelease'))]);
+    const result = await run(realShow, [season1]);
+
+    expect(result['Upcoming Show'].context.daysUntilRelease).toBe(6);
+    expect(result['Season 1'].context).toMatchObject({
+      releaseDate: '2026-12-26',
+      daysUntilRelease: 6,
+    });
+
+    // Sonarr down: TMDB's day, and the poster isn't skipped
+    mockGetSeries.mockRejectedValue(new Error('ECONNREFUSED'));
+    const outage = await run(realShow, [season1]);
+    expect(outage['Season 1'].context.daysUntilRelease).toBe(5);
+  });
+
+  it('only the season holding the next episode gets its fields', async () => {
+    const result = await run(airingShow, [1, 2, 3].map(season));
+    const [s1, s2, s3] = [1, 2, 3].map((n) => result[`Season ${n}`].context);
+
+    expect(result['Airing Show'].context).toMatchObject({
+      daysUntilNextEpisode: 7,
+      nextEpisodeDownloaded: true,
+    });
+    expect(s2).toMatchObject({
+      seasonNumber: 2,
+      nextEpisodeAirDate: '2026-12-27',
+      daysUntilNextEpisode: 7,
+      nextEpisodeDownloaded: true,
+    });
+    // Seasons keep their own number and no episode number
+    lacks(s2, ['episodeNumber']);
+    for (const other of [s1, s3]) {
+      lacks(other, ['daysUntilNextEpisode', 'nextEpisodeDownloaded']);
+    }
+  });
+
+  it('a real Specials season gets none of them, even when a special is next', async () => {
+    mockGetTvShow.mockResolvedValue({
+      ...AIRING_TV,
+      next_episode_to_air: {
+        air_date: '2026-12-23',
+        season_number: 0,
+        episode_number: 5,
+      },
+    });
+    const result = await run(airingShow, [specials]);
+
+    lacks(result.Specials.context, [
+      'daysUntilNextEpisode',
+      'nextEpisodeDownloaded',
+    ]);
+  });
+
+  it('a failed lookup skips only the posters that read them', async () => {
+    mockGetTvShow.mockRejectedValue(new Error('ETIMEDOUT'));
+    mockFindByIds.mockResolvedValue([
+      template(1, reads('daysUntilRelease'), ['target:season']),
+      template(2, PLACEHOLDER, ['target:main', 'target:episode']),
+    ]);
+    const result = await run(airingShow, [season(1), episode]);
+
+    expect(result['Season 1']).toBeUndefined();
+    expect(outcomes['21']).toEqual(['skipped', true]);
+    expect(result.Pilot).toBeDefined();
+  });
+
+  it('a season template reading only seasonNumber looks nothing up', async () => {
+    mockGetTvShow.mockRejectedValue(new Error('ETIMEDOUT'));
+    mockFindByIds.mockResolvedValue([
+      template(1, reads('seasonNumber'), ['target:season']),
+    ]);
+    const result = await run(airingShow, [season(1)]);
+
+    expect(result['Season 1'].context.seasonNumber).toBe(1);
+  });
+
+  it('a Sonarr outage doesn’t skip an ended show’s seasons that read only their premiere', async () => {
+    mockGetSeries.mockRejectedValue(new Error('ECONNREFUSED'));
+    // Ended: nothing upcoming, so a failed Sonarr lookup would skip a show poster
+    mockGetTvShow.mockResolvedValue({
+      ...AIRING_TV,
+      next_episode_to_air: null,
+      seasons: AIRING_TV.seasons.slice(0, 3),
+    });
+    mockFindByIds.mockResolvedValue([
+      template(1, reads('daysAgo'), ['target:season']),
+    ]);
+    const result = await run(airingShow, [season(2)]);
+
+    expect(result['Season 2']?.context.daysAgo).toBe(14);
+  });
+
+  it('a show-only template doesn’t give seasons the dates', async () => {
+    mockFindByIds.mockResolvedValue([
+      template(1, SEASON_DATES, ['target:main']),
+      template(2, PLACEHOLDER, ['target:season']),
+    ]);
+    const result = await run(airingShow, [season(2)]);
+
+    expect(result['Airing Show'].context.daysUntilNextEpisode).toBe(7);
+    lacks(result['Season 2'].context, ['releaseDate', 'daysUntilNextEpisode']);
+  });
+
+  it('skips a season that reads them when Plex lost its show', async () => {
+    const result = await run(undefined, [season(2)]);
+
+    expect(result['Season 2']).toBeUndefined();
+    expect(outcomes['22']).toEqual(['skipped', true]);
+  });
+
+  it('gives Maintainerr-scheduled seasons the same dates in the season subpass', async () => {
+    servePlex([season(2), airingShow]);
+    await svc.applyMaintainerrSeasonOverlays(
+      new PlexAPI({} as never),
+      'lib',
+      {
+        libraryId: 'lib',
+        libraryName: 'TV',
+        mediaType: 'show',
+        fullSyncTargets: ['season'],
+      },
+      [template(1, SEASON_DATES, ['target:season'])],
+      {
+        status: 'ok',
+        collections: [
+          {
+            type: 'season',
+            isActive: true,
+            arrAction: MaintainerrArrAction.DELETE,
+            deleteAfterDays: 30,
+            media: [{ mediaServerId: '22', addDate: NOW.toISOString() }],
+          },
+        ],
+      }
+    );
+
+    expect(captured['Season 2']?.context).toMatchObject({
+      seasonNumber: 2,
+      episodeNumber: undefined,
+      daysUntilNextEpisode: 7,
+      daysAgo: 14,
+    });
   });
 });

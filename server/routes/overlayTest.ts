@@ -37,12 +37,13 @@ import {
 } from '@server/lib/overlays/placeholderSeasons';
 import {
   deriveReleaseDateContext,
+  itemReleaseDateContext,
   preferRadarrReleaseDate,
-  standInReleaseDateContext,
   type RadarrReleaseDates,
 } from '@server/lib/overlays/releaseDateContext';
 import {
   needsSonarrEpisodeList,
+  ownSeasonDateFields,
   usesSonarrNextEpisode,
   usesSonarrPremiere,
 } from '@server/lib/overlays/releaseDateFetchPolicy';
@@ -429,7 +430,18 @@ overlayTestRouter.post('/', async (req, res) => {
     let releaseDateInfo: ReleaseDateInfo | undefined;
     // A whole-show placeholder's Specials season stands in for the show
     const standsInForShow = target === 'season' && isPlaceholder;
-    const releaseTmdbId = standsInForShow ? showTmdbId : tmdbId;
+    const childScope = sonarrChildScope(
+      item,
+      parentShowGuids ?? [],
+      contextOverrides
+    );
+    // A real season reads its own dates from the show's, only when its templates use them
+    const ownSeasonFields =
+      target === 'season' && childScope && !standsInForShow
+        ? ownSeasonDateFields(requiredContextFields)
+        : undefined;
+    const releaseTmdbId =
+      standsInForShow || ownSeasonFields ? showTmdbId : tmdbId;
     if (releaseTmdbId) {
       releaseDateInfo = await fetchReleaseDateInfo(
         releaseTmdbId,
@@ -437,7 +449,7 @@ overlayTestRouter.post('/', async (req, res) => {
         sonarrCache,
         undefined,
         undefined,
-        usesSonarrPremiere(requiredContextFields),
+        !ownSeasonFields && usesSonarrPremiere(requiredContextFields),
         usesSonarrNextEpisode(requiredContextFields)
       );
 
@@ -445,21 +457,23 @@ overlayTestRouter.post('/', async (req, res) => {
         // Same shared read-time derivation as the overlay sync path, so the
         // test route and the real render can never diverge on a passed
         // next-episode date (fork#35).
-        releaseDateContext = standsInForShow
-          ? standInReleaseDateContext(releaseDateInfo)
-          : deriveReleaseDateContext(releaseDateInfo);
+        releaseDateContext = itemReleaseDateContext(
+          releaseDateInfo,
+          standsInForShow,
+          ownSeasonFields && childScope?.scope.seasonNumber
+        );
       }
     }
 
     const episodeFetch = { failed: false };
-    const childScope = sonarrChildScope(
-      item,
-      parentShowGuids ?? [],
-      contextOverrides
-    );
     let sonarrEpisodeContext: Partial<OverlayRenderContext> = {};
     if (childScope) {
-      if (needsSonarrEpisodeList(requiredContextFields, false)) {
+      if (
+        needsSonarrEpisodeList(
+          requiredContextFields,
+          !!releaseDateContext.nextEpisodeAirDate
+        )
+      ) {
         if (!parentShowGuids) {
           logger.warn(
             'Parent show metadata unavailable during overlay test - proceeding anyway',
@@ -475,7 +489,7 @@ overlayTestRouter.post('/', async (req, res) => {
           childScope.tvdbId,
           sonarrCache,
           episodeFetch,
-          undefined,
+          nextEpisodeTargets(releaseDateInfo),
           childScope.scope
         );
       }

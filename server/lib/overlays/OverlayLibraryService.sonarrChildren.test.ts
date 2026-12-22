@@ -202,6 +202,8 @@ afterEach(() => {
 
 describe('scoped Sonarr fields on season and episode artwork', () => {
   it('gives a season poster its own season values', async () => {
+    // Nothing upcoming, so no season holds the next episode
+    mockGetTvShow.mockResolvedValue({});
     const { context } = await run([seasonItem], 'season', [
       'episodesAiringToday',
       'seasonReleaseStatus',

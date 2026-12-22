@@ -1292,6 +1292,8 @@ export interface ReleaseDateInfo {
   seasonNumber?: number;
   episodeNumber?: number;
   tvdbId?: number;
+  // TMDB air date by season number; only the live TV fetch sets it.
+  seasonAirDates?: Record<number, string | null>;
 }
 
 type SonarrNextEpisode = {
@@ -1522,6 +1524,9 @@ export async function fetchReleaseDateInfo(
 
       if (result) {
         result.lastSeasonAirDate = latestAiredSeasonDate(showDetails.seasons);
+        result.seasonAirDates = Object.fromEntries(
+          (showDetails.seasons ?? []).map((s) => [s.season_number, s.air_date])
+        );
         if (useSonarrPremiere) {
           result = await applySonarrLastPremiere(
             result,
