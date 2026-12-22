@@ -4,11 +4,15 @@ export interface AnimeProviderIds {
   tvdb?: string;
   tmdb?: string;
   imdb?: string;
+  specialsOnly?: boolean;
 }
 
 type MediaType = 'movie' | 'tv';
 // An absent media type has no target. A null target has conflicting provider IDs.
-type AnimeMapping = Partial<Record<MediaType, AnimeProviderIds | null>>;
+type AnimeMapping = Partial<Record<MediaType, AnimeProviderIds | null>> & {
+  // null means this MAL row covers multiple AniList titles.
+  anilistId?: string | null;
+};
 
 let mappings = new Map<string, AnimeMapping>();
 let loadedAt = 0;
@@ -33,20 +37,34 @@ function parseProviderTarget(target: string) {
   if (!validId) return;
 
   const mediaType: MediaType = kind === 'show' ? 'tv' : 'movie';
-  return { mediaType, provider: provider as keyof AnimeProviderIds, id };
+  return {
+    mediaType,
+    provider: provider as 'tmdb' | 'tvdb' | 'imdb',
+    id,
+    season,
+  };
 }
 
-function parseEpisodeMappings(targets: Record<string, unknown>): AnimeMapping {
+function parseEpisodeMappings(
+  targets: Record<string, unknown>,
+  isMalRow: boolean
+): AnimeMapping {
   const mapping: AnimeMapping = {};
   for (const [target, ranges] of Object.entries(targets)) {
-    const parsed = parseProviderTarget(target);
-    if (!parsed || !isRecord(ranges)) continue;
+    if (!isRecord(ranges)) continue;
     const hasEpisodes = Object.values(ranges).some(
       (range) => typeof range === 'string' && range.length > 0
     );
     if (!hasEpisodes) continue;
 
-    const { mediaType, provider, id } = parsed;
+    const alias = isMalRow && /^anilist:([1-9]\d*)$/.exec(target);
+    if (alias) {
+      mapping.anilistId = mapping.anilistId === undefined ? alias[1] : null;
+      continue;
+    }
+    const parsed = parseProviderTarget(target);
+    if (!parsed) continue;
+    const { mediaType, provider, id, season } = parsed;
     const ids = mapping[mediaType];
     if (ids === null) continue;
 
@@ -54,7 +72,10 @@ function parseEpisodeMappings(targets: Record<string, unknown>): AnimeMapping {
     if (ids?.[provider] && ids[provider] !== id) {
       mapping[mediaType] = null;
     } else {
-      mapping[mediaType] = { ...ids, [provider]: id };
+      const providers: AnimeProviderIds = (mapping[mediaType] ??= {});
+      providers[provider] = id;
+      if (!ids && season === '0') providers.specialsOnly = true;
+      if (season !== '0') delete providers.specialsOnly;
     }
   }
   return mapping;
@@ -71,29 +92,30 @@ function parseMappings(data: unknown): Map<string, AnimeMapping> {
   }
 
   const result = new Map<string, AnimeMapping>();
-  let hasUsableAniListMapping = false;
-  let hasUsableMalMapping = false;
+  let aniListCount = 0;
+  let malCount = 0;
   for (const [source, targets] of Object.entries(data)) {
-    if (
-      !/^(?:(?:anilist|mal):[1-9]\d*|anidb:[1-9]\d*:R)$/.test(source) ||
-      !isRecord(targets)
-    ) {
+    if (!/^(?:anilist|mal):[1-9]\d*$/.test(source) || !isRecord(targets)) {
       continue;
     }
 
-    const mapping = parseEpisodeMappings(targets);
+    const mapping = parseEpisodeMappings(targets, source.startsWith('mal:'));
     if (!Object.keys(mapping).length) continue;
     result.set(source, mapping);
     if (mapping.tv || mapping.movie) {
-      if (source.startsWith('anilist:')) hasUsableAniListMapping = true;
-      if (source.startsWith('mal:')) hasUsableMalMapping = true;
+      if (source.startsWith('anilist:')) aniListCount++;
+      else malCount++;
     }
   }
-  if (!hasUsableAniListMapping) {
-    throw new Error('AniBridge mappings contain no usable AniList entries');
+
+  // Each source has over 11,000 provider-bearing rows in v3. Reject a
+  // severely truncated release before it can replace the last good index.
+  const minimumRows = 5000;
+  if (aniListCount < minimumRows || malCount < minimumRows) {
+    throw new Error(
+      `Incomplete AniBridge mappings: ${aniListCount} AniList, ${malCount} MAL`
+    );
   }
-  if (!hasUsableMalMapping)
-    throw new Error('AniBridge mappings contain no usable MAL entries');
   return result;
 }
 
@@ -118,13 +140,16 @@ export function lookupByAniList(
   malId?: number | null
 ) {
   const mapped = mappings.get(`anilist:${id}`)?.[type];
-  return mapped === undefined && malId ? lookupByMal(malId, type) : mapped;
+  return mapped === undefined && malId
+    ? mappings.get(`mal:${malId}`)?.[type]
+    : mapped;
 }
 
 export function lookupByMal(id: number, type: MediaType) {
-  return mappings.get(`mal:${id}`)?.[type];
-}
-
-export function lookupByAniDB(id: number, type: MediaType) {
-  return mappings.get(`anidb:${id}:R`)?.[type];
+  const row = mappings.get(`mal:${id}`);
+  // Follow at most one alias. Never override a direct or conflicting target.
+  if (row?.[type] === undefined && row?.anilistId) {
+    return mappings.get(`anilist:${row.anilistId}`)?.[type];
+  }
+  return row?.[type];
 }

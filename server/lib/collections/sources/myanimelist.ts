@@ -332,7 +332,7 @@ export class MyAnimeListCollectionSync extends BaseCollectionSync<'myanimelist'>
       }
 
       const itemMediaType = raw?.media_type === 'movie' ? 'movie' : 'tv';
-      if (itemMediaType !== mediaType) continue;
+      if (ids.specialsOnly || itemMediaType !== mediaType) continue;
       const tmdbId = await resolveAnimeTmdbId(ids, mediaType);
       if (tmdbId) {
         missing.push({

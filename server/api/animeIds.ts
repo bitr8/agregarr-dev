@@ -41,13 +41,13 @@ export function getAllValues<T>(value: T | T[] | undefined): T[] {
 
 // Maximum allowed response size (50MB - the mapping file is typically ~10-20MB)
 const MAX_RESPONSE_SIZE = 50 * 1024 * 1024;
-// Request timeout (30 seconds)
-const FETCH_TIMEOUT_MS = 30000;
+// Allow slow links to keep streaming while aborting stalled downloads.
+const FETCH_IDLE_TIMEOUT_MS = 30_000;
 
 export async function fetchAnimeMappingData(url: string): Promise<unknown> {
   // Create abort controller for timeout
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), FETCH_IDLE_TIMEOUT_MS);
 
   try {
     const res = await fetch(url, {
@@ -79,6 +79,7 @@ export async function fetchAnimeMappingData(url: string): Promise<unknown> {
     try {
       // eslint-disable-next-line no-constant-condition -- standard streaming read pattern
       while (true) {
+        timeoutId.refresh();
         const { done, value } = await reader.read();
         if (done) break;
 

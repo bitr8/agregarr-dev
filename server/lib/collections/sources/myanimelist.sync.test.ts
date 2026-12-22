@@ -1,4 +1,5 @@
 import type PlexAPI from '@server/api/plexapi';
+import { mappingRelease } from '@server/api/__fixtures__/anibridge';
 import { prefetchAllLibraryItems } from '@server/lib/collections/core/CollectionUtilities';
 import { autoRequestService } from '@server/lib/collections/services/AutoRequestService';
 import type { CollectionConfig } from '@server/lib/settings';
@@ -47,12 +48,27 @@ describe('MAL collection sync', () => {
     'tmdb_show:324502:s1': { '1-12': '1-12' },
     'tvdb_show:478752:s1': { '1-12': '1-12' },
   };
-  const data = {
+  const data = mappingRelease({
     $meta: { schema_version: '3.0.3' },
     'anilist:212888': series,
     'mal:64340': series,
     'mal:2': series,
-  };
+    'mal:103': {
+      'anidb:854:R': { '1-74': '1-74' },
+      'anilist:103': { '1-74': '1-74' },
+    },
+    'anilist:103': {
+      'anidb:854:R': { '1-74': '1-74' },
+      'mal:103': { '1-74': '1-74' },
+      'tmdb_show:34179:s1': { '1-30': '1-30' },
+      'tmdb_show:34179:s2': { '31-56': '1-26' },
+      'tmdb_show:34179:s3': { '57-74': '1-18' },
+      'tvdb_show:72878:s1': { '1-30': '1-30' },
+      'tvdb_show:72878:s2': { '31-56': '1-26' },
+      'tvdb_show:72878:s3': { '57-74': '1-18' },
+    },
+    'mal:104': { 'tmdb_show:12:s0': { '1': '1' } },
+  });
   class Sync extends MyAnimeListCollectionSync {
     protected async updateCollectionMetadata() {
       return { ratingKeyIsStale: false };
@@ -123,6 +139,55 @@ describe('MAL collection sync', () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('writes MAL 103 via its AniList providers without requesting the show', async () => {
+    getRankedAnime.mockResolvedValue({
+      data: [
+        {
+          node: { id: 103, title: 'MAL 103', media_type: 'tv' },
+          ranking: { rank: 1 },
+        },
+      ],
+    });
+    plex.getLibraryContents.mockResolvedValue({
+      items: [
+        { ratingKey: '103', title: 'MAL 103', Guid: [{ id: 'tvdb://72878' }] },
+      ],
+    });
+    const sync = new Sync();
+    vi.spyOn(sync, 'generateCollectionNameWithCustom').mockResolvedValue('MAL');
+    await sync['processConfiguration'](
+      config,
+      client,
+      [],
+      undefined,
+      await prefetchAllLibraryItems(client)
+    );
+    expect(plex.updateCollectionContents).toHaveBeenCalledWith(
+      'collection',
+      [{ ratingKey: '103', title: 'MAL 103' }],
+      'MAL'
+    );
+    expect(autoRequestService.processAutoRequests).not.toHaveBeenCalled();
+  });
+
+  it('matches owned specials but never requests their parent series', async () => {
+    const sync = new Sync();
+    const rows = [{ ...entry, malId: 104, raw: { media_type: 'special' } }];
+    const item = {
+      ratingKey: 'parent',
+      title: 'Series',
+      Guid: [{ id: 'tmdb://12' }],
+    };
+    const owned = await sync.mapSourceDataToItems(rows, config, client, {
+      '1': [item],
+    });
+    expect(owned.items[0]?.ratingKey).toBe('parent');
+    const absent = await sync.mapSourceDataToItems(rows, config, client, {
+      '1': [],
+    });
+    expect(absent.missingItems).toEqual([]);
+  });
 
   it('writes the owned primary-GUID series once and never requests it', async () => {
     const sync = new Sync();
