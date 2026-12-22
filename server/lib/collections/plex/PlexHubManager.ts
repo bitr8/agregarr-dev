@@ -327,12 +327,24 @@ class PlexHubManager {
           )
       );
 
+      desiredOrder = desiredOrder.filter((id) => !excludedIdentifiers.has(id));
+
       // Get current hub order from Plex
       const hubManagement = await this.getHubManagement(sectionId);
       const currentHubs = hubManagement.MediaContainer.Hub;
-      const currentOrder = currentHubs
-        .map((h: { identifier: string }) => h.identifier)
-        .filter((id: string) => !excludedIdentifiers.has(id));
+      const liveOrder = currentHubs.map(
+        (h: { identifier: string }) => h.identifier
+      );
+      const currentOrder = liveOrder.filter(
+        (id: string) => !excludedIdentifiers.has(id)
+      );
+
+      // Excluded hubs already at the top stay above the managed ones
+      let lastTopExcluded: string | undefined;
+      for (const id of liveOrder) {
+        if (!excludedIdentifiers.has(id)) break;
+        lastTopExcluded = id;
+      }
 
       // Create complete desired order: our managed items first, then all unmanaged items at bottom
       const managedItemsSet = new Set(desiredOrder);
@@ -380,7 +392,9 @@ class PlexHubManager {
       if (currentOrder[0] !== completeDesiredOrder[0]) {
         // Determine anchor for positioning first item
         let requiredAnchor: string | null = null;
-        if (libraryType === 'show') {
+        if (lastTopExcluded) {
+          requiredAnchor = lastTopExcluded;
+        } else if (libraryType === 'show') {
           requiredAnchor = 'tv.ondeck';
         } else if (libraryType === 'movie') {
           requiredAnchor = 'movie.inprogress';
