@@ -49,6 +49,7 @@ import { TracearrStatsCollectionSync } from '@server/lib/collections/sources/tra
 import { TraktCollectionSync } from '@server/lib/collections/sources/trakt';
 import { TvdbCollectionSync } from '@server/lib/collections/sources/tvdb';
 import { requireAnimeLibraryItems } from '@server/lib/collections/utils/AnimeProviderIndex';
+import { extractImdbListTitle } from '@server/lib/collections/utils/imdbListTitle';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
 import type { MaintainerrFetch } from '@server/lib/overlays/OverlayLibraryService';
 import type { CollectionItemWithPoster } from '@server/lib/posterGeneration';
@@ -3244,36 +3245,14 @@ export class MultiSourceOrchestrator {
         }
 
         case 'imdb': {
-          // Scrape title from IMDb HTML page
-          const axios = (await import('axios')).default;
+          const { ImdbAxiosClient } = await import(
+            '@server/lib/collections/utils/ImdbAxiosClient'
+          );
+          const axios = await ImdbAxiosClient.getInstance();
           const response = await axios.get(source.customUrl, {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            },
-            timeout: 10000,
+            timeout: 15000,
           });
-
-          const titleMatch = response.data.match(/<title>([^<]+)<\/title>/i);
-          if (titleMatch) {
-            let extractedTitle = titleMatch[1].replace(' - IMDb', '').trim();
-            // Decode HTML entities
-            extractedTitle = extractedTitle
-              .replace(/&lrm;/g, '')
-              .replace(/&rlm;/g, '')
-              .replace(/&bull;/g, '•')
-              .replace(/&ndash;/g, '–')
-              .replace(/&mdash;/g, '—')
-              .replace(/&hellip;/g, '…')
-              .replace(/&quot;/g, '"')
-              .replace(/&#0?39;/g, "'")
-              .replace(/&#x27;/g, "'")
-              .replace(/&amp;/g, '&')
-              .replace(/&lt;/g, '<')
-              .replace(/&gt;/g, '>');
-            return extractedTitle;
-          }
-          return 'IMDb List';
+          return extractImdbListTitle(response.data) ?? 'IMDb List';
         }
 
         case 'letterboxd': {
