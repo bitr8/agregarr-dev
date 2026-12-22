@@ -6,6 +6,7 @@ import {
 import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
 import { templateEngine } from '@server/lib/collections/utils/TemplateEngine';
+import { isPlaceholderEdition } from '@server/lib/placeholders/editionRepoint';
 import type { CollectionConfig } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -18,6 +19,9 @@ import type {
   PlexLookupResult,
 } from './types';
 import { CollectionSyncErrorType } from './types';
+
+const editionRank = (editionTitle?: string): number =>
+  !editionTitle ? 0 : isPlaceholderEdition(editionTitle) ? 2 : 1;
 
 // DEFAULTS.ADMIN_USER_ID remains hardcoded as it's a system constant
 const DEFAULTS = {
@@ -2306,6 +2310,7 @@ async function getAllLibraryItems(
       return {
         ratingKey: item.ratingKey,
         title: item.title,
+        type: item.type,
         addedAt: item.addedAt,
         releaseDate,
         editionTitle: item.editionTitle,
@@ -2332,6 +2337,7 @@ export interface LibraryItemsCache {
   [libraryKey: string]: {
     ratingKey: string;
     title: string;
+    type?: 'movie' | 'show' | 'season' | 'episode';
     addedAt?: number;
     releaseDate?: number; // Converted from originallyAvailableAt string to Unix timestamp
     editionTitle?: string;
@@ -2701,7 +2707,8 @@ export async function findPlexItemsByTmdbIds(
                 const existing = results.get(key);
                 if (
                   !existing ||
-                  (existing.editionTitle && !item.editionTitle)
+                  editionRank(item.editionTitle) <
+                    editionRank(existing.editionTitle)
                 ) {
                   const tvdbId = extractTvdbIdFromGuids(item.Guid);
 

@@ -75,6 +75,7 @@ import {
 import {
   placeholderInitialValues,
   placeholderSaveValues,
+  placeholderWindowSchemas,
 } from '@app/utils/collections/placeholderForm';
 import type { SortTitleArticleMode } from '@app/utils/collections/sortTitle';
 import {
@@ -83,6 +84,7 @@ import {
   normalizeArticleForDisplay,
   pendingCollectionName,
 } from '@app/utils/collections/sortTitle';
+import { isRealDayMonth } from '@app/utils/collections/syncScheduleValidation';
 import {
   DATE_RANGE_ERROR,
   getTimeRestrictionErrors,
@@ -176,7 +178,7 @@ const messages = defineMessages({
   overseerrUserCollectionsDescription:
     "Creates a collection for each Seerr user based off their Seerr requests, and uses labels and restrictions to ensure only the requesting user can see their requests. Because server owners can't have restrictions, all collections will be visible to them.",
   autoFranchiseDescription:
-    'Automatically discovers and creates a collection for each movie franchise in your library (e.g., Die Hard 1, 2, 3 → "Die Hard Collection"). Only franchises with 2+ movies in your library will be created.',
+    'Automatically discovers and creates a collection for each movie franchise in your library (e.g., Die Hard 1, 2, 3 → "Die Hard Collection"). Only franchises that meet the minimum items setting will be created.',
   franchiseTemplateNote:
     "<strong>Note:</strong> Your title template must include <code>'{franchiseName}'</code> (e.g., \"<code>'{franchiseName}'</code>\" or \"Movies from the <code>'{franchiseName}'</code>\").",
   actorDirectorDescription:
@@ -188,6 +190,9 @@ const messages = defineMessages({
   // Validation messages
   validationCollectionTypeRequired: 'Collection type is required',
   validationCollectionSubtypeRequired: 'Collection sub-type is required',
+  validationStartDateRequired: 'Start date is required',
+  validationStartDateReal: 'Enter a real date, e.g. 15-03',
+  validationStartTimeRequired: 'Start time is required',
   validationPersonMinimumItemsRequired: 'Minimum items is required',
   validationPersonMinimumItemsMin: 'Minimum items must be at least 2',
   validationFranchiseMinimumItemsRequired: 'Minimum movies is required',
@@ -209,7 +214,7 @@ const messages = defineMessages({
   validationCustomDaysMax: 'Number of days cannot exceed 365',
   validationComingSoonDaysMin: 'Days ahead must be at least 1',
   validationComingSoonDaysMax: 'Days ahead cannot exceed 730',
-  validationComingSoonReleasedDaysMin: 'Days after release must be at least 1',
+  validationComingSoonReleasedDaysMin: 'Days after release cannot be negative',
   validationComingSoonReleasedDaysMax: 'Days after release cannot exceed 30',
   validationTraktUrlRequired: 'Trakt list URL is required',
   validationTmdbUrlRequired:
@@ -241,7 +246,7 @@ const messages = defineMessages({
   validationLetterboxdWatchlistUrlInvalid:
     'Please enter a valid Letterboxd watchlist URL (e.g., https://letterboxd.com/username/watchlist/)',
   validationAnilistUrlInvalid:
-    'Please enter a valid AniList URL (e.g., user lists, search pages, or anime pages)',
+    'Please enter a valid AniList URL (a user animelist or a search page)',
   validationSourceIdRequired: 'Source ID is required',
   validationSourceTypeRequired: 'Source type is required',
   validationSourcePriorityRequired: 'Source priority is required',
@@ -777,8 +782,7 @@ const CollectionFormConfigForm = ({
         !!type &&
         type !== 'multi-source' &&
         type !== 'radarrtag' &&
-        type !== 'sonarrtag' &&
-        type !== 'filtered_hub', // Only required if not a hub, pre-existing, multi-source, tag-based, or recently_added
+        type !== 'sonarrtag', // Only required if not a hub, pre-existing, multi-source, or tag-based
       then: (schema) =>
         schema.required(
           intl.formatMessage(messages.validationCollectionSubtypeRequired)
@@ -1005,28 +1009,15 @@ const CollectionFormConfigForm = ({
       otherwise: (schema) => schema,
     }),
 
-    comingSoonDays: Yup.number().when('type', {
-      is: 'comingsoon',
-      then: (schema) =>
-        schema
-          .min(1, intl.formatMessage(messages.validationComingSoonDaysMin))
-          .max(730, intl.formatMessage(messages.validationComingSoonDaysMax)),
-      otherwise: (schema) => schema,
-    }),
-
-    comingSoonReleasedDays: Yup.number().when('type', {
-      is: 'comingsoon',
-      then: (schema) =>
-        schema
-          .min(
-            1,
-            intl.formatMessage(messages.validationComingSoonReleasedDaysMin)
-          )
-          .max(
-            30,
-            intl.formatMessage(messages.validationComingSoonReleasedDaysMax)
-          ),
-      otherwise: (schema) => schema,
+    ...placeholderWindowSchemas({
+      daysAheadMin: intl.formatMessage(messages.validationComingSoonDaysMin),
+      daysAheadMax: intl.formatMessage(messages.validationComingSoonDaysMax),
+      releasedDaysMin: intl.formatMessage(
+        messages.validationComingSoonReleasedDaysMin
+      ),
+      releasedDaysMax: intl.formatMessage(
+        messages.validationComingSoonReleasedDaysMax
+      ),
     }),
 
     traktCustomListUrl: Yup.string().when(['type', 'subtype'], {
@@ -1108,7 +1099,7 @@ const CollectionFormConfigForm = ({
         schema
           .required(intl.formatMessage(messages.validationAnilistUrlRequired))
           .matches(
-            /anilist\.co\/(?:user\/[^/]+\/(?:animelist|list)\/[^/?]+|(?:animelist|list)\/[^/?]+|search\/anime(?:\/[^/?]+)?|anime\/?\d+)/,
+            /anilist\.co\/(?:user\/[^/]+\/(?:animelist|list)\/[^/?]+|search\/anime(?:\/[^/?]+)?)\/?(?:[?#].*)?$/,
             intl.formatMessage(messages.validationAnilistUrlInvalid)
           ),
       otherwise: (schema) => schema,
@@ -1185,14 +1176,43 @@ const CollectionFormConfigForm = ({
       preset: Yup.string(),
       customCron: Yup.string(),
       startNow: Yup.boolean(),
-      startDate: Yup.string().matches(
-        /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/,
-        'Invalid date format (DD-MM)'
-      ),
-      startTime: Yup.string().matches(
-        /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/,
-        'Invalid time format (HH:MM)'
-      ),
+      startDate: Yup.string().when(['enabled', 'scheduleType', 'startNow'], {
+        is: (enabled?: boolean, scheduleType?: string, startNow?: boolean) =>
+          !!enabled && scheduleType === 'preset' && !startNow,
+        then: (schema) =>
+          schema
+            .required(intl.formatMessage(messages.validationStartDateRequired))
+            .matches(
+              /^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/,
+              'Invalid date format (DD-MM)'
+            )
+            .test(
+              'real-date',
+              intl.formatMessage(messages.validationStartDateReal),
+              (value) => isRealDayMonth(value)
+            ),
+        otherwise: (schema) =>
+          schema.matches(/^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])$/, {
+            message: 'Invalid date format (DD-MM)',
+            excludeEmptyString: true,
+          }),
+      }),
+      startTime: Yup.string().when(['enabled', 'scheduleType', 'startNow'], {
+        is: (enabled?: boolean, scheduleType?: string, startNow?: boolean) =>
+          !!enabled && scheduleType === 'preset' && !startNow,
+        then: (schema) =>
+          schema
+            .required(intl.formatMessage(messages.validationStartTimeRequired))
+            .matches(
+              /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/,
+              'Invalid time format (HH:MM)'
+            ),
+        otherwise: (schema) =>
+          schema.matches(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/, {
+            message: 'Invalid time format (HH:MM)',
+            excludeEmptyString: true,
+          }),
+      }),
       firstSyncAt: Yup.string(),
     }),
 
@@ -2133,6 +2153,7 @@ const CollectionFormConfigForm = ({
             (config as CollectionFormConfig).minimumImdbRating || 0,
           minimumImdbVotes:
             (config as CollectionFormConfig).minimumImdbVotes || 0,
+          minimumRuntime: (config as CollectionFormConfig).minimumRuntime || 0,
           minimumRottenTomatoesRating:
             (config as CollectionFormConfig).minimumRottenTomatoesRating || 0,
           minimumRottenTomatoesAudienceRating:
@@ -2728,6 +2749,11 @@ const CollectionFormConfigForm = ({
             minimumImdbVotes: values.enableGrabMissingItems
               ? values.minimumImdbVotes
                 ? Number(values.minimumImdbVotes)
+                : 0
+              : undefined,
+            minimumRuntime: values.enableGrabMissingItems
+              ? values.minimumRuntime
+                ? Number(values.minimumRuntime)
                 : 0
               : undefined,
             minimumRottenTomatoesRating: values.enableGrabMissingItems
@@ -3491,8 +3517,6 @@ const CollectionFormConfigForm = ({
                                 ? hasSelectedRadarrTag
                                 : values.type === 'sonarrtag'
                                 ? hasSelectedSonarrTag
-                                : values.type === 'filtered_hub'
-                                ? true // recently_added doesn't require a subtype
                                 : values.subtype) && // Radarr/Sonarr tag collections require a tag instead of subtype
                               // For Trakt time-period subtypes, also require timePeriod to be selected
                               (values.type !== 'trakt' ||
@@ -3593,8 +3617,6 @@ const CollectionFormConfigForm = ({
                           ? hasSelectedRadarrTag
                           : values.type === 'sonarrtag'
                           ? hasSelectedSonarrTag
-                          : values.type === 'filtered_hub'
-                          ? true // recently_added doesn't require a subtype
                           : values.subtype) &&
                         (values.libraryIds?.length > 0 || values.libraryId) &&
                         (values.type !== 'tautulli' || values.customDays) &&
@@ -5015,7 +5037,7 @@ const CollectionFormConfigForm = ({
                                                 id="placeholderReleasedDays"
                                                 name="placeholderReleasedDays"
                                                 min="0"
-                                                placeholder="7"
+                                                placeholder="14"
                                                 disabled={
                                                   typedValues.includeAllReleasedItems !==
                                                   false

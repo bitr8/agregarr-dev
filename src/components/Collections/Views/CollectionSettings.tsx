@@ -89,6 +89,8 @@ const messages = defineMessages({
     'Failed to load Plex libraries. Please check your Plex connection.',
   noCollectionsFound: 'No Collections found. Click Discover to get started!',
   collectionsSyncStarted: 'Collections sync started successfully!',
+  collectionsSyncQueued:
+    'A collections sync is already running; another will start when it finishes.',
   failedStartSync: 'Failed to start collections sync. Please try again.',
   hubConfigSaved: 'Hub configuration saved successfully!',
   failedSaveHubConfig: 'Failed to save hub configuration.',
@@ -246,11 +248,12 @@ const CollectionSettings = ({
   );
 
   // Combined revalidation function for all collection-related data
-  const revalidateAll = () => {
-    revalidateCollections();
-    revalidateDefaultHubs();
-    revalidatePreExisting();
-  };
+  const revalidateAll = () =>
+    Promise.all([
+      revalidateCollections(),
+      revalidateDefaultHubs(),
+      revalidatePreExisting(),
+    ]);
 
   // Form state for collections
   const [showConfigForm, setShowConfigForm] = useState(false);
@@ -754,6 +757,9 @@ const CollectionSettings = ({
           ...(config.minimumImdbVotes !== undefined && {
             minimumImdbVotes: config.minimumImdbVotes,
           }),
+          ...(config.minimumRuntime !== undefined && {
+            minimumRuntime: config.minimumRuntime,
+          }),
           ...(config.minimumRottenTomatoesRating !== undefined && {
             minimumRottenTomatoesRating: config.minimumRottenTomatoesRating,
           }),
@@ -863,7 +869,7 @@ const CollectionSettings = ({
         usersHome: true,
         serverOwnerHome: true,
         libraryRecommended: true,
-      }, // Default to Users and Server Owner Home
+      }, // Default to Users Home, Server Owner Home and Library Recommended
       isActive: true, // Placeholder for TypeScript - backend will compute actual value
       maxItems: 30,
       libraryId: '', // Start with no selection to show "Select Libraries..."
@@ -912,14 +918,18 @@ const CollectionSettings = ({
     setSyncing(true);
     setSyncStarting(true);
     try {
-      await axios.post('/api/v1/collections/sync');
+      const response = await axios.post('/api/v1/collections/sync');
 
       // Immediately refresh sync status to see backend changes
       if (refreshSyncStatus && typeof refreshSyncStatus === 'function') {
         refreshSyncStatus();
       }
 
-      addToast(intl.formatMessage(messages.collectionsSyncStarted), {
+      const message =
+        response.status === 202
+          ? messages.collectionsSyncQueued
+          : messages.collectionsSyncStarted;
+      addToast(intl.formatMessage(message), {
         autoDismiss: true,
         appearance: 'success',
       });
@@ -2384,7 +2394,9 @@ const CollectionSettings = ({
         <div className="flex items-center justify-between border-b border-gray-700 bg-stone-800/20 px-4 py-2">
           <div className="flex items-center space-x-2">
             <span className="text-sm text-gray-400">
-              {hideInactiveCollections ? 'Showing Active only' : 'Showing All'}
+              {hideInactiveCollections
+                ? 'Hiding inactive not shown in Plex'
+                : 'Showing All'}
             </span>
           </div>
           <button
@@ -2401,7 +2413,9 @@ const CollectionSettings = ({
                 : 'bg-gray-600 text-gray-300 hover:bg-gray-500'
             }`}
           >
-            {hideInactiveCollections ? 'Show All' : 'Show Active only'}
+            {hideInactiveCollections
+              ? 'Show All'
+              : 'Hide Inactive Not Shown in Plex'}
 
             {/* Helper text for inactive collection added */}
             {showInactiveHelp && hideInactiveCollections && (

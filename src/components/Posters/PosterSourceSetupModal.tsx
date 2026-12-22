@@ -5,14 +5,15 @@ import { CheckCircleIcon } from '@heroicons/react/24/solid';
 import { useEffect, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useToasts } from 'react-toast-notifications';
+import { getPlexContinueAction } from './posterSetupGuard';
 
 const messages = defineMessages({
   title: 'Overlay Output Settings',
   description:
-    'Select the source to use as the base artwork and the JPEG quality used when Agregarr uploads overlays.',
+    'Select the source to use as the base artwork and the JPEG quality used for overlays when Posterizarr Integration is on.',
   outputQuality: 'Output JPEG Quality',
   outputQualityDescription:
-    'Applies to movie and show posters, season posters, and episode artwork. Higher values preserve fine text and colour detail but create larger files. It preserves the source dimensions rather than upscaling low-resolution artwork.',
+    'Only used while Posterizarr Integration is on; otherwise overlays are uploaded as WebP at a fixed quality and this slider has no effect. Applies to movie and show posters, season posters, and episode artwork. Higher values preserve fine text and colour detail but create larger files. It preserves the source dimensions rather than upscaling low-resolution artwork.',
   posterizarrIntegration: 'Posterizarr Integration',
   posterizarrIntegrationDescription:
     'Allow authenticated Posterizarr callbacks to start targeted collection and overlay processing. Keep this off unless Posterizarr is configured to call this Agregarr instance.',
@@ -57,6 +58,9 @@ const messages = defineMessages({
   cancelDownload: 'Cancel Download',
   runInBackground: 'Run in Background',
   itemsFailed: '{count} items failed (no poster available)',
+  itemsSkippedOverlaid:
+    '{count} posters skipped: they already show Agregarr overlays. Reset them in Plex, then download again.',
+  done: 'Done',
   settingsSaved: 'Settings saved successfully',
   settingsFailed: 'Failed to save settings',
   confirm: 'Confirm',
@@ -85,6 +89,7 @@ interface OperationStatus {
       total: number;
       failed: number;
       skipped?: number;
+      skippedOverlaid?: number;
     };
   };
   overallProgress: {
@@ -92,6 +97,7 @@ interface OperationStatus {
     total: number;
     failed: number;
     skipped?: number;
+    skippedOverlaid?: number;
     percentage: number;
   };
 }
@@ -103,7 +109,7 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
   onClose,
   onComplete,
   isInitialSetup = false,
-  // TODO: Change default to 'plex' before release to latest (currently 'tmdb' to protect existing develop users)
+  // Plex can't safely be pre-selected: there is no reliable way to tell whether existing posters carry overlays
   currentPosterSource = 'tmdb',
   currentJpegQuality = 95,
   currentPosterizarrIntegrationEnabled = false,
@@ -130,6 +136,9 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [showRedownloadConfirm, setShowRedownloadConfirm] = useState(false);
   const [redownloadConfirmText, setRedownloadConfirmText] = useState('');
+  const [confirmPurpose, setConfirmPurpose] = useState<'download' | 'populate'>(
+    'download'
+  );
 
   // Reset to current saved value when modal opens
   useEffect(() => {
@@ -147,13 +156,15 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
     currentPosterizarrIntegrationEnabled,
   ]);
 
-  // Close re-download confirmation when switching away from Plex
+  // Close the confirmation when switching away from the source it belongs to
   useEffect(() => {
-    if (selectedSource !== 'plex') {
+    const owner = confirmPurpose === 'populate' ? 'local' : 'plex';
+    if (selectedSource !== owner) {
       setShowRedownloadConfirm(false);
       setRedownloadConfirmText('');
+      setConfirmPurpose('download');
     }
-  }, [selectedSource]);
+  }, [selectedSource, confirmPurpose]);
 
   // Poll download status
   useEffect(() => {
@@ -168,6 +179,11 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
         setDownloadStatus(status);
 
         if (!status.running) {
+          clearInterval(interval);
+          if (!status.cancelled && (status.overallProgress.skipped ?? 0) > 0) {
+            // Stay open so the skipped posters are visible
+            return;
+          }
           setIsDownloading(false);
           if (!status.cancelled) {
             addToast(intl.formatMessage(messages.downloadComplete), {
@@ -245,6 +261,7 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
   }, [isPopulatingFromPlex, addToast, intl]);
 
   const startDownload = async () => {
+    setDownloadStatus(null);
     try {
       const downloadResponse = await fetch(
         '/api/v1/overlay-settings/download-base-posters',
@@ -291,6 +308,7 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
   };
 
   const startPopulateFromPlex = async () => {
+    setPopulateFromPlexStatus(null);
     try {
       const response = await fetch(
         '/api/v1/overlay-settings/populate-local-from-plex',
@@ -312,7 +330,17 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
     }
   };
 
+  const plexContinueAction = getPlexContinueAction({
+    isInitialSetup,
+    selectedSource,
+  });
+
   const handleContinue = async () => {
+    if (plexContinueAction === 'confirm') {
+      // Nothing is saved or downloaded until the typed confirmation
+      setShowRedownloadConfirm(true);
+      return;
+    }
     setIsSaving(true);
 
     try {
@@ -331,26 +359,11 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
         throw new Error('Failed to save settings');
       }
 
-      if (selectedSource === 'plex') {
-        // Only auto-download on initial setup
-        if (isInitialSetup) {
-          await startDownload();
-        } else {
-          // If not initial setup, just save the setting
-          addToast(intl.formatMessage(messages.settingsSaved), {
-            appearance: 'success',
-            autoDismiss: true,
-          });
-          onComplete();
-        }
-      } else {
-        // TMDB or Local source - no download needed
-        addToast(intl.formatMessage(messages.settingsSaved), {
-          appearance: 'success',
-          autoDismiss: true,
-        });
-        onComplete();
-      }
+      addToast(intl.formatMessage(messages.settingsSaved), {
+        appearance: 'success',
+        autoDismiss: true,
+      });
+      onComplete();
     } catch (error) {
       addToast(intl.formatMessage(messages.settingsFailed), {
         appearance: 'error',
@@ -367,6 +380,14 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
         appearance: 'error',
         autoDismiss: true,
       });
+      return;
+    }
+
+    if (confirmPurpose === 'populate') {
+      setShowRedownloadConfirm(false);
+      setRedownloadConfirmText('');
+      setConfirmPurpose('download');
+      await startPopulateFromPlex();
       return;
     }
 
@@ -664,6 +685,7 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
                   onClick={() => {
                     setShowRedownloadConfirm(false);
                     setRedownloadConfirmText('');
+                    setConfirmPurpose('download');
                   }}
                 >
                   {intl.formatMessage(messages.cancel)}
@@ -769,7 +791,10 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
                 <div>
                   <Button
                     buttonType="primary"
-                    onClick={startPopulateFromPlex}
+                    onClick={() => {
+                      setConfirmPurpose('populate');
+                      setShowRedownloadConfirm(true);
+                    }}
                     className="w-full"
                     disabled={isGeneratingFolders || isPopulatingFromPlex}
                   >
@@ -787,6 +812,19 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
                   <p className="mt-1 text-xs text-gray-400">
                     {intl.formatMessage(messages.populateFromPlexDescription)}
                   </p>
+
+                  {populateFromPlexStatus &&
+                    !populateFromPlexStatus.running &&
+                    (populateFromPlexStatus.overallProgress.skippedOverlaid ??
+                      0) > 0 && (
+                      <p className="mt-2 text-sm text-yellow-500">
+                        {intl.formatMessage(messages.itemsSkippedOverlaid, {
+                          count:
+                            populateFromPlexStatus.overallProgress
+                              .skippedOverlaid,
+                        })}
+                      </p>
+                    )}
 
                   {/* Inline progress for Plex population */}
                   {isPopulatingFromPlex && populateFromPlexStatus && (
@@ -908,6 +946,29 @@ const PosterSourceSetupModal: React.FC<PosterSourceSetupModalProps> = ({
                   })}
                 </p>
               )}
+            </div>
+          )}
+
+          {downloadStatus &&
+            (downloadStatus.overallProgress.skipped ?? 0) > 0 && (
+              <p className="text-sm text-yellow-500">
+                {intl.formatMessage(messages.itemsSkippedOverlaid, {
+                  count: downloadStatus.overallProgress.skipped,
+                })}
+              </p>
+            )}
+
+          {downloadStatus && !downloadStatus.running && (
+            <div className="flex justify-end">
+              <Button
+                buttonType="primary"
+                onClick={() => {
+                  setIsDownloading(false);
+                  onComplete();
+                }}
+              >
+                {intl.formatMessage(messages.done)}
+              </Button>
             </div>
           )}
 

@@ -1,6 +1,7 @@
 import type { CollectionFormConfig } from '@app/types/collections';
 import { validateApiKeysForCollectionType } from '@app/utils/apiKeyValidation';
 import {
+  getEssentialsVisibilityChange,
   getLibraryEssentialsLabel,
   isLibraryEssentialsPattern,
 } from '@app/utils/collections/collectionUtils';
@@ -399,13 +400,13 @@ const CollectionTypeSection = ({
             value: 'directors',
             label: 'Auto Director Collections',
             description:
-              'Automatically create a smart collection for each top director in this library.',
+              'Automatically create a smart collection for each director in this library who meets the minimum items setting.',
           },
           {
             value: 'actors',
             label: 'Auto Actor Collections',
             description:
-              'Automatically create smart collections for the top 5 actors in this library.',
+              'Automatically create smart collections for each actor in this library who meets the minimum items setting.',
           },
           {
             value: 'label',
@@ -580,7 +581,7 @@ const CollectionTypeSection = ({
           },
           {
             value: 'recently_released_episodes',
-            label: 'Recently Added Episodes',
+            label: 'Recently Added Episodes (Shows)',
             description:
               'Shows with recently added episodes, without placeholders (TV libraries only)',
           },
@@ -630,6 +631,20 @@ const CollectionTypeSection = ({
             // Only reset subtype if type actually changed (not just re-rendering)
             if (newType !== oldType) {
               setFieldValue('subtype', ''); // Reset subtype when type changes
+
+              if (isLibraryEssentialsPattern(oldType, values.subtype)) {
+                setFieldValue('autoPoster', true);
+                setFieldValue(
+                  'visibilityConfig',
+                  getEssentialsVisibilityChange(values, {
+                    type: newType,
+                    subtype: '',
+                  })
+                );
+                setFieldValue('selectionMode', undefined);
+                setFieldValue('excludeValues', undefined);
+                setFieldValue('includeValues', undefined);
+              }
 
               // Handle multi-source type selection
               if (newType === 'multi-source') {
@@ -702,11 +717,13 @@ const CollectionTypeSection = ({
               // Set defaults for Library Essentials subtypes
               if (isLibraryEssentialsPattern(values.type, newSubtype)) {
                 setFieldValue('autoPoster', false);
-                setFieldValue('visibilityConfig', {
-                  usersHome: false,
-                  serverOwnerHome: false,
-                  libraryRecommended: false,
-                });
+                setFieldValue(
+                  'visibilityConfig',
+                  getEssentialsVisibilityChange(values, {
+                    type: values.type,
+                    subtype: newSubtype,
+                  })
+                );
                 setFieldValue('selectionMode', 'exclude');
                 setFieldValue('excludeValues', []);
                 setFieldValue('includeValues', []);
@@ -717,11 +734,13 @@ const CollectionTypeSection = ({
               ) {
                 // Restore defaults when leaving essentials
                 setFieldValue('autoPoster', true);
-                setFieldValue('visibilityConfig', {
-                  usersHome: true,
-                  serverOwnerHome: true,
-                  libraryRecommended: false,
-                });
+                setFieldValue(
+                  'visibilityConfig',
+                  getEssentialsVisibilityChange(values, {
+                    type: values.type,
+                    subtype: newSubtype,
+                  })
+                );
                 setFieldValue('selectionMode', undefined);
                 setFieldValue('excludeValues', undefined);
                 setFieldValue('includeValues', undefined);

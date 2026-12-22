@@ -9,6 +9,8 @@ import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { Router } from 'express';
 
+const TEST_TIMEOUT_MS = 10000;
+
 const sonarrRoutes = Router();
 
 sonarrRoutes.get('/', (_req, res) => {
@@ -47,6 +49,7 @@ sonarrRoutes.post('/test', async (req, res, next) => {
     const sonarr = new SonarrAPI({
       apiKey: req.body.apiKey,
       url: SonarrAPI.buildUrl(req.body, '/api/v3'),
+      timeout: TEST_TIMEOUT_MS,
     });
 
     const urlBase = await sonarr

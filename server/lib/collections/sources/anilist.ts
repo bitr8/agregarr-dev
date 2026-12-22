@@ -472,7 +472,7 @@ export class AnilistCollectionSync extends BaseCollectionSync<'anilist'> {
                   m?.format &&
                   tvFormats.includes(m.format as (typeof tvFormats)[number])
               );
-        return adapt(medias.slice(0, perPage));
+        return adapt(medias);
       }
 
       // Legacy support: use config.anilistCustomListUrl when subtype === 'custom'
@@ -665,7 +665,7 @@ export class AnilistCollectionSync extends BaseCollectionSync<'anilist'> {
                       m?.format &&
                       tvFormats.includes(m.format as (typeof tvFormats)[number])
                   );
-            return adapt(medias.slice(0, perPage));
+            return adapt(medias);
           }
         }
       }

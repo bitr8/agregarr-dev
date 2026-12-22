@@ -33,6 +33,7 @@ interface RadarrTagCollectionItem extends CollectionItem {
  */
 export class RadarrTagCollectionSync extends BaseCollectionSync<'radarrtag'> {
   private radarrClients: Map<number, RadarrAPI> = new Map();
+  private tagLabels = new Map<string, string>();
 
   constructor() {
     super('radarrtag');
@@ -162,7 +163,42 @@ export class RadarrTagCollectionSync extends BaseCollectionSync<'radarrtag'> {
       ...this.templateEngine.getDefaultContext(),
       mediaType,
       source: 'radarrtag' as const,
+      tagLabel: await this.resolveTagLabel(config),
     };
+  }
+
+  private async resolveTagLabel(
+    config: CollectionConfig
+  ): Promise<string | undefined> {
+    if (!config.radarrTagId) return undefined;
+    const cached = this.tagLabels.get(config.id);
+    if (cached) return cached;
+    const usesTagLabel = [
+      config.template,
+      config.customMovieTemplate,
+      config.customTVTemplate,
+      config.name,
+    ].some((t) => t?.includes('{tagLabel}'));
+    if (!usesTagLabel) return undefined;
+    try {
+      return await this.fetchTagLabel(config);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async fetchTagLabel(config: CollectionConfig): Promise<string> {
+    const settings = getSettings();
+    const instance =
+      config.radarrInstanceId !== undefined
+        ? settings.radarr.find((i) => i.id === config.radarrInstanceId)
+        : settings.radarr.find((i) => i.isDefault) || settings.radarr[0];
+    if (!instance) throw new Error('No Radarr instance available');
+    const tags = await this.getRadarrClient(instance.id).getTags();
+    return (
+      tags.find((t) => t.id === config.radarrTagId)?.label ||
+      `Tag ID ${config.radarrTagId}`
+    );
   }
 
   /**
@@ -215,6 +251,7 @@ export class RadarrTagCollectionSync extends BaseCollectionSync<'radarrtag'> {
       const tags = await radarr.getTags();
       const tag = tags.find((t) => t.id === config.radarrTagId);
       const tagLabel = tag?.label || `Tag ID ${config.radarrTagId}`;
+      this.tagLabels.set(config.id, tagLabel);
 
       // Filter movies that have the specified tag
       const radarrTagId = config.radarrTagId; // Already checked above, guaranteed to be defined

@@ -14,6 +14,18 @@ export interface MaintainerrMedia {
   isManual: boolean;
 }
 
+// Maintainerr's ServarrAction, sent as its numeric value
+export enum MaintainerrArrAction {
+  DELETE = 0,
+  UNMONITOR_DELETE_ALL = 1,
+  UNMONITOR_DELETE_EXISTING = 2,
+  UNMONITOR = 3,
+  DO_NOTHING = 4,
+  DELETE_SHOW_IF_EMPTY = 5,
+  UNMONITOR_SHOW_IF_EMPTY = 6,
+  CHANGE_QUALITY_PROFILE = 7,
+}
+
 export interface MaintainerrCollection {
   id: number;
   plexId?: number; // v2 field
@@ -22,7 +34,7 @@ export interface MaintainerrCollection {
   title: string;
   description: string;
   isActive: boolean;
-  arrAction: number;
+  arrAction: MaintainerrArrAction;
   visibleOnRecommended: boolean;
   visibleOnHome: boolean;
   deleteAfterDays: number;

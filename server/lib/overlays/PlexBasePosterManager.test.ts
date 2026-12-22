@@ -1,5 +1,6 @@
 import type PlexAPI from '@server/api/plexapi';
 import type { PlexLibraryItem } from '@server/api/plexapi';
+import PlexPosterManager from '@server/lib/collections/plex/PlexPosterManager';
 import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,6 +29,7 @@ vi.mock('@server/api/themoviedb', () => ({
 }));
 
 import {
+  NoBasePosterError,
   plexBasePosterManager,
   resolveBasePosterSource,
   resolveBasePosterSourceWithTrail,
@@ -58,6 +60,16 @@ function plexApiStub(currentPosterUrl: string | null): PlexAPI {
   return {
     getCurrentPosterUrl: vi.fn().mockResolvedValue(currentPosterUrl),
     plexToken: 'test-token',
+  } as unknown as PlexAPI;
+}
+
+// The real poster lookup over a stubbed Plex client
+function plexApiWithQuery(query: (path: string) => Promise<unknown>): PlexAPI {
+  const posterManager = new PlexPosterManager({
+    plexClient: { query },
+  } as unknown as PlexAPI);
+  return {
+    getCurrentPosterUrl: posterManager.getCurrentPosterUrl.bind(posterManager),
   } as unknown as PlexAPI;
 }
 
@@ -358,19 +370,20 @@ describe('getBasePosterForOverlay driven by resolveBasePosterSource (fork#110)',
       'getTmdbPosterUrl'
     ).mockResolvedValue(undefined);
 
-    await expect(
-      plexBasePosterManager.getBasePosterForOverlay(
-        plexApiStub(null),
-        testItem,
-        'lib-1',
-        'Shows',
-        'show',
-        'tmdb',
-        {}
-      )
-    ).rejects.toThrow(
+    const result = plexBasePosterManager.getBasePosterForOverlay(
+      plexApiStub(null),
+      testItem,
+      'lib-1',
+      'Shows',
+      'show',
+      'tmdb',
+      {}
+    );
+
+    await expect(result).rejects.toThrow(
       'No base poster available. Tried: TMDB (no poster on TMDB), Plex (item has no poster in Plex)'
     );
+    await expect(result).rejects.toBeInstanceOf(NoBasePosterError);
   });
 
   it('names the missing TMDB id and Plex when neither source has a poster', async () => {
@@ -401,6 +414,38 @@ describe('getBasePosterForOverlay driven by resolveBasePosterSource (fork#110)',
         {}
       )
     ).rejects.toThrow('Tried: Plex (item has no poster in Plex)');
+  });
+
+  it('reports a failed Plex poster lookup as a failure, not as no poster', async () => {
+    await expect(
+      plexBasePosterManager.getBasePosterForOverlay(
+        plexApiWithQuery(vi.fn().mockRejectedValue(new Error('ETIMEDOUT'))),
+        item(),
+        'lib-1',
+        'Shows',
+        'show',
+        'plex',
+        {}
+      )
+    ).rejects.toThrow('ETIMEDOUT');
+  });
+
+  it('still reports no poster when Plex answers with none', async () => {
+    const query = vi.fn(async (path: string) => ({
+      MediaContainer: { Metadata: path.endsWith('/posters') ? [] : [{}] },
+    }));
+
+    await expect(
+      plexBasePosterManager.getBasePosterForOverlay(
+        plexApiWithQuery(query),
+        item(),
+        'lib-1',
+        'Shows',
+        'show',
+        'plex',
+        {}
+      )
+    ).rejects.toBeInstanceOf(NoBasePosterError);
   });
 
   it('carries the resolver fallback reason into the error when TMDB is configured but the item has no TMDB guid', async () => {
@@ -530,7 +575,7 @@ describe('getBasePosterForOverlay driven by resolveBasePosterSource (fork#110)',
         {}
       )
     ).rejects.toThrow(
-      'it appears to be our own overlay and no original poster is tracked'
+      /no original poster is tracked\. Reset this poster in Plex/
     );
 
     expect(storeBasePoster).not.toHaveBeenCalled();
@@ -603,5 +648,71 @@ describe('getBasePosterForOverlay driven by resolveBasePosterSource (fork#110)',
 
     // Fails closed before ever attempting the recovery download.
     expect(axiosGet).not.toHaveBeenCalled();
+  });
+});
+
+describe('downloadAllBasePosterForLibrary overlay guard', () => {
+  function bulkPlexApi(): PlexAPI {
+    return {
+      getLibraryContents: vi.fn().mockResolvedValue({
+        items: [
+          { ratingKey: '1', title: 'Overlaid' },
+          { ratingKey: '2', title: 'Clean' },
+        ],
+        totalSize: 2,
+      }),
+      getPreferredBasePosterUrl: vi
+        .fn()
+        .mockImplementation(async (rk: string) => `http://plex/thumb/${rk}`),
+    } as unknown as PlexAPI;
+  }
+
+  it('skips items whose Plex poster is an Agregarr overlay and saves clean ones', async () => {
+    vi.spyOn(
+      plexBasePosterManager as any,
+      'downloadFromPlex'
+    ).mockImplementation(async (...args: unknown[]) =>
+      args[2] === '1'
+        ? Buffer.from('fake jpeg bytes overlay applied by Agregarr trailer')
+        : Buffer.from('plain poster bytes')
+    );
+    const store = vi
+      .spyOn(plexBasePosterManager, 'storeBasePoster')
+      .mockResolvedValue('x.jpg');
+
+    const onProgress = vi.fn();
+    const result = await plexBasePosterManager.downloadAllBasePosterForLibrary(
+      bulkPlexApi(),
+      'lib-1',
+      onProgress
+    );
+
+    expect(result).toEqual({ success: 1, failed: 0, skippedOverlaid: 1 });
+    expect(onProgress).toHaveBeenLastCalledWith(2, 2, 0, 1);
+    expect(store).toHaveBeenCalledTimes(1);
+    expect(store.mock.calls[0][2]).toBe('2');
+  });
+});
+
+describe('downloadAllBasePosterForLibrary progress', () => {
+  it('reports items without a poster to the progress callback', async () => {
+    const plexApi = {
+      getLibraryContents: vi.fn().mockResolvedValue({
+        items: [{ ratingKey: '1', title: 'No poster' }],
+        totalSize: 1,
+      }),
+      getPreferredBasePosterUrl: vi.fn().mockResolvedValue(null),
+    } as unknown as PlexAPI;
+    const onProgress = vi.fn();
+
+    const result = await plexBasePosterManager.downloadAllBasePosterForLibrary(
+      plexApi,
+      'lib-1',
+      onProgress
+    );
+
+    expect(result.failed).toBe(1);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenLastCalledWith(1, 1, 1, 0);
   });
 });

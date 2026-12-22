@@ -17,6 +17,7 @@ import { templateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
 import type { CollectionItemWithPoster } from '@server/lib/posterGeneration';
 import { generatePoster } from '@server/lib/posterStorage';
+import { resolveActiveTemplateId } from '@server/lib/posterTemplates';
 import type { CollectionConfig } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -393,7 +394,8 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
                 // Apply overlays only to collection items
                 await overlayLibraryService.applyOverlaysToCollectionItems(
                   itemRatingKeys,
-                  effectiveConfig.libraryId
+                  effectiveConfig.libraryId,
+                  { fetchMaintainerr: options?.fetchMaintainerr }
                 );
               }
             } catch (overlayError) {
@@ -4065,13 +4067,16 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
         mediaType,
       });
 
-      const defaultTemplate = config.autoPosterTemplate
+      const autoPosterTemplate = await resolveActiveTemplateId(
+        config.autoPosterTemplate
+      );
+      const defaultTemplate = autoPosterTemplate
         ? null
         : await (
             await import('@server/lib/posterGeneration')
           ).getDefaultPosterTemplate();
       const effectiveTemplateId =
-        config.autoPosterTemplate ?? defaultTemplate?.id ?? null;
+        autoPosterTemplate ?? defaultTemplate?.id ?? null;
 
       // Convert items to poster format if available
       let posterItems: CollectionItemWithPoster[] | undefined;
@@ -4079,10 +4084,10 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
         // Determine how many items we need based on the template's content grid
         let maxItems = 4; // Default fallback for old templates
 
-        if (config.autoPosterTemplate || defaultTemplate) {
+        if (autoPosterTemplate || defaultTemplate) {
           try {
             const templateRepository = getRepository(PosterTemplate);
-            const explicitId = config.autoPosterTemplate;
+            const explicitId = autoPosterTemplate;
 
             const template =
               defaultTemplate ??
@@ -4116,7 +4121,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
               logger.debug(
                 `Template grid size calculated for collection poster: ${maxItems} items needed`,
                 {
-                  templateId: config.autoPosterTemplate,
+                  templateId: autoPosterTemplate,
                   hasElements: !!templateData.elements,
                 }
               );
@@ -4125,7 +4130,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
             logger.warn(
               'Failed to get template grid size, using default limit',
               {
-                templateId: config.autoPosterTemplate,
+                templateId: autoPosterTemplate,
                 error: extractErrorMessage(error),
               }
             );
@@ -4157,10 +4162,10 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
       let templateData: unknown = null;
       if (defaultTemplate) {
         templateData = defaultTemplate.templateData;
-      } else if (config.autoPosterTemplate) {
+      } else if (autoPosterTemplate) {
         const templateRepo = getRepository(PosterTemplate);
         const template = await templateRepo.findOne({
-          where: { id: config.autoPosterTemplate },
+          where: { id: autoPosterTemplate },
         });
         templateData = template?.templateData;
       }
@@ -4252,7 +4257,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
           collectionSubtype: config.subtype,
           mediaType,
           items: posterItems,
-          autoPosterTemplate: config.autoPosterTemplate,
+          autoPosterTemplate,
           libraryId: config.libraryId,
           itemCount: fullItemCount,
           conditionCollectionType: config.type,

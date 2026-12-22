@@ -184,7 +184,7 @@ describe('Sonarr episode fields on show posters', () => {
   it('skips the item and keeps its poster when the episode list fails', async () => {
     mockGetEpisodes.mockRejectedValue(new Error('sonarr down'));
     const { result, config } = await run('episodesAiringToday');
-    expect(result).toEqual({ skipped: true });
+    expect(result).toEqual({ skipped: true, transient: true });
     expect(config).toBeUndefined();
   });
 

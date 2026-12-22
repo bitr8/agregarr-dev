@@ -123,7 +123,7 @@ const ImportCollections: React.FC<ImportCollectionsProps> = ({ trigger }) => {
     const types = new Set(parsed.map((c) => c.type));
 
     if (types.has('overseerr'))
-      warnings.push('Requires Overseerr to be configured.');
+      warnings.push('Requires Seerr to be configured.');
     if (types.has('tautulli'))
       warnings.push('Requires Tautulli to be configured.');
     if (types.has('radarrtag'))
@@ -148,7 +148,7 @@ const ImportCollections: React.FC<ImportCollectionsProps> = ({ trigger }) => {
         (c) => c.downloadMode === 'overseerr' && c.type !== 'overseerr'
       )
     )
-      warnings.push('Uses Overseerr for requests. Configure after import.');
+      warnings.push('Uses Seerr for requests. Configure after import.');
 
     return warnings;
   }, [parsed]);

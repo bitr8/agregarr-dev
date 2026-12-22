@@ -49,7 +49,9 @@ import { TracearrStatsCollectionSync } from '@server/lib/collections/sources/tra
 import { TraktCollectionSync } from '@server/lib/collections/sources/trakt';
 import { TvdbCollectionSync } from '@server/lib/collections/sources/tvdb';
 import { requireAnimeLibraryItems } from '@server/lib/collections/utils/AnimeProviderIndex';
+import { extractImdbListTitle } from '@server/lib/collections/utils/imdbListTitle';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
+import type { MaintainerrFetch } from '@server/lib/overlays/OverlayLibraryService';
 import type { CollectionItemWithPoster } from '@server/lib/posterGeneration';
 import { generatePoster } from '@server/lib/posterStorage';
 import type {
@@ -87,6 +89,7 @@ interface CollectionUpdateOptions {
   config: MultiSourceCollectionConfig;
   existingTitle?: string;
   existingTitleSort?: string;
+  fetchMaintainerr?: MaintainerrFetch;
 }
 
 interface MetadataUpdateOptions {
@@ -600,7 +603,8 @@ export class MultiSourceOrchestrator {
         configForSync,
         plexClient,
         allCollections,
-        processedCollectionKeys
+        processedCollectionKeys,
+        options?.fetchMaintainerr
       );
 
       // Process missing items if enabled
@@ -1451,7 +1455,8 @@ export class MultiSourceOrchestrator {
     config: MultiSourceCollectionConfig,
     plexClient: PlexAPI,
     allCollections: PlexCollection[],
-    processedCollectionKeys?: Set<string>
+    processedCollectionKeys?: Set<string>,
+    fetchMaintainerr?: MaintainerrFetch
   ): Promise<{ created: number; updated: number }> {
     const mediaType = getMediaTypeFromLibrary(config.libraryId);
     const customLabel =
@@ -1491,6 +1496,7 @@ export class MultiSourceOrchestrator {
       processedCollectionKeys,
       libraryKey: config.libraryId,
       config,
+      fetchMaintainerr,
     };
 
     // Use standard collection creation/update pipeline
@@ -2246,7 +2252,8 @@ export class MultiSourceOrchestrator {
           // Apply overlays only to collection items
           await overlayLibraryService.applyOverlaysToCollectionItems(
             itemRatingKeys,
-            options.libraryKey
+            options.libraryKey,
+            { fetchMaintainerr: options.fetchMaintainerr }
           );
         }
       } catch (overlayError) {
@@ -3238,36 +3245,14 @@ export class MultiSourceOrchestrator {
         }
 
         case 'imdb': {
-          // Scrape title from IMDb HTML page
-          const axios = (await import('axios')).default;
+          const { ImdbAxiosClient } = await import(
+            '@server/lib/collections/utils/ImdbAxiosClient'
+          );
+          const axios = await ImdbAxiosClient.getInstance();
           const response = await axios.get(source.customUrl, {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            },
-            timeout: 10000,
+            timeout: 15000,
           });
-
-          const titleMatch = response.data.match(/<title>([^<]+)<\/title>/i);
-          if (titleMatch) {
-            let extractedTitle = titleMatch[1].replace(' - IMDb', '').trim();
-            // Decode HTML entities
-            extractedTitle = extractedTitle
-              .replace(/&lrm;/g, '')
-              .replace(/&rlm;/g, '')
-              .replace(/&bull;/g, '•')
-              .replace(/&ndash;/g, '–')
-              .replace(/&mdash;/g, '—')
-              .replace(/&hellip;/g, '…')
-              .replace(/&quot;/g, '"')
-              .replace(/&#0?39;/g, "'")
-              .replace(/&#x27;/g, "'")
-              .replace(/&amp;/g, '&')
-              .replace(/&lt;/g, '<')
-              .replace(/&gt;/g, '>');
-            return extractedTitle;
-          }
-          return 'IMDb List';
+          return extractImdbListTitle(response.data) ?? 'IMDb List';
         }
 
         case 'letterboxd': {
@@ -3464,6 +3449,7 @@ export class MultiSourceOrchestrator {
         boxoffice: 'Box Office',
         recommendations: 'Recommendations',
         watchlist: 'Watchlist',
+        random: 'Random Lists',
       },
       tmdb: {
         trending_day: 'Trending Today',
@@ -3471,11 +3457,13 @@ export class MultiSourceOrchestrator {
         popular: 'Popular',
         top_rated: 'Top Rated',
         advanced_custom_tmdb: 'Custom Advanced Filters',
+        random: 'Random Lists',
       },
       imdb: {
         top_250: 'Top 250',
         popular: 'Popular (Meter)',
         boxoffice: 'Box Office',
+        random: 'Random Lists',
       },
       letterboxd: {
         random: 'Random Letterboxd Collection',
@@ -3527,6 +3515,8 @@ export class MultiSourceOrchestrator {
         movie: 'Top Anime Movies',
         ova: 'Top OVA Series',
         special: 'Top Anime Specials',
+        bypopularity: 'Most Popular Anime',
+        favorite: 'Most Favorited Anime',
       },
       mdblist: {
         user_lists: 'My Personal List',
@@ -3541,6 +3531,7 @@ export class MultiSourceOrchestrator {
       comingsoon: {
         monitored: 'Coming Soon',
         trakt_anticipated: 'Coming Soon',
+        tmdb_anticipated: 'Coming Soon',
       },
     };
 

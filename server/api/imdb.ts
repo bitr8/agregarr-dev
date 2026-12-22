@@ -9,6 +9,7 @@ export interface ImdbListItem {
   title: string;
   year?: number;
   type: 'movie' | 'tv';
+  rank?: number; // Chart position, set for ranked charts
   tmdbId?: number; // Will be resolved separately
   isEpisode?: boolean; // True if this is an individual episode
   episodeInfo?: {
@@ -153,6 +154,9 @@ interface ChartTitlesData {
   };
 }
 
+const MAX_MISSING_RANKS = 5;
+const MAX_LOGGED_RANKS = 20;
+
 async function fetchChartTitlesViaGraphQL(
   chartType: string,
   expectedType: 'movie' | 'tv',
@@ -181,8 +185,10 @@ async function fetchChartTitlesViaGraphQL(
   }
 
   const items: ImdbListItem[] = [];
-  for (let index = 0; index < edges.length; index++) {
-    const edge = edges[index];
+  const missingRanks: number[] = [];
+  let missingCount = 0;
+  let previousRank = 0;
+  for (const edge of edges) {
     const { id, titleText, releaseYear } = edge.node ?? {};
     if (!id || !titleText?.text) {
       throw new Error(
@@ -191,20 +197,47 @@ async function fetchChartTitlesViaGraphQL(
         }`
       );
     }
-    if (edge.currentRank !== index + 1) {
+    const rank = edge.currentRank;
+    if (
+      typeof rank !== 'number' ||
+      !Number.isSafeInteger(rank) ||
+      rank <= previousRank
+    ) {
       throw new Error(
-        `IMDb chart ${chartType} returned an out-of-order or gapped rank: expected ${
-          index + 1
-        }, got ${edge.currentRank ?? 'unknown'}`
+        `IMDb chart ${chartType} returned an out-of-order, duplicate or missing rank: after ${previousRank}, got ${
+          rank ?? 'unknown'
+        }`
       );
     }
+    missingCount += rank - previousRank - 1;
+    if (missingCount > MAX_MISSING_RANKS) {
+      throw new Error(
+        `IMDb chart ${chartType} has too many missing ranks (more than ${MAX_MISSING_RANKS}), last seen rank ${rank}`
+      );
+    }
+    for (
+      let gap = previousRank + 1;
+      gap < rank && missingRanks.length < MAX_LOGGED_RANKS;
+      gap++
+    ) {
+      missingRanks.push(gap);
+    }
+    previousRank = rank;
     items.push({
       imdbId: id,
       title: titleText.text,
       year: releaseYear?.year ?? undefined,
       type: expectedType,
+      rank,
     });
-    if (items.length >= limit) break;
+  }
+  if (missingCount > 0) {
+    logger.warn(`IMDb chart ${chartType} has gaps in its ranking`, {
+      label: 'IMDb API',
+      chartType,
+      missingRanks,
+      missingCount,
+    });
   }
   return items;
 }
@@ -388,19 +421,38 @@ class ImdbAPI {
 
       const items = await this.getTopList(listType, 250);
 
-      // Build cache map: imdbId -> rank (1-based)
       const cache =
         type === 'movie' ? this.top250MoviesCache : this.top250TvCache;
-      cache.clear();
+      const refreshKey = type === 'movie' ? 'movies' : 'tv';
+      const gapped = items.some(
+        (item, index) => item.rank !== undefined && item.rank !== index + 1
+      );
 
-      // index + 1 == currentRank here: fetchChartTitlesViaGraphQL rejects any
-      // response with missing rows, out-of-order/gapped ranks, or a truncated
-      // tail (edges.length vs total), so positions never have gaps.
+      if (gapped && cache.size > 0) {
+        logger.warn(
+          `IMDb Top 250 ${type} chart has gaps, keeping the previous ranks and retrying soon`,
+          { label: 'IMDb API' }
+        );
+        this.top250LastRefresh[refreshKey] =
+          Date.now() - this.TOP250_CACHE_TTL + this.TOP250_FAILURE_BACKOFF;
+        return;
+      }
+
+      cache.clear();
       items.forEach((item, index) => {
-        cache.set(item.imdbId, index + 1); // Rank is 1-based
+        const rank = item.rank ?? index + 1;
+        if (rank <= 250) cache.set(item.imdbId, rank);
       });
 
-      this.top250LastRefresh[type === 'movie' ? 'movies' : 'tv'] = Date.now();
+      this.top250LastRefresh[refreshKey] = gapped
+        ? Date.now() - this.TOP250_CACHE_TTL + this.TOP250_FAILURE_BACKOFF
+        : Date.now();
+      if (gapped) {
+        logger.warn(
+          `IMDb Top 250 ${type} chart has gaps, installed it and retrying soon`,
+          { label: 'IMDb API' }
+        );
+      }
 
       logger.info(`IMDb Top 250 ${type} cache refreshed`, {
         label: 'IMDb API',

@@ -2,8 +2,7 @@ import { getSettings } from '@server/lib/settings';
 
 export type OverlayOutputFormat = 'jpeg' | 'webp';
 
-// JPEG carries the EXIF ownership marker Posterizarr reads. Everyone else keeps
-// WebP so existing hashes and posters stay untouched.
+// JPEG is what Posterizarr reads; everyone else gets WebP. Both carry our EXIF marker.
 export function overlayOutputFormat(): OverlayOutputFormat {
   return getSettings().overlays?.posterizarrIntegrationEnabled
     ? 'jpeg'

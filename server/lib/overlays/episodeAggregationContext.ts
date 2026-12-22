@@ -1,3 +1,4 @@
+import { EpisodeMediaAggregator } from './EpisodeMediaAggregator';
 import type { AggregatedMediaInfo } from './episodeMediaTypes';
 import { daysSince } from './OverlayContextBuilder';
 import type { OverlayRenderContext } from './OverlayTemplateRenderer';
@@ -6,7 +7,8 @@ export function buildEpisodeAggregationContext(
   itemType: string,
   ratingKey: string,
   baseContext: Partial<OverlayRenderContext>,
-  aggregatedMap: Map<string, AggregatedMediaInfo> | undefined
+  aggregatedMap: Map<string, AggregatedMediaInfo> | undefined,
+  monitoredSeasons?: number[]
 ): Partial<OverlayRenderContext> {
   let episodeAggregation: Partial<OverlayRenderContext> = {};
   if (itemType === 'show') {
@@ -15,8 +17,15 @@ export function buildEpisodeAggregationContext(
   if (!aggregatedMap || (itemType !== 'show' && itemType !== 'season')) {
     return episodeAggregation;
   }
-  const agg = aggregatedMap.get(ratingKey);
-  if (!agg) return episodeAggregation;
+  const wholeSeries = aggregatedMap.get(ratingKey);
+  if (!wholeSeries) return episodeAggregation;
+  const agg =
+    itemType === 'show' && monitoredSeasons
+      ? new EpisodeMediaAggregator().scopeToSeasons(
+          wholeSeries,
+          monitoredSeasons
+        ) ?? wholeSeries
+      : wholeSeries;
 
   episodeAggregation = {
     ...(itemType === 'show'

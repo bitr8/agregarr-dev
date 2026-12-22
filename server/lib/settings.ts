@@ -183,6 +183,7 @@ export interface CollectionConfig {
   readonly minimumYear?: number; // Only process movies/TV shows released on or after this year (0 = no limit)
   readonly minimumImdbRating?: number; // Only process movies/TV shows with IMDb rating >= this value (0 = no limit)
   readonly minimumImdbVotes?: number; // Only process movies/TV shows with at least this many IMDb votes (0 = no limit)
+  readonly minimumRuntime?: number; // Only grab movies with a TMDB runtime of at least this many minutes (0 = no limit; unknown runtime is kept)
   readonly minimumRottenTomatoesRating?: number; // Only process movies/TV shows with Rotten Tomatoes critics score >= this value (0 = no limit)
   readonly minimumRottenTomatoesAudienceRating?: number; // Only process movies/TV shows with Rotten Tomatoes audience score >= this value (0 = no limit)
   readonly excludedGenres?: number[]; // @deprecated Use filterSettings.genres - Exclude items with these TMDB genre IDs from missing items search
@@ -707,11 +708,13 @@ export interface MainSettings {
   apiKey: string;
   // Gates the unauthenticated /plex-webhook route; not the admin apiKey, which grants full API access
   plexWebhookToken: string;
+  placeholderSwapOnPlexWebhook?: boolean;
   applicationTitle: string;
   applicationUrl: string;
   csrfProtection: boolean;
   localLogin: boolean;
   newPlexLogin: boolean;
+  allowedPlexUserIds?: number[]; // Plex IDs of non-owner users allowed to sign in
   trustProxy: boolean;
   locale: string;
   tmdbLanguage?: string; // Language for TMDB API calls (poster metadata, etc.) - defaults to 'en'
@@ -737,7 +740,8 @@ export interface MainSettings {
   placeholderMovieRootFolders?: Record<string, string>; // libraryKey -> movie placeholder path mapping
   placeholderTVRootFolders?: Record<string, string>; // libraryKey -> TV placeholder path mapping
   // Trailer download settings
-  placeholderFolderTvdbId?: boolean; // If true, new TV placeholder folders not in Sonarr are named 'Title (Year) {tvdb-ID}'
+  placeholderFolderTvdbId?: boolean; // If true, new TV placeholder folders not in Sonarr get an ID hint: 'Title (Year) {tvdb-ID}' or '{tmdb-ID}'
+  placeholderFolderTvIdType?: 'tvdb' | 'tmdb'; // Which ID placeholderFolderTvdbId appends (default tvdb)
   placeholderFolderTmdbId?: boolean; // If true, new movie placeholder folders are named 'Title (Year) {tmdb-ID}'
   placeholderEditions?: boolean; // If true, new TV placeholders use a separate Plex edition folder '{edition-Trailer}'
   skipYoutubeTrailerDownloads?: boolean; // If true, skip YouTube trailer downloads and use hardcoded placeholder video only (speeds up sync)
@@ -929,11 +933,12 @@ class Settings {
       main: {
         apiKey: '',
         plexWebhookToken: '',
+        placeholderSwapOnPlexWebhook: false,
         applicationTitle: 'Agregarr',
         applicationUrl: '',
         csrfProtection: false,
         localLogin: false,
-        newPlexLogin: true,
+        newPlexLogin: false,
         trustProxy: false,
         locale: 'en',
         tmdbLanguage: 'en',
@@ -1198,6 +1203,63 @@ class Settings {
     }
 
     delete legacyMain.flareSolverrUrl;
+    this.data.completedMigrations.push(migrationId);
+    this.save();
+  }
+
+  /**
+   * One-time: allow the non-owner Plex users who already exist, so nobody
+   * signed in at upgrade time loses access. Later removals are never re-added.
+   */
+  public migrateSeedAllowedPlexUsers(existingPlexIds: number[]): void {
+    const migrationId = 'seed-allowed-plex-users';
+
+    if (!this.data.completedMigrations) {
+      this.data.completedMigrations = [];
+    }
+
+    if (this.data.completedMigrations.includes(migrationId)) {
+      return;
+    }
+
+    if (!this.data.main.allowedPlexUserIds?.length) {
+      this.data.main.allowedPlexUserIds = Array.from(new Set(existingPlexIds));
+      logger.info('Allowed existing Plex users to keep signing in', {
+        label: 'Settings Migration',
+        count: this.data.main.allowedPlexUserIds.length,
+      });
+    }
+
+    this.data.completedMigrations.push(migrationId);
+    this.save();
+  }
+
+  /**
+   * Rewrite minute steps of 60 or more, which fire hourly, to the hour step they were meant as
+   */
+  public migrateJobMinuteSteps(): void {
+    const migrationId = 'job-minute-steps-to-hours';
+
+    if (!this.data.completedMigrations) {
+      this.data.completedMigrations = [];
+    }
+    if (this.data.completedMigrations.includes(migrationId)) {
+      return;
+    }
+
+    for (const [jobId, job] of Object.entries(this.data.jobs ?? {})) {
+      const fixed = rewriteMinuteStepCron(job.schedule);
+      if (fixed) {
+        logger.info(
+          `Rewrote job ${jobId} schedule ${job.schedule} to ${fixed}`,
+          {
+            label: 'Settings Migration',
+          }
+        );
+        job.schedule = fixed;
+      }
+    }
+
     this.data.completedMigrations.push(migrationId);
     this.save();
   }
@@ -2587,6 +2649,12 @@ export const SYNC_SCHEDULE_PRESETS = [
   { key: '1y', label: 'Once yearly', intervalHours: 8760 }, // ~365 days
 ] as const;
 
+export const rewriteMinuteStepCron = (cron: string): string | undefined => {
+  const match = cron.trim().match(/^0 \*\/(120|180|240|300|360) \* \* \* \*$/);
+  if (!match) return undefined;
+  return `0 0 */${parseInt(match[1], 10) / 60} * * *`;
+};
+
 export interface CustomSyncSchedule {
   readonly enabled: boolean;
   readonly scheduleType: 'preset' | 'custom'; // Type of schedule: preset dropdown or custom cron
@@ -2597,6 +2665,7 @@ export interface CustomSyncSchedule {
   readonly startDate?: string; // Start date in DD-MM format (e.g., "01-01" for January 1st)
   readonly startTime?: string; // Start time in HH:MM format (e.g., "09:00")
   firstSyncAt?: string; // ISO timestamp of when this schedule was first created (for persistence across restarts) - mutable for system updates
+  anchorAt?: string; // Local civil time (YYYY-MM-DDTHH:mm) the cycle is counted from; written by the server only
 }
 
 export type MultiSourceType =
@@ -2717,6 +2786,7 @@ export interface MultiSourceCollectionConfig {
   readonly minimumYear?: number;
   readonly minimumImdbRating?: number;
   readonly minimumImdbVotes?: number;
+  readonly minimumRuntime?: number;
   readonly minimumRottenTomatoesRating?: number;
   readonly minimumRottenTomatoesAudienceRating?: number;
   readonly excludedGenres?: number[];

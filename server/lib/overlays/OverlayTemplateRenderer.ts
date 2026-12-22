@@ -13,10 +13,10 @@ import type {
 import logger from '@server/logger';
 import { formatNumberSegment } from '@server/utils/numberFormats';
 import fs from 'fs';
-import path from 'path';
 import sharp, { type OverlayOptions } from 'sharp';
 import { colorScaleContextField, colorScaleFraction } from './colorScaleField';
 import { evaluateCondition } from './conditionEvaluator';
+import { elementDrawFields } from './elementDrawFields';
 import { mappedIconContentSize } from './mappedIconLayout';
 import { isOverlayDateField } from './overlayDateFields';
 import {
@@ -26,6 +26,7 @@ import {
 } from './overlayOutputQuality';
 import type { OverlayRenderContext } from './overlayRenderContext';
 import { AGREGARR_OVERLAY_MARKER } from './posterOwnershipMetadata';
+import { resolvePublicAssetPath } from './publicAssetPath';
 import { resolveTileCornerRadii, roundedRectPath } from './roundedRect';
 import { DEFAULT_TILE_BORDER_COLOR, insetTileBorder } from './tileBorder';
 import { getMergedMappings } from './UserMappingsService';
@@ -120,15 +121,11 @@ class OverlayTemplateRendererService {
     }
 
     for (const element of variableElements) {
-      const props = element.properties as OverlayVariableElementProps;
+      for (const field of elementDrawFields(element) ?? []) {
+        const value = context[field];
 
-      for (const segment of props.segments) {
-        if (segment.type === 'variable' && segment.field) {
-          const value = context[segment.field];
-
-          if (value === undefined || value === null) {
-            return false;
-          }
+        if (value === undefined || value === null) {
+          return false;
         }
       }
     }
@@ -295,7 +292,14 @@ class OverlayTemplateRendererService {
     }
 
     if (outputFormat === 'webp') {
-      return await composite.webp({ quality: 92 }).toBuffer();
+      // Re-encode from raw pixels so no source EXIF/XMP/ICC (GPS, Orientation) is carried over.
+      const { data, info } = await composite.raw().toBuffer({
+        resolveWithObject: true,
+      });
+      return await sharp(data, { raw: info })
+        .webp({ quality: 92 })
+        .withExif({ IFD0: { ImageDescription: AGREGARR_OVERLAY_MARKER } })
+        .toBuffer();
     }
 
     // Posterizarr writes its marker as a JPEG comment, not EXIF, and Sharp does
@@ -975,13 +979,9 @@ class OverlayTemplateRendererService {
           );
         } else if (assetMatch) {
           // Load from public assets directory
-          const assetPath = path.join(
-            process.cwd(),
-            'public',
-            'assets',
-            assetMatch[1]
+          iconBuffer = await fs.promises.readFile(
+            resolvePublicAssetPath(assetMatch[1])
           );
-          iconBuffer = await fs.promises.readFile(assetPath);
         } else {
           logger.warn('Icon path does not match expected format', {
             label: 'OverlayRenderer',

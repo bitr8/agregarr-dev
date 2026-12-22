@@ -83,9 +83,8 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
 
   public async fetchSourceData(
     config: CollectionConfig,
-    libraryCache?: LibraryItemsCache,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    options?: CollectionSyncOptions
+    options?: CollectionSyncOptions,
+    libraryCache?: LibraryItemsCache
   ): Promise<TmdbSourceData[]> {
     const subtype = config.subtype || '';
     const statType = subtype.split('_')[0];
@@ -497,7 +496,7 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
               } else {
                 // TV shows
                 const data = await this.tmdbClient.getDiscoverTv({
-                  network: companyId,
+                  company: companyId,
                   sortBy: 'popularity.desc',
                   page: currentPage,
                 });
@@ -925,6 +924,16 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
               try {
                 data = await fetchPage(currentPage);
               } catch (fetchError) {
+                if (currentPage === 1) {
+                  throw this.createSyncError(
+                    CollectionSyncErrorType.API_ERROR,
+                    'TMDB advanced discover request failed on the first page',
+                    { page: currentPage },
+                    fetchError instanceof Error
+                      ? fetchError
+                      : new Error(String(fetchError))
+                  );
+                }
                 logger.warn(
                   'TMDB advanced discover request failed after retries, stopping pagination',
                   {
@@ -1398,7 +1407,7 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
     allCollections: PlexCollection[],
     processedCollectionKeys?: Set<string>,
     libraryCache?: LibraryItemsCache,
-    _options?: CollectionSyncOptions // eslint-disable-line @typescript-eslint/no-unused-vars
+    options?: CollectionSyncOptions
   ) {
     // Route to franchise processing if subtype is auto_franchise
     if (config.subtype === 'auto_franchise') {
@@ -1411,7 +1420,11 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
       );
     }
 
-    const sourceData = await this.fetchSourceData(config, libraryCache);
+    const sourceData = await this.fetchSourceData(
+      config,
+      options,
+      libraryCache
+    );
 
     const mappedResult = await this.mapSourceDataToItems(
       sourceData,

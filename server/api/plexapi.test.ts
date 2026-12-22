@@ -320,3 +320,28 @@ describe('addLabelToItem existing-label check', () => {
     expect(put.mock.calls[0][0]).toContain('trailer-placeholder');
   });
 });
+
+describe('updateCollectionSortTitle result', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns false when Plex rejects the write', async () => {
+    const { api } = await setupArrangeApi([], '/library/metadata/55');
+    expect(await api.updateCollectionSortTitle('55', 'ZZZ')).toBe(false);
+  });
+
+  it('returns true when the write lands', async () => {
+    const { api } = await setupArrangeApi([]);
+    expect(await api.updateCollectionSortTitle('55', 'ZZZ')).toBe(true);
+  });
+
+  it('returns true when the value is unchanged and the write is skipped', async () => {
+    const { api } = await setupArrangeApi([]);
+    vi.spyOn(
+      api as unknown as { shouldSkipUnchangedWrites: () => boolean },
+      'shouldSkipUnchangedWrites'
+    ).mockReturnValue(true);
+    expect(await api.updateCollectionSortTitle('55', 'ZZZ', 'ZZZ')).toBe(true);
+  });
+});

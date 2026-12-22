@@ -3489,7 +3489,9 @@ export const PRESET_TEMPLATES: {
     applicationCondition: {
       sections: [
         {
-          rules: [{ field: 'daysUntilAction', operator: 'gte', value: 0 }],
+          rules: [
+            { field: 'daysUntilAction', operator: 'exists', value: true },
+          ],
         },
       ],
     },
@@ -3572,7 +3574,9 @@ export const PRESET_TEMPLATES: {
           condition: {
             sections: [
               {
-                rules: [{ field: 'daysUntilAction', operator: 'eq', value: 0 }],
+                rules: [
+                  { field: 'daysUntilAction', operator: 'lte', value: 0 },
+                ],
               },
             ],
           },

@@ -3,19 +3,11 @@ import type {
   AggregatedMediaInfo,
   EpisodeMediaInfo,
 } from './episodeMediaTypes';
-import { resolutionBucket, UNKNOWN_RESOLUTION } from './episodeResolution';
-
-const RESOLUTION_RANK: Record<string, number> = {
-  '4k': 4,
-  '1080': 3,
-  '720': 2,
-  '480': 1,
-  sd: 0,
-};
-
-function resolutionRank(res: string): number {
-  return RESOLUTION_RANK[res.toLowerCase()] ?? 0;
-}
+import {
+  bestVersionRank,
+  resolutionBucket,
+  UNKNOWN_RESOLUTION,
+} from './episodeResolution';
 
 // Higher is better; a tie goes to the better format, not episode order.
 function audioProfileRank(token: string): number {
@@ -161,6 +153,49 @@ export function needsVersionCountResave(
   });
 }
 
+type EpisodeIdentity = Pick<
+  EpisodeMediaInfo,
+  'showRatingKey' | 'seasonRatingKey' | 'seasonNumber' | 'episodeNumber'
+>;
+
+const sameIdentity = (a: EpisodeIdentity, b: EpisodeIdentity): boolean =>
+  a.showRatingKey === b.showRatingKey &&
+  a.seasonRatingKey === b.seasonRatingKey &&
+  a.seasonNumber === b.seasonNumber &&
+  a.episodeNumber === b.episodeNumber;
+
+// Plex omitted the parent keys; keep what the cache already knows.
+const hasParents = (fresh: EpisodeIdentity): boolean =>
+  !!fresh.showRatingKey && !!fresh.seasonRatingKey;
+
+// Plex owns where an episode sits; a cached row only owns its stream detail.
+export function withFreshIdentity(
+  ep: EpisodeMediaInfo,
+  fresh: EpisodeIdentity | undefined
+): EpisodeMediaInfo {
+  if (!fresh || !hasParents(fresh)) return ep;
+  return {
+    ...ep,
+    showRatingKey: fresh.showRatingKey,
+    seasonRatingKey: fresh.seasonRatingKey,
+    seasonNumber: fresh.seasonNumber,
+    episodeNumber: fresh.episodeNumber,
+  };
+}
+
+// Cached row sits under a different show/season/number than Plex now reports.
+export function needsIdentityResave(
+  cachedEpisodes: EpisodeMediaInfo[],
+  freshByKey: Map<string, EpisodeIdentity>,
+  currentKeys: Set<string>
+): boolean {
+  return cachedEpisodes.some((c) => {
+    if (!currentKeys.has(c.ratingKey)) return false;
+    const fresh = freshByKey.get(c.ratingKey);
+    return !!fresh && hasParents(fresh) && !sameIdentity(c, fresh);
+  });
+}
+
 function multiVersionCount(episodes: EpisodeMediaInfo[]): number | undefined {
   const known = episodes.filter((ep) => ep.versionCount != null);
   if (known.length === 0) return undefined;
@@ -169,7 +204,8 @@ function multiVersionCount(episodes: EpisodeMediaInfo[]): number | undefined {
 
 export class EpisodeMediaAggregator {
   aggregateByShow(
-    episodes: EpisodeMediaInfo[]
+    episodes: EpisodeMediaInfo[],
+    retainShowEpisodes = false
   ): Map<string, AggregatedMediaInfo> {
     const byShow = new Map<string, EpisodeMediaInfo[]>();
 
@@ -191,6 +227,9 @@ export class EpisodeMediaAggregator {
       const agg = this.aggregate(epsToAggregate);
       agg.episodeMultiVersionCount =
         nonSpecials.length > 0 ? multiVersionCount(nonSpecials) : undefined;
+      if (retainShowEpisodes && nonSpecials.length > 0) {
+        agg.showEpisodes = nonSpecials;
+      }
       result.set(showKey, agg);
     }
 
@@ -210,10 +249,11 @@ export class EpisodeMediaAggregator {
 
   // Show and season rating keys never collide, so one map serves both targets.
   aggregateByShowAndSeason(
-    episodes: EpisodeMediaInfo[]
+    episodes: EpisodeMediaInfo[],
+    retainShowEpisodes = false
   ): Map<string, AggregatedMediaInfo> {
     return new Map([
-      ...this.aggregateByShow(episodes),
+      ...this.aggregateByShow(episodes, retainShowEpisodes),
       ...this.aggregateBySeason(episodes),
     ]);
   }
@@ -241,6 +281,24 @@ export class EpisodeMediaAggregator {
       result.set(seasonKey, agg);
     }
     return result;
+  }
+
+  // Undefined when no episode sits in a monitored season, so the caller keeps
+  // the whole-series rollup rather than drawing an empty one.
+  scopeToSeasons(
+    showAgg: AggregatedMediaInfo,
+    seasonNumbers: number[]
+  ): AggregatedMediaInfo | undefined {
+    if (!showAgg.showEpisodes) return undefined;
+    const wanted = new Set(seasonNumbers);
+    const scoped = showAgg.showEpisodes.filter((ep) =>
+      wanted.has(ep.seasonNumber)
+    );
+    if (scoped.length === 0) return undefined;
+    const agg = this.aggregate(scoped);
+    agg.episodeMultiVersionCount = multiVersionCount(scoped);
+    agg.lastEpisodeAddedAt = showAgg.lastEpisodeAddedAt;
+    return agg;
   }
 
   private aggregate(episodes: EpisodeMediaInfo[]): AggregatedMediaInfo {
@@ -294,7 +352,7 @@ export class EpisodeMediaAggregator {
           episodes.map((ep) =>
             ep.resolution === UNKNOWN_RESOLUTION ? 'sd' : ep.resolution
           ),
-          resolutionRank
+          (r) => (r.toLowerCase() === 'sd' ? 0.5 : bestVersionRank(r))
         ) || 'sd',
       hdr: booleanMajority(episodes.map((ep) => ep.hdr)),
       dolbyVision: booleanMajority(episodes.map((ep) => ep.dolbyVision)),

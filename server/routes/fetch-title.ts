@@ -1,3 +1,4 @@
+import { extractImdbListTitle } from '@server/lib/collections/utils/imdbListTitle';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
@@ -317,43 +318,7 @@ fetchTitleRoutes.get('/', isAuthenticated(), async (req, res) => {
             return res.end();
           }
 
-          // Extract title - use list name if available, otherwise from page title
-          // Note: IMDb's name field can be an object with originalText property
-          const listName =
-            nextData?.props?.pageProps?.mainColumnData?.list?.name;
-          const predefinedListName =
-            nextData?.props?.pageProps?.mainColumnData?.predefinedList?.name;
-          let rawTitle: string | undefined =
-            (typeof listName === 'string'
-              ? listName
-              : listName?.originalText) ||
-            (typeof predefinedListName === 'string'
-              ? predefinedListName
-              : predefinedListName?.originalText);
-
-          if (!rawTitle) {
-            const titleMatch = response.data.match(/<title>([^<]+)<\/title>/i);
-            if (titleMatch) {
-              rawTitle = titleMatch[1].replace(' - IMDb', '').trim();
-            }
-          }
-
-          if (rawTitle && typeof rawTitle === 'string') {
-            // Decode HTML entities (same as RandomListManager and Letterboxd)
-            title = rawTitle
-              .replace(/&lrm;/g, '') // Remove left-to-right mark
-              .replace(/&rlm;/g, '') // Remove right-to-left mark
-              .replace(/&bull;/g, '•') // Replace bullet entity with actual bullet
-              .replace(/&ndash;/g, '–') // Replace en-dash
-              .replace(/&mdash;/g, '—') // Replace em-dash
-              .replace(/&hellip;/g, '…') // Replace ellipsis
-              .replace(/&quot;/g, '"') // Replace quotes
-              .replace(/&#0?39;/g, "'") // Replace apostrophe (with or without leading zero)
-              .replace(/&#x27;/g, "'") // Replace hex-encoded apostrophe
-              .replace(/&amp;/g, '&') // Replace ampersand (do this last)
-              .replace(/&lt;/g, '<')
-              .replace(/&gt;/g, '>');
-          }
+          title = extractImdbListTitle(response.data);
 
           // Analyze items for media type using structured data
           let movieCount = 0;

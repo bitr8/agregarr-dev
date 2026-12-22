@@ -319,6 +319,20 @@ export interface OverlayRenderContext {
   daysUntilNextUndownloadedEpisode?: number;
   nextUndownloadedSeasonNumber?: number;
   nextUndownloadedEpisodeNumber?: number;
+  episodeAirDate?: string;
+  daysSinceEpisodeAired?: number;
+  episodeFinaleType?: string;
+  seasonReleaseStatus?: string;
+  seasonCompletedDate?: string;
+  daysSinceSeasonCompleted?: number;
+  releasedEpisodeCount?: number;
+  localReleasedEpisodeCount?: number;
+  missingReleasedEpisodeCount?: number;
+  seasonLocalStatus?: string;
+  releasedSeasonCount?: number;
+  completeSeasonCount?: number;
+  missingReleasedSeasonCount?: number;
+  partialReleasedSeasonCount?: number;
 
   totalSeasons?: number;
   seasonsAvailable?: number;
@@ -339,6 +353,20 @@ export interface OverlayRenderContext {
 
   // Maintainerr integration
   daysUntilAction?: number; // Days until Maintainerr takes action (negative = overdue)
+
+  // Seerr request status ('seerr4k*' is the same for 4K requests); absent = unknown
+  seerrRequested?: boolean;
+  seerrRequestStatus?: string; // pending | approved | declined | failed | completed | none
+  seerrRequestedSeasons?: number[];
+  seerrPendingSeasonCount?: number;
+  seerrApprovedSeasonCount?: number;
+  seerrMediaStatus?: string; // unknown | pending | processing | partially_available | available | deleted
+  seerr4kRequested?: boolean;
+  seerr4kRequestStatus?: string;
+  seerr4kRequestedSeasons?: number[];
+  seerr4kPendingSeasonCount?: number;
+  seerr4kApprovedSeasonCount?: number;
+  seerr4kMediaStatus?: string;
 
   // Collection membership (populated at runtime from Plex collection contents)
   collection?: string[]; // Array of collection IDs this item belongs to
@@ -391,7 +419,14 @@ export interface OverlayRenderContext {
   status?: string;
 
   // Allow additional fields
-  [key: string]: string | number | boolean | Date | string[] | undefined;
+  [key: string]:
+    | string
+    | number
+    | boolean
+    | Date
+    | string[]
+    | number[]
+    | undefined;
 }
 
 /**
@@ -643,87 +678,87 @@ export const AVAILABLE_VARIABLES = {
     },
     {
       field: 'episodesAiringToday',
-      label: 'Episodes Airing Today (TV) - Show Poster',
+      label: 'Episodes Airing Today (TV)',
       example: '1',
     },
     {
       field: 'todaySeasonNumber',
-      label: "Today's Season Number (TV) - Show Poster",
+      label: "Today's Season Number (TV)",
       example: '4',
     },
     {
       field: 'todayEpisodeNumber',
-      label: "Today's Episode Number (TV) - Show Poster",
+      label: "Today's Episode Number (TV)",
       example: '1',
     },
     {
       field: 'lastAiredEpisodeDate',
-      label: 'Last Aired Episode Date (TV) - Show Poster',
+      label: 'Last Aired Episode Date (TV)',
       example: 'NOV 23',
     },
     {
       field: 'daysSinceLastAiredEpisode',
-      label: 'Days Since Last Episode Aired (TV) - Show Poster',
+      label: 'Days Since Last Episode Aired (TV)',
       example: '0',
     },
     {
       field: 'lastAiredSeasonNumber',
-      label: 'Last Aired Season Number (TV) - Show Poster',
+      label: 'Last Aired Season Number (TV)',
       example: '4',
     },
     {
       field: 'lastAiredEpisodeNumber',
-      label: 'Last Aired Episode Number (TV) - Show Poster',
+      label: 'Last Aired Episode Number (TV)',
       example: '1',
     },
     {
       field: 'lastAiredEpisodeCount',
-      label: 'Episodes on Last Air Day (TV) - Show Poster',
+      label: 'Episodes on Last Air Day (TV)',
       example: '8',
     },
     {
       field: 'nextEpisodeCount',
-      label: 'Episodes on Next Air Day (TV) - Show Poster',
+      label: 'Episodes on Next Air Day (TV)',
       example: '8',
     },
     {
       field: 'nextFinaleType',
-      label: 'Next Finale Type (TV) - Show Poster',
+      label: 'Next Finale Type (TV)',
       example: 'season',
     },
     {
       field: 'nextFinaleDate',
-      label: 'Next Finale Date (TV) - Show Poster',
+      label: 'Next Finale Date (TV)',
       example: 'NOV 28',
     },
     {
       field: 'daysUntilNextFinale',
-      label: 'Days Until Next Finale (TV) - Show Poster',
+      label: 'Days Until Next Finale (TV)',
       example: '6',
     },
     {
       field: 'nextFinaleSeasonNumber',
-      label: 'Next Finale Season Number (TV) - Show Poster',
+      label: 'Next Finale Season Number (TV)',
       example: '2',
     },
     {
       field: 'nextFinaleEpisodeNumber',
-      label: 'Next Finale Episode Number (TV) - Show Poster',
+      label: 'Next Finale Episode Number (TV)',
       example: '10',
     },
     {
       field: 'lastFinaleType',
-      label: 'Last Finale Type (TV) - Show Poster',
+      label: 'Last Finale Type (TV)',
       example: 'series',
     },
     {
       field: 'lastFinaleDate',
-      label: 'Last Finale Date (TV) - Show Poster',
+      label: 'Last Finale Date (TV)',
       example: 'APR 14',
     },
     {
       field: 'daysSinceLastFinale',
-      label: 'Days Since Last Finale (TV) - Show Poster',
+      label: 'Days Since Last Finale (TV)',
       example: '220',
     },
     {
@@ -738,23 +773,93 @@ export const AVAILABLE_VARIABLES = {
     },
     {
       field: 'nextUndownloadedEpisodeDate',
-      label: 'Next Undownloaded Episode Date (TV) - Show Poster',
+      label: 'Next Undownloaded Episode Date (TV)',
       example: 'DEC 07',
     },
     {
       field: 'daysUntilNextUndownloadedEpisode',
-      label: 'Days Until Next Undownloaded Episode (TV) - Show Poster',
+      label: 'Days Until Next Undownloaded Episode (TV)',
       example: '11',
     },
     {
       field: 'nextUndownloadedSeasonNumber',
-      label: 'Next Undownloaded Season Number (TV) - Show Poster',
+      label: 'Next Undownloaded Season Number (TV)',
       example: '1',
     },
     {
       field: 'nextUndownloadedEpisodeNumber',
-      label: 'Next Undownloaded Episode Number (TV) - Show Poster',
+      label: 'Next Undownloaded Episode Number (TV)',
       example: '3',
+    },
+    {
+      field: 'episodeAirDate',
+      label: 'Episode Air Date (TV) - Episode',
+      example: 'NOV 23',
+    },
+    {
+      field: 'daysSinceEpisodeAired',
+      label: 'Days Since Episode Aired (TV) - Episode',
+      example: '0',
+    },
+    {
+      field: 'episodeFinaleType',
+      label: 'Episode Finale Type (TV) - Episode',
+      example: 'season',
+    },
+    {
+      field: 'seasonReleaseStatus',
+      label: 'Season Release Status (TV) - Season Poster',
+      example: 'complete',
+    },
+    {
+      field: 'seasonCompletedDate',
+      label: 'Season Completed Date (TV) - Season Poster',
+      example: 'MAR 20',
+    },
+    {
+      field: 'daysSinceSeasonCompleted',
+      label: 'Days Since Season Completed (TV) - Season Poster',
+      example: '12',
+    },
+    {
+      field: 'releasedEpisodeCount',
+      label: 'Released Episodes (TV) - Season Poster',
+      example: '10',
+    },
+    {
+      field: 'localReleasedEpisodeCount',
+      label: 'Released Episodes on File (TV) - Season Poster',
+      example: '7',
+    },
+    {
+      field: 'missingReleasedEpisodeCount',
+      label: 'Released Episodes Missing (TV)',
+      example: '3',
+    },
+    {
+      field: 'seasonLocalStatus',
+      label: 'Season Local Status (TV) - Season Poster',
+      example: 'partial',
+    },
+    {
+      field: 'releasedSeasonCount',
+      label: 'Released Seasons (TV) - Show Poster',
+      example: '4',
+    },
+    {
+      field: 'completeSeasonCount',
+      label: 'Complete Seasons (TV) - Show Poster',
+      example: '3',
+    },
+    {
+      field: 'missingReleasedSeasonCount',
+      label: 'Released Seasons Missing (TV) - Show Poster',
+      example: '1',
+    },
+    {
+      field: 'partialReleasedSeasonCount',
+      label: 'Partly Downloaded Released Seasons (TV) - Show Poster',
+      example: '1',
     },
     { field: 'totalSeasons', label: 'Total Seasons (TV)', example: '5' },
     { field: 'seasonsAvailable', label: 'Seasons in Plex (TV)', example: '2' },
@@ -820,6 +925,68 @@ export const AVAILABLE_VARIABLES = {
       field: 'daysSinceLastEpisodeAdded',
       label: 'Days Since Last Episode Added',
       example: '3',
+    },
+  ],
+  seerr: [
+    {
+      field: 'seerrRequested',
+      label: 'Seerr Requested',
+      example: 'true',
+    },
+    {
+      field: 'seerrRequestStatus',
+      label: 'Seerr Request Status',
+      example: 'approved',
+    },
+    {
+      field: 'seerrRequestedSeasons',
+      label: 'Seerr Requested Seasons (TV)',
+      example: '1, 2',
+    },
+    {
+      field: 'seerrPendingSeasonCount',
+      label: 'Seerr Pending Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerrApprovedSeasonCount',
+      label: 'Seerr Approved Season Count (TV)',
+      example: '1',
+    },
+    {
+      field: 'seerrMediaStatus',
+      label: 'Seerr Media Status',
+      example: 'processing',
+    },
+    {
+      field: 'seerr4kRequested',
+      label: 'Seerr 4K Requested',
+      example: 'false',
+    },
+    {
+      field: 'seerr4kRequestStatus',
+      label: 'Seerr 4K Request Status',
+      example: 'none',
+    },
+    {
+      field: 'seerr4kRequestedSeasons',
+      label: 'Seerr 4K Requested Seasons (TV)',
+      example: '',
+    },
+    {
+      field: 'seerr4kPendingSeasonCount',
+      label: 'Seerr 4K Pending Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerr4kApprovedSeasonCount',
+      label: 'Seerr 4K Approved Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerr4kMediaStatus',
+      label: 'Seerr 4K Media Status',
+      example: 'unknown',
     },
   ],
   'show-raw': [
@@ -1080,87 +1247,87 @@ export const CONDITION_FIELD_CATEGORIES = {
     },
     {
       field: 'episodesAiringToday',
-      label: 'Episodes Airing Today (TV) - Show Poster',
+      label: 'Episodes Airing Today (TV)',
       example: '1',
     },
     {
       field: 'todaySeasonNumber',
-      label: "Today's Season Number (TV) - Show Poster",
+      label: "Today's Season Number (TV)",
       example: '4',
     },
     {
       field: 'todayEpisodeNumber',
-      label: "Today's Episode Number (TV) - Show Poster",
+      label: "Today's Episode Number (TV)",
       example: '1',
     },
     {
       field: 'lastAiredEpisodeDate',
-      label: 'Last Aired Episode Date (TV) - Show Poster',
+      label: 'Last Aired Episode Date (TV)',
       example: 'NOV 23',
     },
     {
       field: 'daysSinceLastAiredEpisode',
-      label: 'Days Since Last Episode Aired (TV) - Show Poster',
+      label: 'Days Since Last Episode Aired (TV)',
       example: '0',
     },
     {
       field: 'lastAiredSeasonNumber',
-      label: 'Last Aired Season Number (TV) - Show Poster',
+      label: 'Last Aired Season Number (TV)',
       example: '4',
     },
     {
       field: 'lastAiredEpisodeNumber',
-      label: 'Last Aired Episode Number (TV) - Show Poster',
+      label: 'Last Aired Episode Number (TV)',
       example: '1',
     },
     {
       field: 'lastAiredEpisodeCount',
-      label: 'Episodes on Last Air Day (TV) - Show Poster',
+      label: 'Episodes on Last Air Day (TV)',
       example: '8',
     },
     {
       field: 'nextEpisodeCount',
-      label: 'Episodes on Next Air Day (TV) - Show Poster',
+      label: 'Episodes on Next Air Day (TV)',
       example: '8',
     },
     {
       field: 'nextFinaleType',
-      label: 'Next Finale Type (TV) - Show Poster',
+      label: 'Next Finale Type (TV)',
       example: 'season',
     },
     {
       field: 'nextFinaleDate',
-      label: 'Next Finale Date (TV) - Show Poster',
+      label: 'Next Finale Date (TV)',
       example: 'NOV 28',
     },
     {
       field: 'daysUntilNextFinale',
-      label: 'Days Until Next Finale (TV) - Show Poster',
+      label: 'Days Until Next Finale (TV)',
       example: '6',
     },
     {
       field: 'nextFinaleSeasonNumber',
-      label: 'Next Finale Season Number (TV) - Show Poster',
+      label: 'Next Finale Season Number (TV)',
       example: '2',
     },
     {
       field: 'nextFinaleEpisodeNumber',
-      label: 'Next Finale Episode Number (TV) - Show Poster',
+      label: 'Next Finale Episode Number (TV)',
       example: '10',
     },
     {
       field: 'lastFinaleType',
-      label: 'Last Finale Type (TV) - Show Poster',
+      label: 'Last Finale Type (TV)',
       example: 'series',
     },
     {
       field: 'lastFinaleDate',
-      label: 'Last Finale Date (TV) - Show Poster',
+      label: 'Last Finale Date (TV)',
       example: 'APR 14',
     },
     {
       field: 'daysSinceLastFinale',
-      label: 'Days Since Last Finale (TV) - Show Poster',
+      label: 'Days Since Last Finale (TV)',
       example: '220',
     },
     {
@@ -1175,23 +1342,93 @@ export const CONDITION_FIELD_CATEGORIES = {
     },
     {
       field: 'nextUndownloadedEpisodeDate',
-      label: 'Next Undownloaded Episode Date (TV) - Show Poster',
+      label: 'Next Undownloaded Episode Date (TV)',
       example: 'DEC 07',
     },
     {
       field: 'daysUntilNextUndownloadedEpisode',
-      label: 'Days Until Next Undownloaded Episode (TV) - Show Poster',
+      label: 'Days Until Next Undownloaded Episode (TV)',
       example: '11',
     },
     {
       field: 'nextUndownloadedSeasonNumber',
-      label: 'Next Undownloaded Season Number (TV) - Show Poster',
+      label: 'Next Undownloaded Season Number (TV)',
       example: '1',
     },
     {
       field: 'nextUndownloadedEpisodeNumber',
-      label: 'Next Undownloaded Episode Number (TV) - Show Poster',
+      label: 'Next Undownloaded Episode Number (TV)',
       example: '3',
+    },
+    {
+      field: 'episodeAirDate',
+      label: 'Episode Air Date (TV) - Episode',
+      example: 'NOV 23',
+    },
+    {
+      field: 'daysSinceEpisodeAired',
+      label: 'Days Since Episode Aired (TV) - Episode',
+      example: '0',
+    },
+    {
+      field: 'episodeFinaleType',
+      label: 'Episode Finale Type (TV) - Episode',
+      example: 'season',
+    },
+    {
+      field: 'seasonReleaseStatus',
+      label: 'Season Release Status (TV) - Season Poster',
+      example: 'complete',
+    },
+    {
+      field: 'seasonCompletedDate',
+      label: 'Season Completed Date (TV) - Season Poster',
+      example: 'MAR 20',
+    },
+    {
+      field: 'daysSinceSeasonCompleted',
+      label: 'Days Since Season Completed (TV) - Season Poster',
+      example: '12',
+    },
+    {
+      field: 'releasedEpisodeCount',
+      label: 'Released Episodes (TV) - Season Poster',
+      example: '10',
+    },
+    {
+      field: 'localReleasedEpisodeCount',
+      label: 'Released Episodes on File (TV) - Season Poster',
+      example: '7',
+    },
+    {
+      field: 'missingReleasedEpisodeCount',
+      label: 'Released Episodes Missing (TV)',
+      example: '3',
+    },
+    {
+      field: 'seasonLocalStatus',
+      label: 'Season Local Status (TV) - Season Poster',
+      example: 'partial',
+    },
+    {
+      field: 'releasedSeasonCount',
+      label: 'Released Seasons (TV) - Show Poster',
+      example: '4',
+    },
+    {
+      field: 'completeSeasonCount',
+      label: 'Complete Seasons (TV) - Show Poster',
+      example: '3',
+    },
+    {
+      field: 'missingReleasedSeasonCount',
+      label: 'Released Seasons Missing (TV) - Show Poster',
+      example: '1',
+    },
+    {
+      field: 'partialReleasedSeasonCount',
+      label: 'Partly Downloaded Released Seasons (TV) - Show Poster',
+      example: '1',
     },
     { field: 'totalSeasons', label: 'Total Seasons (TV)', example: '5' },
     { field: 'seasonsAvailable', label: 'Seasons in Plex (TV)', example: '2' },
@@ -1272,6 +1509,68 @@ export const CONDITION_FIELD_CATEGORIES = {
     },
     { field: 'showBitDepth', label: 'Show Bit Depth (Raw)', example: '8' },
   ],
+  Seerr: [
+    {
+      field: 'seerrRequested',
+      label: 'Seerr Requested',
+      example: 'true',
+    },
+    {
+      field: 'seerrRequestStatus',
+      label: 'Seerr Request Status',
+      example: 'approved',
+    },
+    {
+      field: 'seerrRequestedSeasons',
+      label: 'Seerr Requested Seasons (TV)',
+      example: '1, 2',
+    },
+    {
+      field: 'seerrPendingSeasonCount',
+      label: 'Seerr Pending Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerrApprovedSeasonCount',
+      label: 'Seerr Approved Season Count (TV)',
+      example: '1',
+    },
+    {
+      field: 'seerrMediaStatus',
+      label: 'Seerr Media Status',
+      example: 'processing',
+    },
+    {
+      field: 'seerr4kRequested',
+      label: 'Seerr 4K Requested',
+      example: 'false',
+    },
+    {
+      field: 'seerr4kRequestStatus',
+      label: 'Seerr 4K Request Status',
+      example: 'none',
+    },
+    {
+      field: 'seerr4kRequestedSeasons',
+      label: 'Seerr 4K Requested Seasons (TV)',
+      example: '',
+    },
+    {
+      field: 'seerr4kPendingSeasonCount',
+      label: 'Seerr 4K Pending Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerr4kApprovedSeasonCount',
+      label: 'Seerr 4K Approved Season Count (TV)',
+      example: '0',
+    },
+    {
+      field: 'seerr4kMediaStatus',
+      label: 'Seerr 4K Media Status',
+      example: 'unknown',
+    },
+  ],
 };
 
 /**
@@ -1292,6 +1591,8 @@ export function getTemplateTypeFromConditionField(field: string): string {
         case 'Collections':
           return 'status';
         case 'Status':
+          return 'status';
+        case 'Seerr':
           return 'status';
         case 'Episode Media':
           return 'technical';
@@ -1402,6 +1703,18 @@ export const SAMPLE_PREVIEW_CONTEXTS: {
     inRadarr: true,
     downloaded: false,
     daysUntilAction: 5,
+    seerrRequested: true,
+    seerrRequestStatus: 'approved',
+    seerrRequestedSeasons: [1, 2],
+    seerrPendingSeasonCount: 0,
+    seerrApprovedSeasonCount: 1,
+    seerrMediaStatus: 'processing',
+    seerr4kRequested: false,
+    seerr4kRequestStatus: 'none',
+    seerr4kRequestedSeasons: [],
+    seerr4kPendingSeasonCount: 0,
+    seerr4kApprovedSeasonCount: 0,
+    seerr4kMediaStatus: 'unknown',
     streamingProvider: 'Netflix',
     streamingProviderId: 8,
     edition: 'Extended Cut',
@@ -1501,12 +1814,38 @@ export const SAMPLE_PREVIEW_CONTEXTS: {
     daysUntilNextUndownloadedEpisode: 11,
     nextUndownloadedSeasonNumber: 1,
     nextUndownloadedEpisodeNumber: 3,
+    episodeAirDate: '2025-01-22T01:00:00Z',
+    daysSinceEpisodeAired: 0,
+    episodeFinaleType: 'season',
+    seasonReleaseStatus: 'complete',
+    seasonCompletedDate: '2024-03-20T01:00:00Z',
+    daysSinceSeasonCompleted: 12,
+    releasedEpisodeCount: 10,
+    localReleasedEpisodeCount: 7,
+    missingReleasedEpisodeCount: 3,
+    seasonLocalStatus: 'partial',
+    releasedSeasonCount: 4,
+    completeSeasonCount: 3,
+    missingReleasedSeasonCount: 1,
+    partialReleasedSeasonCount: 1,
     daysAgo: 0,
     isMonitored: true,
     inSonarr: true,
     downloaded: true,
     missingEpisodeCount: 0,
     daysUntilAction: 12,
+    seerrRequested: true,
+    seerrRequestStatus: 'approved',
+    seerrRequestedSeasons: [1, 2],
+    seerrPendingSeasonCount: 0,
+    seerrApprovedSeasonCount: 1,
+    seerrMediaStatus: 'processing',
+    seerr4kRequested: true,
+    seerr4kRequestStatus: 'approved',
+    seerr4kRequestedSeasons: [1],
+    seerr4kPendingSeasonCount: 0,
+    seerr4kApprovedSeasonCount: 1,
+    seerr4kMediaStatus: 'processing',
     streamingProvider: 'Disney Plus',
     streamingProviderId: 337,
     plexLabels: ['Kids'],

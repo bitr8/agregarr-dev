@@ -35,11 +35,14 @@ import {
   movieReleaseInfoFromTmdb,
   seriesPremiereAirDate,
 } from './releaseDateContext';
+import type { SeerrRequestIndex } from './seerrRequests';
+import { seerrFieldsForItem } from './seerrRequests';
 import {
   mergeSonarrEpisodes,
   summariseSonarrEpisodeLists,
   type NextEpisodeTargets,
   type SonarrEpisodeRow,
+  type SonarrEpisodeScope,
   type SonarrEpisodeSummary,
 } from './sonarrEpisodeSummary';
 import { toTmdbRatingContext, usesTmdbRatingFields } from './tmdbRatingPolicy';
@@ -275,7 +278,8 @@ async function getSonarrEpisodes(
  * Required for Sonarr lookups since Sonarr uses TVDB IDs
  */
 export async function getTvdbIdFromTmdb(
-  tmdbId: number
+  tmdbId: number,
+  fetch?: { failed: boolean }
 ): Promise<number | undefined> {
   try {
     const tmdbClient = new TheMovieDb();
@@ -283,6 +287,7 @@ export async function getTvdbIdFromTmdb(
 
     return showDetails.external_ids?.tvdb_id;
   } catch (error) {
+    if (fetch) fetch.failed = true;
     logger.debug('Failed to get TVDB ID from TMDB', {
       label: 'OverlayContextBuilder',
       tmdbId,
@@ -359,7 +364,8 @@ export async function buildRenderContext(
   maintainerrCollections?: MaintainerrCollection[],
   preloadedImdbRatings?: Map<string, number | null>,
   requiredContextFields?: Set<string>,
-  seasonFallback: SeasonFallback = NO_SEASON_FALLBACK
+  seasonFallback: SeasonFallback = NO_SEASON_FALLBACK,
+  seerrIndex?: SeerrRequestIndex
 ): Promise<BuildRenderContextResult> {
   // Track if critical APIs failed (IMDb rating is critical for rating overlays)
   let criticalApiFailed = false;
@@ -521,7 +527,8 @@ export async function buildRenderContext(
         !requiredContextFields ||
         requiredContextFields.has('rtCriticsScore') ||
         requiredContextFields.has('rtAudienceScore') ||
-        requiredContextFields.has('rtCertifiedFresh');
+        requiredContextFields.has('rtCertifiedFresh') ||
+        requiredContextFields.has('rtVerifiedHot');
 
       if (needsRtRatings && tmdbId) {
         // Use TMDb title for RT lookup — Plex titles may include year suffixes
@@ -575,6 +582,7 @@ export async function buildRenderContext(
                 context.rtAudienceScore = rtRating.audienceScore;
                 context.rtCertifiedFresh =
                   rtRating.criticsRating === 'Certified Fresh';
+                context.rtVerifiedHot = rtRating.verifiedHot ?? false;
               }
               logger.debug('Used in-flight RT request result', {
                 label: 'OverlayContextBuilder',
@@ -613,6 +621,7 @@ export async function buildRenderContext(
                 context.rtAudienceScore = rtRating.audienceScore;
                 context.rtCertifiedFresh =
                   rtRating.criticsRating === 'Certified Fresh';
+                context.rtVerifiedHot = rtRating.verifiedHot ?? false;
                 // Cache the rating with adaptive TTL
                 rtCache.data.set(rtCacheKey, rtRating, ttl);
                 logger.debug('Fetched and cached RT ratings', {
@@ -1208,7 +1217,9 @@ export async function buildRenderContext(
         {
           mediaType,
           tmdbId,
-          seasonFallback,
+          // Only a show may take its seasons' date
+          seasonFallback:
+            item.type === 'show' ? seasonFallback : NO_SEASON_FALLBACK,
           // Plex counts Specials in childCount, which is what 'all' needs: the
           // show only leaves once every season including season 0 does. Read
           // from the item itself so it cannot disagree with seasonsAvailable.
@@ -1240,6 +1251,14 @@ export async function buildRenderContext(
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  // Season and episode artwork gets its fields from the caller, keyed by the show's TMDB id
+  if (seerrIndex && (item.type === 'movie' || item.type === 'show')) {
+    const seerr = seerrFieldsForItem(seerrIndex, tmdbId, {
+      mediaType: item.type === 'movie' ? 'movie' : 'tv',
+    });
+    if (seerr) Object.assign(context, seerr);
   }
 
   return { context, criticalApiFailed };
@@ -1840,16 +1859,17 @@ export function nextEpisodeTargets(
  * Untracked shows get nothing; a failed instance flags fetchStatus (fork#35).
  */
 export async function fetchSonarrEpisodeContext(
-  tmdbId: number,
+  tmdbId: number | undefined,
   tvdbId: number | undefined,
   sonarrCache?: Map<string, SonarrSeries[]>,
   fetchStatus?: { failed: boolean },
-  targets?: NextEpisodeTargets
+  targets?: NextEpisodeTargets,
+  scope?: SonarrEpisodeScope
 ): Promise<SonarrEpisodeSummary> {
   const instances = (getSettings().sonarr ?? []).filter((s) => s.hostname);
   if (instances.length === 0) return {};
   let resolvedTvdbId = tvdbId;
-  if (!resolvedTvdbId) {
+  if (!resolvedTvdbId && tmdbId) {
     try {
       const show = await new TheMovieDb().getTvShow({ tvId: tmdbId });
       resolvedTvdbId = show.external_ids?.tvdb_id;
@@ -1889,7 +1909,7 @@ export async function fetchSonarrEpisodeContext(
       return {};
     }
   }
-  return tracked ? summariseSonarrEpisodeLists(lists, targets) : {};
+  return tracked ? summariseSonarrEpisodeLists(lists, targets, scope) : {};
 }
 
 // Sonarr episodeCount = (monitored AND aired) OR hasFile, so this survives unmonitored deletes
@@ -1931,6 +1951,8 @@ export async function checkMonitoringStatus(
   sonarrTags?: string[];
   radarrDigitalRelease?: string;
   radarrPhysicalRelease?: string;
+  sonarrMonitoredSeasons?: number[];
+  sonarrLookupFailed?: boolean;
 }> {
   try {
     const settings = getSettings();
@@ -2013,7 +2035,8 @@ export async function checkMonitoringStatus(
       settings.sonarr.length > 0
     ) {
       // Check Sonarr for TV shows - prefer TVDB ID, fallback to title match
-      const tvdbId = await getTvdbIdFromTmdb(tmdbId);
+      const tvdbFetch = { failed: false };
+      const tvdbId = await getTvdbIdFromTmdb(tmdbId, tvdbFetch);
 
       // Get title from TMDB for fallback matching
       let tmdbTitle: string | undefined;
@@ -2027,6 +2050,7 @@ export async function checkMonitoringStatus(
         }
       }
 
+      let sonarrLookupFailed = tvdbFetch.failed;
       for (const sonarrSettings of settings.sonarr) {
         if (!sonarrSettings.hostname) {
           continue;
@@ -2108,6 +2132,8 @@ export async function checkMonitoringStatus(
               hasFile,
               missingEpisodeCount: calculateMissingEpisodeCount(series.seasons),
               sonarrTags: tagNames.length > 0 ? tagNames : undefined,
+              sonarrMonitoredSeasons: monitoredSeasonNumbers(series, tvdbId),
+              ...(sonarrLookupFailed ? { sonarrLookupFailed } : {}),
             };
           }
         } catch (error) {
@@ -2116,11 +2142,14 @@ export async function checkMonitoringStatus(
             hostname: sonarrSettings.hostname,
             error: error instanceof Error ? error.message : String(error),
           });
+          sonarrLookupFailed = true;
           continue;
         }
       }
 
-      return { inSonarr: false, isMonitored: false };
+      return sonarrLookupFailed
+        ? { inSonarr: false, isMonitored: false, sonarrLookupFailed }
+        : { inSonarr: false, isMonitored: false };
     }
 
     return {};
@@ -2131,6 +2160,19 @@ export async function checkMonitoringStatus(
       tmdbId,
       error: error instanceof Error ? error.message : String(error),
     });
-    return {};
+    return mediaType === 'show' ? { sonarrLookupFailed: true } : {};
   }
+}
+
+// Only a TVDB-id match is trusted to scope quality badges; a title match can
+// be a remake. An unmonitored series counts as having no monitored season.
+function monitoredSeasonNumbers(
+  series: SonarrSeries,
+  tvdbId: number | undefined
+): number[] | undefined {
+  if (!tvdbId || series.tvdbId !== tvdbId) return undefined;
+  if (!series.monitored) return [];
+  return (series.seasons ?? [])
+    .filter((season) => season.seasonNumber > 0 && season.monitored)
+    .map((season) => season.seasonNumber);
 }

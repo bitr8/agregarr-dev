@@ -6,6 +6,14 @@ import type {
 import type { AddToast } from 'react-toast-notifications';
 import { saveIndividualConfigs } from './apiHandlers';
 
+// A link-state save must not carry a library selection: a stale stored one
+// would be read by the server as the user adding libraries.
+export const withoutLibrarySelection = <T extends object>(config: T): T => ({
+  ...config,
+  libraryIds: undefined,
+  libraryNames: undefined,
+});
+
 interface LinkingHandlersParams {
   localCollectionConfigs: CollectionFormConfig[];
   localHubConfigs: PlexHubConfig[];
@@ -207,6 +215,7 @@ export const linkCollectionConfig = async (
             minimumYear: masterConfig.minimumYear,
             minimumImdbRating: masterConfig.minimumImdbRating,
             minimumImdbVotes: masterConfig.minimumImdbVotes,
+            minimumRuntime: masterConfig.minimumRuntime ?? 0,
             minimumRottenTomatoesRating:
               masterConfig.minimumRottenTomatoesRating,
             filterSettings: masterConfig.filterSettings,
@@ -283,7 +292,10 @@ export const linkCollectionConfig = async (
         return updatedConfigs[configIndex];
       });
 
-      await saveCollectionConfigs(changedCollections, true);
+      await saveCollectionConfigs(
+        changedCollections.map(withoutLibrarySelection),
+        true
+      );
       revalidateAll();
 
       addToast(
@@ -428,7 +440,10 @@ export const unlinkCollectionConfig = async (
           !c.isLinked // These are the ones that were just changed to unlinked
       );
 
-      await saveCollectionConfigs(changedCollections, true);
+      await saveCollectionConfigs(
+        changedCollections.map(withoutLibrarySelection),
+        true
+      );
 
       addToast(
         `Successfully unlinked ${linkedConfigs.length} collections. Each can now be configured individually.`,

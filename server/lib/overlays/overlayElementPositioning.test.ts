@@ -14,6 +14,7 @@ import { overlayTemplateRenderer } from './OverlayTemplateRenderer';
 import {
   AGREGARR_OVERLAY_MARKER,
   getRecognizedPosterOwnershipMarker,
+  hasAgregarrOverlayMarker,
 } from './posterOwnershipMetadata';
 import { createSampleOverlayContext } from './sampleOverlayContext';
 
@@ -72,6 +73,20 @@ const addJpegComment = (jpeg: Buffer, comment: string): Buffer => {
 
   // JPEG starts with the two-byte SOI marker. A COM segment can follow it.
   return Buffer.concat([jpeg.subarray(0, 2), commentSegment, jpeg.subarray(2)]);
+};
+
+const exifOrientation = (exif?: Buffer): number | undefined => {
+  if (!exif) return undefined;
+  const tiff = exif.subarray(
+    exif.indexOf('II*') >= 0 ? exif.indexOf('II*') : 0
+  );
+  const count = tiff.readUInt16LE(tiff.readUInt32LE(4));
+  for (let i = 0; i < count; i++) {
+    const entry = tiff.readUInt32LE(4) + 2 + i * 12;
+    if (tiff.readUInt16LE(entry) === 0x0112)
+      return tiff.readUInt16LE(entry + 8);
+  }
+  return undefined;
 };
 
 describe('overlay element positioning', () => {
@@ -157,12 +172,13 @@ describe('overlay element positioning', () => {
     expect(overlay.top).toBe(200);
   });
 
-  it('encodes WebP with no ownership marker when Posterizarr is off', async () => {
+  it('embeds the Agregarr marker in WebP output when Posterizarr is off', async () => {
     const poster = await sharp({
       create: { width: 200, height: 300, channels: 3, background: '#123456' },
     })
       .png()
       .toBuffer();
+    const plainWebp = await sharp(poster).webp().toBuffer();
     const output = await overlayTemplateRenderer.compositeOverlays(poster, [
       await renderOne(
         tile(undefined, { x: 10, y: 10, width: 50, height: 50 }),
@@ -171,7 +187,30 @@ describe('overlay element positioning', () => {
       ),
     ]);
     expect(output.subarray(0, 4).toString()).toBe('RIFF');
-    expect(output.toString('latin1')).not.toContain(AGREGARR_OVERLAY_MARKER);
+    expect(hasAgregarrOverlayMarker(output)).toBe(true);
+    expect(hasAgregarrOverlayMarker(plainWebp)).toBe(false);
+  });
+
+  it('does not carry source Orientation, XMP or GPS into WebP output', async () => {
+    const xmp =
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="33,51.5S"/></rdf:RDF></x:xmpmeta>';
+    const poster = await sharp({
+      create: { width: 200, height: 300, channels: 3, background: '#123456' },
+    })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .withXmp(xmp)
+      .toBuffer();
+    expect((await sharp(poster).metadata()).orientation).toBe(6);
+    const output = await overlayTemplateRenderer.compositeOverlays(poster, []);
+    const metadata = await sharp(output).metadata();
+    expect(exifOrientation(metadata.exif)).not.toBe(6);
+    expect(exifOrientation(metadata.exif) ?? 1).toBe(1);
+    expect(metadata.xmp).toBeUndefined();
+    expect(metadata.width).toBe(200);
+    expect(metadata.height).toBe(300);
+    expect(output.toString('latin1')).not.toContain('GPSLatitude');
+    expect(hasAgregarrOverlayMarker(output)).toBe(true);
   });
 
   it('keeps a 90-degree rotated element centred on the element box', async () => {

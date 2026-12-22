@@ -1,20 +1,39 @@
 import PlexAPI from '@server/api/plexapi';
+import {
+  canonicaliseLegacy,
+  nextRunAfter,
+  reconcileSchedule,
+  toSpec,
+  type ScheduleSpec,
+} from '@server/lib/collections/schedule/syncSchedule';
 import type {
   CollectionConfig,
   CustomSyncSchedule,
   MultiSourceCombineMode,
   MultiSourceType,
 } from '@server/lib/settings';
-import { getSettings, SYNC_SCHEDULE_PRESETS } from '@server/lib/settings';
+import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import schedule from 'node-schedule';
 import { collectionSyncService } from './CollectionSyncService';
 
+const WAKE_CAP_MS = 60 * 60 * 1000;
+
 interface IndividualCollectionJob {
   collectionId: string;
-  job: schedule.Job;
-  intervalHours?: number; // For preset schedules
-  customCron?: string; // For custom cron schedules
+  specKey: string;
+  spec: ScheduleSpec;
+  anchorAt?: string;
+  due: Date | null;
+  timer?: NodeJS.Timeout;
+  cronJob?: schedule.Job;
+  gen: number;
+}
+
+interface DesiredJob {
+  spec: ScheduleSpec;
+  anchorAt?: string;
+  key: string;
 }
 
 interface QueuedCollectionSync {
@@ -30,6 +49,8 @@ interface LibraryQueue {
   running: boolean;
   queue: QueuedCollectionSync[];
   currentCollection?: string;
+  currentCollectionId?: string;
+  rerun?: Set<string>;
 }
 
 interface ApiWaitingItem {
@@ -49,144 +70,83 @@ interface ApiQueue {
 /**
  * IndividualCollectionScheduler - Manages custom sync schedules for collections
  *
- * Handles per-collection sync scheduling separate from the main sync job.
- * Supports decimal hour intervals (e.g., 0.5 for 30 minutes, 2.5 for 2 hours 30 minutes).
+ * Preset schedules are one-shot timers (capped at one hour) computed from a
+ * persisted anchor; custom cron schedules use recurring node-schedule jobs.
  */
 export class IndividualCollectionScheduler {
   private static jobs: Map<string, IndividualCollectionJob> = new Map();
   private static initialized = false;
+  private static genCounter = 0;
   private static libraryQueues: Map<string, LibraryQueue> = new Map();
   private static fullSyncRunning = false;
   private static apiQueues: Map<string, ApiQueue> = new Map();
 
+  private static desired(
+    sched: CustomSyncSchedule | undefined
+  ): DesiredJob | null {
+    const spec = toSpec(sched);
+    if (!spec) return null;
+    if (spec.kind === 'cron') {
+      return { spec, key: JSON.stringify([spec, null]) };
+    }
+    if (!sched?.anchorAt) return null;
+    return {
+      spec,
+      anchorAt: sched.anchorAt,
+      key: JSON.stringify([spec, sched.anchorAt]),
+    };
+  }
+
   /**
-   * Parse custom sync schedule and return either interval hours or cron expression
+   * Give every enabled preset schedule an anchor; never triggers a sync
    */
-  private static parseCustomSyncSchedule(schedule: CustomSyncSchedule): {
-    intervalHours?: number;
-    customCron?: string;
-    startDate?: string;
-    startTime?: string;
-    firstSyncAt?: string;
-  } {
-    if (!schedule.enabled) {
-      return {};
-    }
-
-    // Handle legacy format (direct intervalHours)
-    if (schedule.intervalHours && !schedule.scheduleType) {
-      return { intervalHours: schedule.intervalHours };
-    }
-
-    // Handle new format
-    if (schedule.scheduleType === 'preset' && schedule.preset) {
-      const preset = SYNC_SCHEDULE_PRESETS.find(
-        (p) => p.key === schedule.preset
-      );
-      if (preset) {
-        return {
-          intervalHours: preset.intervalHours,
-          startDate: schedule.startNow ? undefined : schedule.startDate,
-          startTime: schedule.startNow ? undefined : schedule.startTime,
-          firstSyncAt: schedule.firstSyncAt,
-        };
+  public static ensureAnchors(now: Date): number {
+    const settings = getSettings();
+    const configs = settings.plex.collectionConfigs || [];
+    let changed = 0;
+    const next = configs.map((c) => {
+      try {
+        const current = c.customSyncSchedule;
+        if (!current?.enabled) return c;
+        const canonical = canonicaliseLegacy(current);
+        const spec = toSpec(canonical);
+        if (!spec || spec.kind === 'cron') return c;
+        const { schedule: reconciled } = reconcileSchedule(
+          canonical,
+          canonical,
+          now,
+          c.id,
+          'past'
+        );
+        const keys = new Set([
+          ...Object.keys(current),
+          ...Object.keys(reconciled),
+        ]);
+        const same = [...keys].every(
+          (k) =>
+            (current as unknown as Record<string, unknown>)[k] ===
+            (reconciled as unknown as Record<string, unknown>)[k]
+        );
+        if (same) return c;
+        changed++;
+        return { ...c, customSyncSchedule: reconciled };
+      } catch (error) {
+        logger.warn(`Could not seed schedule anchor for ${c.id}: ${error}`, {
+          label: 'Individual Collection Scheduler',
+          collectionId: c.id,
+        });
+        return c;
       }
-    } else if (schedule.scheduleType === 'custom' && schedule.customCron) {
-      return { customCron: schedule.customCron };
+    });
+    if (changed > 0) {
+      settings.plex.collectionConfigs = next;
+      settings.save();
+      logger.info(`Seeded schedule anchors for ${changed} collections`, {
+        label: 'Individual Collection Scheduler',
+        changed,
+      });
     }
-
-    // Fallback to legacy intervalHours if present
-    if (schedule.intervalHours) {
-      return { intervalHours: schedule.intervalHours };
-    }
-
-    return {};
-  }
-
-  /**
-   * Generate a cron expression for an interval with a specific start date/time
-   */
-  private static generateCronWithStartDateTime(
-    intervalHours: number,
-    startDate: string,
-    startTime: string
-  ): string {
-    const [hour, minute] = startTime.split(':').map(Number);
-    const [day, month] = startDate.split('-').map(Number);
-
-    if (intervalHours === 24) {
-      // Daily: run at the same time every day
-      return `${minute} ${hour} * * *`;
-    } else if (intervalHours === 168) {
-      // Weekly: run on the same day/time every week (assume Monday if not specified)
-      return `${minute} ${hour} * * 1`;
-    } else if (intervalHours === 720) {
-      // Monthly: run on the same day of month
-      return `${minute} ${hour} ${day} * *`;
-    } else if (intervalHours === 8760) {
-      // Yearly: run on the specific date/time
-      return `${minute} ${hour} ${day} ${month} *`;
-    } else {
-      // For other intervals, fall back to regular cron
-      const hours = Math.floor(intervalHours);
-      return `${minute} */${hours} * * *`;
-    }
-  }
-
-  /**
-   * Parse start date and time into a Date object for the next occurrence
-   */
-  private static parseStartDateTime(
-    startDate: string,
-    startTime: string
-  ): Date {
-    const [hour, minute] = startTime.split(':').map(Number);
-    const [day, month] = startDate.split('-').map(Number);
-
-    const now = new Date();
-    const targetDate = new Date(
-      now.getFullYear(),
-      month - 1,
-      day,
-      hour,
-      minute,
-      0
-    );
-
-    // If the target date is in the past, move to next year
-    if (targetDate < now) {
-      targetDate.setFullYear(now.getFullYear() + 1);
-    }
-
-    return targetDate;
-  }
-
-  /**
-   * Calculate the next run time based on the first sync time and interval
-   */
-  private static calculateNextRunFromFirstSync(
-    firstSyncAt: string,
-    intervalHours: number
-  ): Date {
-    const firstSync = new Date(firstSyncAt);
-    const now = new Date();
-    const intervalMs = intervalHours * 60 * 60 * 1000;
-
-    // Calculate how many intervals have passed since the first sync
-    const elapsed = now.getTime() - firstSync.getTime();
-    const intervalsPassed = Math.floor(elapsed / intervalMs);
-
-    // Calculate the next run time
-    const nextRun = new Date(
-      firstSync.getTime() + (intervalsPassed + 1) * intervalMs
-    );
-
-    // If the calculated next run is in the past (shouldn't happen, but safety check), use now + interval
-    if (nextRun <= now) {
-      return new Date(now.getTime() + intervalMs);
-    }
-
-    return nextRun;
+    return changed;
   }
 
   /**
@@ -198,7 +158,15 @@ export class IndividualCollectionScheduler {
     }
 
     try {
-      await this.refreshAllJobs();
+      try {
+        this.ensureAnchors(new Date());
+      } catch (error) {
+        logger.error(`Failed to seed schedule anchors: ${error}`, {
+          label: 'Individual Collection Scheduler',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      this.reconcileJobs();
       this.initialized = true;
 
       logger.info('IndividualCollectionScheduler initialized successfully', {
@@ -216,187 +184,135 @@ export class IndividualCollectionScheduler {
     }
   }
 
-  /**
-   * Refresh all jobs based on current collection configurations
-   */
   public static async refreshAllJobs(): Promise<void> {
-    // Clear existing jobs
-    this.clearAllJobs();
-
-    const settings = getSettings();
-    const collections = settings.plex.collectionConfigs || [];
-
-    for (const collection of collections) {
-      const customSync = collection.customSyncSchedule;
-      if (customSync?.enabled) {
-        const parsed = this.parseCustomSyncSchedule(customSync);
-        if (parsed.intervalHours || parsed.customCron) {
-          await this.scheduleCollectionSync(
-            collection.id,
-            parsed.intervalHours,
-            parsed.customCron,
-            parsed.startDate,
-            parsed.startTime,
-            parsed.firstSyncAt
-          );
-        }
-      }
-    }
+    this.reconcileJobs();
   }
 
   /**
-   * Schedule a collection for individual sync
+   * Diff the jobs against current configs: arm new or changed schedules,
+   * cancel removed ones, leave unchanged ones alone. Synchronous on purpose.
    */
-  public static async scheduleCollectionSync(
-    collectionId: string,
-    intervalHours?: number,
-    customCron?: string,
-    startDate?: string,
-    startTime?: string,
-    firstSyncAt?: string
-  ): Promise<void> {
-    // Cancel existing job if it exists
-    this.cancelCollectionSync(collectionId);
+  public static reconcileJobs(now: Date = new Date()): void {
+    const configs = getSettings().plex.collectionConfigs || [];
+    const wanted = new Map<string, DesiredJob>();
+    for (const c of configs) {
+      try {
+        const d = this.desired(c.customSyncSchedule);
+        if (d) wanted.set(c.id, d);
+      } catch (error) {
+        logger.warn(`Ignoring malformed schedule for ${c.id}: ${error}`, {
+          label: 'Individual Collection Scheduler',
+          collectionId: c.id,
+        });
+      }
+    }
+
+    for (const id of [...this.jobs.keys()]) {
+      if (!wanted.has(id)) this.cancelCollectionSync(id);
+    }
+
+    for (const [id, d] of wanted) {
+      const existing = this.jobs.get(id);
+      if (existing && existing.specKey === d.key) continue;
+      if (existing) this.cancelCollectionSync(id);
+      this.armNew(id, d, now);
+    }
+  }
+
+  private static armNew(id: string, d: DesiredJob, now: Date): void {
+    const entry: IndividualCollectionJob = {
+      collectionId: id,
+      specKey: d.key,
+      spec: d.spec,
+      anchorAt: d.anchorAt,
+      due: null,
+      gen: ++this.genCounter,
+    };
 
     try {
-      let finalCronExpression: string;
-
-      // Use custom cron if provided
-      if (customCron) {
-        finalCronExpression = customCron;
-      } else if (intervalHours && intervalHours > 0) {
-        // Generate cron from interval hours with optional start date/time
-        if (startDate && startTime && intervalHours >= 24) {
-          // For daily+ intervals with start date/time, create specific cron
-          finalCronExpression = this.generateCronWithStartDateTime(
-            intervalHours,
-            startDate,
-            startTime
-          );
-        } else if (firstSyncAt && intervalHours >= 1) {
-          // Use firstSyncAt to calculate next run time for persistent scheduling
-          const nextRunTime = this.calculateNextRunFromFirstSync(
-            firstSyncAt,
-            intervalHours
-          );
-
-          // If firstSyncAt is very recent (within 60 seconds), trigger immediate sync
-          // This handles the "startNow" case where user expects immediate execution
-          const firstSyncDate = new Date(firstSyncAt);
-          const now = new Date();
-          const timeSinceFirstSync = now.getTime() - firstSyncDate.getTime();
-          const immediateWindowMs = 60 * 1000; // 60 second grace window
-
-          if (
-            timeSinceFirstSync >= 0 &&
-            timeSinceFirstSync <= immediateWindowMs
-          ) {
-            logger.info(
-              `Triggering immediate sync for newly scheduled collection (startNow)`,
-              {
-                label: 'Individual Collection Scheduler',
-                collectionId,
-                intervalHours,
-                firstSyncAt,
-                timeSinceFirstSyncMs: timeSinceFirstSync,
-              }
-            );
-            // Queue immediate sync (don't await to avoid blocking scheduler setup)
-            this.queueCollectionSync(collectionId).catch((err) => {
-              logger.error(`Failed to queue immediate sync: ${err}`, {
-                label: 'Individual Collection Scheduler',
-                collectionId,
-              });
-            });
-          }
-
-          // Create a one-time job for the next calculated run, then reschedule
-          const job = schedule.scheduleJob(nextRunTime, async () => {
-            await this.queueCollectionSync(collectionId);
-            // Reschedule for next interval
-            await this.scheduleCollectionSync(
-              collectionId,
-              intervalHours,
-              undefined,
-              undefined,
-              undefined,
-              firstSyncAt
-            );
-          });
-
-          if (job) {
-            this.jobs.set(collectionId, {
-              collectionId,
-              job,
-              intervalHours,
-              customCron,
-            });
-
-            logger.info(
-              `Scheduled individual collection sync with persistent timing`,
-              {
-                label: 'Individual Collection Scheduler',
-                collectionId,
-                intervalHours,
-                firstSyncAt,
-                nextRun: nextRunTime.toISOString(),
-              }
-            );
-          }
-          return; // Exit early for persistent scheduling
-        } else {
-          // Legacy behavior for immediate start or sub-daily intervals
-          if (intervalHours < 1) {
-            const minutes = Math.round(intervalHours * 60);
-            finalCronExpression = `*/${minutes} * * * *`;
-          } else if (intervalHours === Math.floor(intervalHours)) {
-            // Whole hours
-            const hours = Math.floor(intervalHours);
-            finalCronExpression = `0 */${hours} * * *`;
-          } else {
-            // Decimal hours - use minute-based approach
-            const totalMinutes = Math.round(intervalHours * 60);
-            finalCronExpression = `*/${totalMinutes} * * * *`;
-          }
-        }
-      } else {
-        throw new Error('Either intervalHours or customCron must be provided');
+      if (d.spec.kind === 'cron') {
+        const job = schedule.scheduleJob(d.spec.expr, () => {
+          void this.queueCollectionSync(id);
+        });
+        if (!job) throw new Error('Failed to create scheduled job');
+        entry.cronJob = job;
+        this.jobs.set(id, entry);
+        logger.info('Scheduled individual collection sync (cron)', {
+          label: 'Individual Collection Scheduler',
+          collectionId: id,
+          cronExpression: d.spec.expr,
+        });
+        return;
       }
 
-      const job = schedule.scheduleJob(finalCronExpression, async () => {
-        await this.queueCollectionSync(collectionId);
+      const due = nextRunAfter(d.spec, d.anchorAt as string, now);
+      if (!due) throw new Error('No next run could be computed');
+      entry.due = due;
+      this.jobs.set(id, entry);
+      this.armTimer(entry);
+      logger.info('Scheduled individual collection sync', {
+        label: 'Individual Collection Scheduler',
+        collectionId: id,
+        anchorAt: d.anchorAt,
+        due: due.toISOString(),
       });
-
-      if (job) {
-        this.jobs.set(collectionId, {
-          collectionId,
-          job,
-          intervalHours,
-          customCron,
-        });
-
-        logger.info(`Scheduled individual collection sync`, {
-          label: 'Individual Collection Scheduler',
-          collectionId,
-          intervalHours,
-          customCron,
-          cronExpression: finalCronExpression,
-        });
-      } else {
-        throw new Error('Failed to create scheduled job');
-      }
     } catch (error) {
-      logger.error(
-        `Failed to schedule collection sync for ${collectionId}: ${error}`,
-        {
-          label: 'Individual Collection Scheduler',
-          collectionId,
-          intervalHours,
-          customCron,
-          error: error instanceof Error ? error.message : String(error),
-        }
-      );
+      logger.error(`Failed to schedule collection sync for ${id}: ${error}`, {
+        label: 'Individual Collection Scheduler',
+        collectionId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
+  }
+
+  private static armTimer(entry: IndividualCollectionJob): void {
+    const delay = Math.min(
+      Math.max((entry.due as Date).getTime() - Date.now(), 0),
+      WAKE_CAP_MS
+    );
+    entry.timer = setTimeout(
+      () => this.onWake(entry.collectionId, entry.gen),
+      delay
+    );
+  }
+
+  private static onWake(id: string, gen: number): void {
+    const entry = this.jobs.get(id);
+    if (!entry || entry.gen !== gen || !entry.due) return;
+
+    const now = new Date();
+    const config = (getSettings().plex.collectionConfigs || []).find(
+      (c) => c.id === id
+    );
+    const desired = this.desired(config?.customSyncSchedule);
+    if (!desired) {
+      this.cancelCollectionSync(id);
+      return;
+    }
+    if (desired.key !== entry.specKey) {
+      this.reconcileJobs(now);
+      return;
+    }
+    if (now.getTime() < entry.due.getTime()) {
+      this.armTimer(entry);
+      return;
+    }
+
+    const next = nextRunAfter(entry.spec, entry.anchorAt as string, now);
+    if (!next) {
+      this.cancelCollectionSync(id);
+      return;
+    }
+    entry.due = next;
+    this.armTimer(entry);
+    void this.queueCollectionSync(id);
+  }
+
+  /**
+   * The only immediate-sync entry point: used by routes after a save
+   */
+  public static syncNowOnce(collectionId: string): Promise<void> {
+    return this.queueCollectionSync(collectionId, true);
   }
 
   /**
@@ -405,7 +321,9 @@ export class IndividualCollectionScheduler {
   public static cancelCollectionSync(collectionId: string): void {
     const existingJob = this.jobs.get(collectionId);
     if (existingJob) {
-      existingJob.job.cancel();
+      if (existingJob.timer) clearTimeout(existingJob.timer);
+      existingJob.cronJob?.cancel();
+      existingJob.gen = -1;
       this.jobs.delete(collectionId);
 
       logger.info(`Cancelled individual collection sync`, {
@@ -565,7 +483,8 @@ export class IndividualCollectionScheduler {
    * Queue a collection for sync with collision detection and library-based queuing
    */
   private static async queueCollectionSync(
-    collectionId: string
+    collectionId: string,
+    rerunIfRunning = false
   ): Promise<void> {
     try {
       // Get collection configuration
@@ -603,12 +522,22 @@ export class IndividualCollectionScheduler {
         this.libraryQueues.set(libraryId, libraryQueue);
       }
 
-      // Check if this collection is already queued
-      const alreadyQueued = libraryQueue.queue.some(
-        (item) => item.collectionId === collectionId
-      );
+      if (!collectionConfig.customSyncSchedule?.enabled) {
+        return;
+      }
+
+      // Check if this collection is already queued or currently running
+      const alreadyQueued =
+        libraryQueue.currentCollectionId === collectionId ||
+        libraryQueue.queue.some((item) => item.collectionId === collectionId);
 
       if (alreadyQueued) {
+        if (
+          rerunIfRunning &&
+          libraryQueue.currentCollectionId === collectionId
+        ) {
+          (libraryQueue.rerun ??= new Set()).add(collectionId);
+        }
         logger.debug(
           `Collection already queued for sync: ${collectionConfig.name}`,
           {
@@ -694,6 +623,7 @@ export class IndividualCollectionScheduler {
         }
 
         libraryQueue.currentCollection = nextSync.collectionName;
+        libraryQueue.currentCollectionId = nextSync.collectionId;
 
         // Acquire API lock here, just before execution, not at queue time.
         // This prevents deadlock when scheduled sync triggers during full sync.
@@ -710,6 +640,14 @@ export class IndividualCollectionScheduler {
               collectionId: nextSync.collectionId,
             }
           );
+          libraryQueue.rerun?.delete(nextSync.collectionId);
+          libraryQueue.currentCollectionId = undefined;
+          continue;
+        }
+
+        if (!collectionConfig.customSyncSchedule?.enabled) {
+          libraryQueue.rerun?.delete(nextSync.collectionId);
+          libraryQueue.currentCollectionId = undefined;
           continue;
         }
 
@@ -721,6 +659,16 @@ export class IndividualCollectionScheduler {
           nextSync.libraryId
         );
 
+        const stillEnabled = getSettings().plex.collectionConfigs?.find(
+          (config) => config.id === nextSync.collectionId
+        )?.customSyncSchedule?.enabled;
+        if (!stillEnabled) {
+          this.releaseApiAccess(apiType);
+          libraryQueue.rerun?.delete(nextSync.collectionId);
+          libraryQueue.currentCollectionId = undefined;
+          continue;
+        }
+
         logger.info(
           `Processing queued collection sync: ${nextSync.collectionName} (${libraryQueue.queue.length} remaining in queue)`,
           {
@@ -731,7 +679,12 @@ export class IndividualCollectionScheduler {
           }
         );
 
-        await this.executeCollectionSync(nextSync.collectionId);
+        await this.executeCollectionSync(nextSync.collectionId, apiType);
+        libraryQueue.currentCollectionId = undefined;
+
+        if (libraryQueue.rerun?.delete(nextSync.collectionId)) {
+          libraryQueue.queue.push({ ...nextSync, priority: Date.now() });
+        }
 
         // Brief pause between collections in the same library to prevent overwhelming Plex
         if (libraryQueue.queue.length > 0) {
@@ -761,6 +714,7 @@ export class IndividualCollectionScheduler {
     } finally {
       libraryQueue.running = false;
       libraryQueue.currentCollection = undefined;
+      libraryQueue.currentCollectionId = undefined;
     }
   }
 
@@ -768,11 +722,12 @@ export class IndividualCollectionScheduler {
    * Execute sync for a specific collection
    */
   private static async executeCollectionSync(
-    collectionId: string
+    collectionId: string,
+    lockedApiType: string
   ): Promise<void> {
     try {
       const settings = getSettings();
-      const collectionConfig = settings.plex.collectionConfigs?.find(
+      let collectionConfig = settings.plex.collectionConfigs?.find(
         (config) => config.id === collectionId
       );
 
@@ -816,6 +771,32 @@ export class IndividualCollectionScheduler {
         plexSettings: settings.plex,
       });
 
+      const allCollections = await plexClient.getAllCollections();
+
+      // Use shared library cache for better matching
+      const { libraryCacheService } = await import('./LibraryCacheService');
+      const libraryCache = await libraryCacheService.getCache(plexClient);
+
+      const freshConfig = getSettings().plex.collectionConfigs?.find(
+        (config) => config.id === collectionId
+      );
+      if (!freshConfig?.customSyncSchedule?.enabled) {
+        logger.info(
+          `Skipping scheduled sync, collection removed or disabled during prep: ${collectionId}`,
+          { label: 'Individual Collection Scheduler', collectionId }
+        );
+        return;
+      }
+      if (freshConfig.type !== lockedApiType) {
+        logger.info(
+          `Collection source changed during prep, re-queuing under its new source: ${collectionId}`,
+          { label: 'Individual Collection Scheduler', collectionId }
+        );
+        await this.queueCollectionSync(collectionId, true);
+        return;
+      }
+      collectionConfig = freshConfig;
+
       // Determine if this is multi-source
       const extendedConfig = collectionConfig as typeof collectionConfig & {
         isMultiSource?: boolean;
@@ -841,11 +822,6 @@ export class IndividualCollectionScheduler {
       const isMultiSource =
         extendedConfig.isMultiSource &&
         (extendedConfig.sources?.length ?? 0) > 0;
-      const allCollections = await plexClient.getAllCollections();
-
-      // Use shared library cache for better matching
-      const { libraryCacheService } = await import('./LibraryCacheService');
-      const libraryCache = await libraryCacheService.getCache(plexClient);
 
       let result;
       if (isMultiSource) {
@@ -948,14 +924,8 @@ export class IndividualCollectionScheduler {
       const settings = getSettings();
       settings.setCollectionSyncError(collectionId, errorMessage);
     } finally {
-      // Always release the API, regardless of success or failure
-      const settings = getSettings();
-      const collectionConfig = settings.plex.collectionConfigs?.find(
-        (config) => config.id === collectionId
-      );
-      if (collectionConfig) {
-        this.releaseApiAccess(collectionConfig.type);
-      }
+      // Release the lock taken, even if the config was deleted or retyped mid-sync
+      this.releaseApiAccess(lockedApiType);
     }
   }
 
@@ -963,11 +933,9 @@ export class IndividualCollectionScheduler {
    * Clear all scheduled jobs
    */
   public static clearAllJobs(): void {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    for (const [_, jobInfo] of this.jobs) {
-      jobInfo.job.cancel();
+    for (const id of [...this.jobs.keys()]) {
+      this.cancelCollectionSync(id);
     }
-    this.jobs.clear();
   }
 
   /**
@@ -975,27 +943,16 @@ export class IndividualCollectionScheduler {
    */
   public static getJobsStatus(): {
     collectionId: string;
-    intervalHours?: number;
     customCron?: string;
     nextRun: Date | null;
+    due: Date | null;
   }[] {
-    const status: {
-      collectionId: string;
-      intervalHours?: number;
-      customCron?: string;
-      nextRun: Date | null;
-    }[] = [];
-
-    for (const [collectionId, jobInfo] of this.jobs) {
-      status.push({
-        collectionId,
-        intervalHours: jobInfo.intervalHours,
-        customCron: jobInfo.customCron,
-        nextRun: jobInfo.job.nextInvocation(),
-      });
-    }
-
-    return status;
+    return [...this.jobs.values()].map((jobInfo) => ({
+      collectionId: jobInfo.collectionId,
+      customCron: jobInfo.spec.kind === 'cron' ? jobInfo.spec.expr : undefined,
+      nextRun: jobInfo.due ?? jobInfo.cronJob?.nextInvocation() ?? null,
+      due: jobInfo.due,
+    }));
   }
 
   /**
@@ -1057,8 +1014,10 @@ export class IndividualCollectionScheduler {
       }
 
       queue.queue = [];
+      queue.rerun = undefined;
       queue.running = false;
       queue.currentCollection = undefined;
+      queue.currentCollectionId = undefined;
     }
 
     // Clear all API queues as well
@@ -1098,13 +1057,18 @@ export class IndividualCollectionScheduler {
    * No timeout - waits indefinitely (consistent with main sync behavior)
    * Main sync flag will cause individual syncs to exit their processing loops
    */
-  public static async waitForIndividualSyncsToComplete(): Promise<void> {
+  public static async waitForIndividualSyncsToComplete(
+    shouldStop: () => boolean = () => false,
+    timeoutMs = Infinity
+  ): Promise<boolean> {
     const checkInterval = 1000; // Check every second
     let lastLogTime = Date.now();
     const logIntervalMs = 10000; // Log status every 10 seconds to avoid spam
+    const deadline = Date.now() + timeoutMs;
 
     let anyRunning = true;
     while (anyRunning) {
+      if (shouldStop() || Date.now() >= deadline) return false;
       anyRunning = Array.from(this.libraryQueues.values()).some(
         (queue) => queue.running || queue.queue.length > 0
       );
@@ -1113,7 +1077,7 @@ export class IndividualCollectionScheduler {
         logger.debug('All individual collection syncs have completed', {
           label: 'Individual Collection Scheduler',
         });
-        return;
+        return true;
       }
 
       // Log status periodically (not every second to avoid spam)
@@ -1135,6 +1099,7 @@ export class IndividualCollectionScheduler {
 
       await new Promise((resolve) => setTimeout(resolve, checkInterval));
     }
+    return true;
   }
 
   /**

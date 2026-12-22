@@ -239,3 +239,28 @@ describe('best-version rank', () => {
     expect(resolutionBucket('8k')).toBe('unknown');
   });
 });
+
+describe('PlexEpisodeMediaScanner listing truncation', () => {
+  const scannerListing = (truncate: boolean) =>
+    new PlexEpisodeMediaScanner({
+      getLibraryItemsByType: async (
+        _id: string,
+        _type: number,
+        opts?: { onTruncated?: () => void }
+      ) => {
+        if (truncate) opts?.onTruncated?.();
+        return [listed('a', [version('1080')])];
+      },
+    } as unknown as PlexAPI);
+
+  it('records a truncated listing and resets it on the next scan', async () => {
+    const truncated = scannerListing(true);
+    await truncated.scanLibraryEpisodes('lib', false);
+    expect(truncated.listTruncated).toBe(true);
+
+    const reused = scannerListing(false);
+    reused.listTruncated = true;
+    await reused.scanLibraryEpisodes('lib', false);
+    expect(reused.listTruncated).toBe(false);
+  });
+});

@@ -7,6 +7,7 @@ import type {
   LayeredElement,
   PreviewCollectionConfig,
 } from './PosterEditorModal';
+import { shouldShowPreviewLoading } from './previewPosters';
 
 // Pulsating dots loading indicator
 const LoadingDots: React.FC<{
@@ -153,8 +154,12 @@ export const ContentGridElement: React.FC<ContentGridElementProps> = ({
 
   // Show loading if: fetching poster URLs OR loading images
   const isPreviewSelected = !!previewCollectionConfig?.name;
-  const showLoading =
-    isPreviewSelected && (isLoading || posterUrls.length === 0);
+  const showLoading = shouldShowPreviewLoading({
+    isPreviewSelected,
+    settled: previewCollectionConfig?.posterUrlsSettled,
+    isLoading,
+    posterUrlCount: posterUrls.length,
+  });
 
   return (
     <Group

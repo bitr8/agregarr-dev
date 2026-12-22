@@ -1,4 +1,5 @@
 import Badge from '@app/components/Common/Badge';
+import rotationMessages from '@app/components/Rotation/messages';
 import type { Membership } from '@server/interfaces/api/rotationInterfaces';
 import type React from 'react';
 import { defineMessages, useIntl } from 'react-intl';
@@ -19,6 +20,8 @@ const RotationBadge: React.FC<RotationBadgeProps> = ({
   hideState,
 }) => {
   const intl = useIntl();
+  const onHome =
+    membership.surfaces.usersHome || membership.surfaces.serverOwnerHome;
 
   return (
     <>
@@ -34,7 +37,11 @@ const RotationBadge: React.FC<RotationBadgeProps> = ({
       {!hideState && (
         <Badge badgeType="default" className="!bg-opacity-30">
           {intl.formatMessage(
-            membership.showing ? messages.badgeOnHome : messages.badgeWaiting
+            !membership.showing
+              ? messages.badgeWaiting
+              : onHome
+              ? messages.badgeOnHome
+              : rotationMessages.showingNow
           )}
         </Badge>
       )}
