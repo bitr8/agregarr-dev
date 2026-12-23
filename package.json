@@ -50,7 +50,7 @@
     "axios-rate-limit": "1.9.0",
     "bcrypt": "5.1.1",
     "bowser": "2.15.1",
-    "canvas": "^3.2.4",
+    "canvas": "^3.2.5",
     "connect-typeorm": "1.1.4",
     "cookie-parser": "1.4.7",
     "copy-to-clipboard": "3.3.3",
@@ -60,7 +60,7 @@
     "date-fns": "2.30.0",
     "dayjs": "1.11.23",
     "express": "4.22.3",
-    "express-openapi-validator": "^5.6.2",
+    "express-openapi-validator": "^5.7.1",
     "express-rate-limit": "6.11.2",
     "express-session": "1.19.0",
     "formik": "2.4.9",
@@ -77,7 +77,7 @@
     "node-gyp": "9.4.1",
     "node-schedule": "2.1.2",
     "node-stream-zip": "^1.17.0",
-    "playwright": "^1.65.2",
+    "playwright": "^1.66.0",
     "react": "18.3.1",
     "react-ace": "10.1.0",
     "react-animate-height": "2.1.2",
@@ -100,7 +100,7 @@
     "sqlite3": "5.1.7",
     "swagger-ui-express": "4.6.3",
     "swr": "2.5.1",
-    "tough-cookie": "^6.1.0",
+    "tough-cookie": "^6.1.1",
     "typeorm": "0.3.31",
     "ua-parser-js": "1.0.42",
     "winston": "3.19.0",
@@ -110,7 +110,7 @@
     "yup": "0.32.11"
   },
   "devDependencies": {
-    "@babel/cli": "7.29.17",
+    "@babel/cli": "7.29.20",
     "@commitlint/cli": "17.8.1",
     "@commitlint/config-conventional": "17.8.1",
     "@semantic-release/changelog": "6.0.3",
@@ -163,7 +163,7 @@
     "js-yaml": "^4.3.3",
     "lint-staged": "13.3.0",
     "nodemon": "2.0.22",
-    "postcss": "8.5.34",
+    "postcss": "8.5.35",
     "prettier": "2.8.8",
     "prettier-plugin-organize-imports": "3.2.4",
     "prettier-plugin-tailwindcss": "0.2.8",
@@ -174,7 +174,7 @@
     "tsc-alias": "1.9.12",
     "tsconfig-paths": "4.2.0",
     "typescript": "4.9.5",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^4.1.12"
   },
   "resolutions": {
@@ -182,7 +182,7 @@
     "@types/react": "18.3.31",
     "@types/react-dom": "18.0.11",
     "@types/express-session": "1.19.0",
-    "postcss": "8.5.34",
+    "postcss": "8.5.35",
     "tar": "7.5.22"
   },
   "config": {
