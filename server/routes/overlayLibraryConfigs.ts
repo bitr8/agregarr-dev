@@ -3,6 +3,10 @@ import { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
 import overlayApplication from '@server/lib/overlayApplication';
 import {
+  dropMissingLayers,
+  normalizeLayerOverrides,
+} from '@server/lib/overlays/layerOverrides';
+import {
   overlayLibraryService,
   type OverlayItemOutcome,
 } from '@server/lib/overlays/OverlayLibraryService';
@@ -35,18 +39,17 @@ async function cleanOrphanedOverlayReferences(
   const activeTemplateIds = new Set(activeTemplates.map((t) => t.id));
 
   // Filter out references to non-existent or inactive templates
-  const originalLength = config.enabledOverlays.length;
-  config.enabledOverlays = config.enabledOverlays.filter((overlay) =>
-    activeTemplateIds.has(overlay.templateId)
+  const removedCount = dropMissingLayers(config, (id) =>
+    activeTemplateIds.has(id)
   );
 
   // If we removed any orphaned references, save the cleaned config
-  if (config.enabledOverlays.length < originalLength) {
+  if (removedCount > 0) {
     const configRepository = getRepository(OverlayLibraryConfig);
     await configRepository.save(config);
     logger.debug('Cleaned orphaned overlay references', {
       libraryId: config.libraryId,
-      removedCount: originalLength - config.enabledOverlays.length,
+      removedCount,
     });
   }
 
@@ -152,7 +155,11 @@ router.post('/:libraryId', async (req, res, next) => {
       });
     }
 
-    for (const field of ['fullSyncTargets', 'quickSyncTargets'] as const) {
+    for (const field of [
+      'fullSyncTargets',
+      'quickSyncTargets',
+      'layerOverrides',
+    ] as const) {
       if (field in req.body && !Array.isArray(req.body[field])) {
         return res.status(400).json({
           error: `${field} must be an array`,
@@ -187,6 +194,12 @@ router.post('/:libraryId', async (req, res, next) => {
       config.fullSyncTargets = fullSyncTargets;
       config.quickSyncTargets = quickSyncTargets;
       config.tmdbLanguage = tmdbLanguage || undefined;
+      if ('layerOverrides' in req.body) {
+        config.layerOverrides = normalizeLayerOverrides(
+          req.body.layerOverrides,
+          mediaType
+        );
+      }
       if ('enableEpisodeScanning' in req.body) {
         config.enableEpisodeScanning = !!req.body.enableEpisodeScanning;
       }
@@ -211,6 +224,10 @@ router.post('/:libraryId', async (req, res, next) => {
         libraryName,
         mediaType,
         enabledOverlays,
+        layerOverrides: normalizeLayerOverrides(
+          req.body.layerOverrides,
+          mediaType
+        ),
         fullSyncTargets,
         quickSyncTargets,
         tmdbLanguage: tmdbLanguage || undefined,

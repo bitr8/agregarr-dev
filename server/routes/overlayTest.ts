@@ -6,6 +6,7 @@ import { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
 import { rankContextFromOrderedKeys } from '@server/lib/overlays/collectionRank';
 import { buildEpisodeAggregationContext } from '@server/lib/overlays/episodeAggregationContext';
+import { layerDrawsOn } from '@server/lib/overlays/layerOverrides';
 import { seasonFallbackFor } from '@server/lib/overlays/maintainerrCountdown';
 import {
   buildRenderContext,
@@ -22,10 +23,7 @@ import {
   overlayOutputFormat,
 } from '@server/lib/overlays/overlayOutputQuality';
 import { buildSpecificOverlayItem } from '@server/lib/overlays/overlaySyncItems';
-import {
-  targetsArtwork,
-  type OverlayArtworkTarget,
-} from '@server/lib/overlays/overlayTargets';
+import type { OverlayArtworkTarget } from '@server/lib/overlays/overlayTargets';
 import type { OverlayRenderContext } from '@server/lib/overlays/OverlayTemplateRenderer';
 import {
   evaluateConditionDetailed,
@@ -163,7 +161,9 @@ overlayTestRouter.post('/', async (req, res) => {
 
     const templates = (
       await templateRepository.findByIds(enabledTemplateIds)
-    ).filter((template) => targetsArtwork(template.getTags(), target));
+    ).filter((template) =>
+      layerDrawsOn(template, target, config.layerOverrides)
+    );
 
     if (templates.length === 0) {
       return res.status(400).json({
