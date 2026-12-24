@@ -3923,7 +3923,7 @@ class OverlayLibraryService {
           ? extractTmdbId(parentShowGuids)
           : tmdbId;
       if (releaseTmdbId) {
-        const releaseDateFetch = { failed: false };
+        const releaseDateFetch = { failed: false, sonarrFailed: false };
         releaseDateInfo = await fetchReleaseDateInfo(
           releaseTmdbId,
           actualMediaType,
@@ -3942,14 +3942,18 @@ class OverlayLibraryService {
         // the criticalApiFailed IMDb guard above. Scoped to required fields so a
         // genuinely date-less show still clears and unrelated poster/quality
         // updates are not blocked by an unrelated date-API blip.
+        // TMDB can number the next episode into another season, so without Sonarr a
+        // season renders only its premiere, and only when TMDB dates that season.
+        const dateFetchFailed = ownSeasonFields
+          ? (releaseDateFetch.failed || releaseDateFetch.sonarrFailed) &&
+            !(
+              readsOnlySeasonPremiere(ownSeasonFields) &&
+              childScope &&
+              releaseDateInfo?.seasonAirDates?.[childScope.scope.seasonNumber]
+            )
+          : releaseDateFetch.failed;
         if (
-          releaseDateFetch.failed &&
-          // A season reading only its premiere keeps TMDB's date when just Sonarr failed
-          !(
-            releaseDateInfo &&
-            ownSeasonFields &&
-            readsOnlySeasonPremiere(ownSeasonFields)
-          ) &&
+          dateFetchFailed &&
           shouldSkipOnReleaseDateFetchFailure(gatingFields)
         ) {
           logger.info(
@@ -4031,7 +4035,7 @@ class OverlayLibraryService {
               childScope?.tvdbId,
               this.sonarrSeriesCache,
               episodeFetch,
-              nextEpisodeTargets(releaseDateInfo),
+              nextEpisodeTargets(releaseDateInfo, childScope?.tvdbId),
               childScope?.scope
             )
           : await fetchSonarrEpisodeContext(

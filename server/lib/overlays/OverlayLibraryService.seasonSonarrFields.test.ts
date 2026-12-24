@@ -641,6 +641,52 @@ describe('each season’s own dates', () => {
     expect(result['Season 2']?.context.daysAgo).toBe(14);
   });
 
+  it('a Sonarr outage skips the seasons when TMDB numbers the next episode differently', async () => {
+    // Sonarr has it as S3E1; TMDB, still upcoming, as S2E3
+    mockGetSeries.mockRejectedValue(new Error('ECONNREFUSED'));
+    mockFindByIds.mockResolvedValue([
+      template(1, reads('daysUntilNextEpisode'), ['target:season']),
+    ]);
+    const result = await run(airingShow, [2, 3].map(season));
+
+    for (const n of [2, 3]) {
+      expect(result[`Season ${n}`]).toBeUndefined();
+      // Transient, so quick sync holds its watermark
+      expect(outcomes[`${20 + n}`]).toEqual(['skipped', true]);
+    }
+  });
+
+  it('a Sonarr outage skips a season reading only its premiere when TMDB has no date for it', async () => {
+    mockGetSeries.mockRejectedValue(new Error('ECONNREFUSED'));
+    mockFindByIds.mockResolvedValue([
+      template(1, reads('daysAgo'), ['target:season']),
+    ]);
+    const result = await run(airingShow, [2, 4, 5].map(season));
+
+    expect(result['Season 2'].context.daysAgo).toBe(14);
+    // Season 4 has no air date on TMDB, and season 5 isn't there at all
+    expect(outcomes['24']).toEqual(['skipped', true]);
+    expect(outcomes['25']).toEqual(['skipped', true]);
+  });
+
+  it('leaves the downloaded flags empty when Plex and TMDB disagree on the TVDB series', async () => {
+    mockGetSeries.mockResolvedValue([
+      { ...series(true), tvdbId: 501 },
+      { ...series(true), id: 8, tvdbId: 502 },
+    ]);
+    mockGetEpisodes.mockImplementation((id: number) =>
+      Promise.resolve([episodeAt(2, 3, '2026-12-27', id === 8)])
+    );
+    const result = await run(
+      { ...airingShow, Guid: [{ id: 'tmdb://701' }, { id: 'tvdb://502' }] },
+      [season(2)]
+    );
+
+    expect(result['Airing Show'].context.nextEpisodeDownloaded).toBe(false);
+    expect(result['Season 2'].context.daysUntilNextEpisode).toBe(7);
+    lacks(result['Season 2'].context, ['nextEpisodeDownloaded']);
+  });
+
   it('a show-only template doesn’t give seasons the dates', async () => {
     mockFindByIds.mockResolvedValue([
       template(1, SEASON_DATES, ['target:main']),

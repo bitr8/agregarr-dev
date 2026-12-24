@@ -443,15 +443,27 @@ overlayTestRouter.post('/', async (req, res) => {
     const releaseTmdbId =
       standsInForShow || ownSeasonFields ? showTmdbId : tmdbId;
     if (releaseTmdbId) {
+      const releaseDateFetch = { failed: false, sonarrFailed: false };
       releaseDateInfo = await fetchReleaseDateInfo(
         releaseTmdbId,
         actualMediaType,
         sonarrCache,
         undefined,
-        undefined,
+        releaseDateFetch,
         !ownSeasonFields && usesSonarrPremiere(requiredContextFields),
         usesSonarrNextEpisode(requiredContextFields)
       );
+      if (releaseDateFetch.failed || releaseDateFetch.sonarrFailed) {
+        logger.warn(
+          'Release date lookup failed during overlay test - proceeding anyway',
+          {
+            label: 'OverlayTest',
+            itemTitle: item.title,
+            ratingKey: item.ratingKey,
+            sonarrFailed: releaseDateFetch.sonarrFailed,
+          }
+        );
+      }
 
       if (releaseDateInfo) {
         // Same shared read-time derivation as the overlay sync path, so the
@@ -489,7 +501,7 @@ overlayTestRouter.post('/', async (req, res) => {
           childScope.tvdbId,
           sonarrCache,
           episodeFetch,
-          nextEpisodeTargets(releaseDateInfo),
+          nextEpisodeTargets(releaseDateInfo, childScope.tvdbId),
           childScope.scope
         );
       }
