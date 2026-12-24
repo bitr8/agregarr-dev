@@ -74,6 +74,18 @@ const data = mappingRelease({
   },
   'anilist:5': { 'tmdb_show:21:s1': { '1-': null } },
   'anilist:7': { 'tmdb_show:12:s0': episodes, 'tvdb_show:14:s0': episodes },
+  'anilist:541': { 'tmdb_show:43004:s3': episodes },
+  'mal:541': {
+    'anilist:541': episodes,
+    'tmdb_show:43004:s3': episodes,
+    'tvdb_show:80009:s3': episodes,
+  },
+  'anilist:159074': { 'tvdb_show:368364:s0': episodes },
+  'mal:56425': {
+    'anilist:159074': episodes,
+    'tmdb_show:233408:s1': episodes,
+    'tvdb_show:438685:s1': episodes,
+  },
   'mal:2724': {
     'anilist:2724': { '1': '1' },
     'anilist:121664': { '2': '1' },
@@ -330,6 +342,57 @@ describe('AniBridge collection matching', () => {
     anilistId,
     title: 'Source title',
     raw: { format: 'TV', idMal },
+  });
+
+  it('uses the paired TVDB ID only when the direct Plex match is absent', async () => {
+    const sync = new AnilistCollectionSync();
+    const rows = [entry(541, 541)];
+    const paired = {
+      ratingKey: 'paired',
+      title: 'Paired',
+      Guid: [{ id: 'tvdb://80009' }],
+    };
+    const direct = {
+      ratingKey: 'direct',
+      title: 'Direct',
+      Guid: [{ id: 'tmdb://43004' }],
+    };
+    const fallback = await sync.mapSourceDataToItems(rows, config, undefined, {
+      '1': [paired],
+    });
+    expect(fallback.items).toMatchObject([
+      { ratingKey: 'paired', tvdbId: 80009 },
+    ]);
+    expect(fallback.missingItems).toEqual([]);
+    const both = await sync.mapSourceDataToItems(rows, config, undefined, {
+      '1': [paired, direct],
+    });
+    expect(both.items).toMatchObject([{ ratingKey: 'direct' }]);
+    const absent = await sync.mapSourceDataToItems(rows, config, undefined, {
+      '1': [],
+    });
+    expect(absent.missingItems).toMatchObject([
+      { tmdbId: 43004, tvdbId: undefined },
+    ]);
+  });
+
+  it('does not borrow a TMDB ID from a conflicting TVDB series', async () => {
+    const result = await new AnilistCollectionSync().mapSourceDataToItems(
+      [entry(159074, 56425)],
+      config,
+      undefined,
+      {
+        '1': [
+          {
+            ratingKey: 'wrong',
+            title: 'Wrong',
+            Guid: [{ id: 'tmdb://233408' }],
+          },
+        ],
+      }
+    );
+    expect(result.items).toEqual([]);
+    expect(result.missingItems).toEqual([]);
   });
 
   it('matches both films by their own IDs when MAL 2724 names both', async () => {
