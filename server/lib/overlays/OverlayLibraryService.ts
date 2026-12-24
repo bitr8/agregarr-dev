@@ -3931,7 +3931,7 @@ class OverlayLibraryService {
           // The season air dates come from the live fetch only
           ownSeasonFields ? undefined : this.preloadedTmdbReleaseDates,
           releaseDateFetch,
-          !ownSeasonFields && usesSonarrPremiere(gatingFields),
+          usesSonarrPremiere(gatingFields),
           usesSonarrNextEpisode(gatingFields)
         );
 

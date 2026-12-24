@@ -564,6 +564,33 @@ describe('each season’s own dates', () => {
     expect(outage['Season 1'].context.daysUntilRelease).toBe(5);
   });
 
+  it('an aired premiere keeps counting in Sonarr’s local time', async () => {
+    // Aired at 1pm today in Sydney; TMDB has New York's day, the 19th
+    vi.stubEnv('TZ', 'Australia/Sydney');
+    mockGetTvShow.mockResolvedValue({
+      ...AIRING_TV,
+      seasons: [
+        { season_number: 1, air_date: '2024-01-10' },
+        { season_number: 2, air_date: '2026-12-19' },
+      ],
+    });
+    mockGetEpisodes.mockResolvedValue([
+      episodeAt(1, 1, '2025-06-01', true),
+      episodeAt(2, 1, '2026-12-20', true),
+    ]);
+    mockFindByIds.mockResolvedValue([
+      template(1, reads('daysAgo'), ['target:season']),
+    ]);
+    const result = await run(airingShow, [1, 2].map(season));
+
+    expect(result['Season 2'].context).toMatchObject({
+      releaseDate: '2026-12-20',
+      daysAgo: 0,
+    });
+    // Sonarr splits season 1 elsewhere, so TMDB's date stands
+    expect(result['Season 1'].context.releaseDate).toBe('2024-01-10');
+  });
+
   it('only the season holding the next episode gets its fields', async () => {
     const result = await run(airingShow, [1, 2, 3].map(season));
     const [s1, s2, s3] = [1, 2, 3].map((n) => result[`Season ${n}`].context);

@@ -282,15 +282,8 @@ function seasonReleaseDateContext(
   const show = deriveReleaseDateContext(info);
   const holdsNextEpisode =
     !!show.nextEpisodeAirDate && info.seasonNumber === seasonNumber;
-  // An upcoming premiere counts in the show's (Sonarr's local) time, so it matches the show poster
-  const upcomingPremiere =
-    holdsNextEpisode && show.daysUntilNextSeason !== undefined
-      ? info.nextSeasonAirDate
-      : undefined;
   const { releaseDate, daysUntilRelease, daysAgo } = deriveReleaseDateContext({
-    releaseDate: upcomingPremiere
-      ? toServerCalendarDate(upcomingPremiere)
-      : info.seasonAirDates?.[seasonNumber] ?? undefined,
+    releaseDate: info.seasonAirDates?.[seasonNumber] ?? undefined,
   });
   return {
     releaseDate,

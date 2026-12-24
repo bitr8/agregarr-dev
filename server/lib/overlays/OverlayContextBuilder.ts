@@ -1292,7 +1292,7 @@ export interface ReleaseDateInfo {
   seasonNumber?: number;
   episodeNumber?: number;
   tvdbId?: number;
-  // TMDB air date by season number; only the live TV fetch sets it.
+  // Premiere day by season number: Sonarr's local day where it has one, else TMDB's (live TV fetch only).
   seasonAirDates?: Record<number, string | null>;
 }
 
@@ -1790,8 +1790,8 @@ async function applySonarrFirstNextEpisode(
 }
 
 /**
- * When Sonarr tracks the show, its latest aired premiere instant replaces TMDB's
- * season air_date (the network's calendar day, a day early east of the US).
+ * When Sonarr tracks the show, its premieres replace TMDB's season air dates
+ * (the network's calendar day, a day early east of the US).
  * Untracked shows keep TMDB; a failed instance flags fetchStatus (fork#35).
  */
 async function applySonarrLastPremiere(
@@ -1834,8 +1834,20 @@ async function applySonarrLastPremiere(
   if (!tracked) return info;
   const episodes = mergeSonarrEpisodes(episodeLists);
   const premiere = seriesPremiereAirDate(episodes);
+  const seasonAirDates = { ...info.seasonAirDates };
+  for (const { seasonNumber, episodeNumber, airDateUtc } of episodes) {
+    if (episodeNumber !== 1 || !airDateUtc) continue;
+    // An aired premiere on another day is another season split; keep TMDB's
+    if (
+      isAirDateUpcoming(airDateUtc) ||
+      isSamePremiere(seasonAirDates[seasonNumber] ?? undefined, airDateUtc)
+    ) {
+      seasonAirDates[seasonNumber] = toServerCalendarDate(airDateUtc);
+    }
+  }
   return {
     ...info,
+    seasonAirDates,
     ...(premiere && isSamePremiere(info.releaseDate, premiere)
       ? { releaseDate: toServerCalendarDate(premiere) }
       : {}),

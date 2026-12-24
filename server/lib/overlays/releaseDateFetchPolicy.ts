@@ -61,7 +61,7 @@ export function shouldSkipOnReleaseDateFetchFailure(
   ].some((field) => requiredFields.has(field));
 }
 
-/** Whether Sonarr's premiere list should source daysAgoNextSeason and a show's releaseDate; undefined fields = could need it. */
+/** Whether Sonarr's premiere list should source daysAgoNextSeason and a show's or season's releaseDate; undefined fields = could need it. */
 export function usesSonarrPremiere(
   requiredFields: ReadonlySet<string> | undefined
 ): boolean {
@@ -133,7 +133,7 @@ export function ownSeasonDateFields(
   return fields.length > 0 ? new Set(fields) : undefined;
 }
 
-/** Whether a season reads nothing but its premiere, which TMDB alone can answer. */
+/** Whether a season reads nothing but its premiere, which TMDB can answer without Sonarr. */
 export function readsOnlySeasonPremiere(fields: ReadonlySet<string>): boolean {
   const premiereFields: readonly string[] = SEASON_PREMIERE_FIELDS;
   return [...fields].every((field) => premiereFields.includes(field));

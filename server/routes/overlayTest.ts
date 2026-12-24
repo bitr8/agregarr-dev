@@ -450,7 +450,7 @@ overlayTestRouter.post('/', async (req, res) => {
         sonarrCache,
         undefined,
         releaseDateFetch,
-        !ownSeasonFields && usesSonarrPremiere(requiredContextFields),
+        usesSonarrPremiere(requiredContextFields),
         usesSonarrNextEpisode(requiredContextFields)
       );
       if (releaseDateFetch.failed || releaseDateFetch.sonarrFailed) {
