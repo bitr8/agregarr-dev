@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import ReactDOM from 'react-dom';
 import type { Config } from 'react-popper-tooltip';
 import { usePopperTooltip } from 'react-popper-tooltip';
@@ -16,13 +16,18 @@ const Tooltip = ({
   tooltipConfig,
   className,
 }: TooltipProps) => {
-  const { getTooltipProps, setTooltipRef, setTriggerRef, visible } =
+  const { getTooltipProps, setTooltipRef, setTriggerRef, update, visible } =
     usePopperTooltip({
       followCursor: true,
       offset: [-28, 6],
       placement: 'auto-end',
       ...tooltipConfig,
     });
+
+  // Popper doesn't notice the text changing while the tooltip is open
+  useEffect(() => {
+    update?.();
+  }, [content, update]);
 
   const tooltipStyle = [
     'z-50 text-sm absolute font-normal bg-stone-800 px-2 py-1 rounded border border-gray-600 shadow text-gray-100',
