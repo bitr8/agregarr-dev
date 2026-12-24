@@ -305,10 +305,14 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
     // The client posts the stored override on every save, so only a changed
     // value counts as typed: unchanged legacy overrides keep their meaning.
     delete req.body.sortTitleOverrideIsFullTitle;
-    const { isSortTitleOverrideEdit } = await import(
+    const { isSortTitleOverrideEdit, isSortTitleResetRequest } = await import(
       '@server/lib/collections/core/CollectionUtilities'
     );
     const sortTitleOverrideChanged = isSortTitleOverrideEdit(
+      req.body.sortTitleOverride,
+      existingConfig.sortTitleOverride
+    );
+    const sortTitleCleared = isSortTitleResetRequest(
       req.body.sortTitleOverride,
       existingConfig.sortTitleOverride
     );
@@ -974,10 +978,11 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         updatedConfig = { ...updatedConfig, sortTitleOverride: '' };
       }
 
-      // Leaving a group's shared base needs one reset pass over its members.
+      // Clearing a Sort Title, or leaving a group's shared base, needs one reset pass.
       if (
-        req.body.groupSortTitleOptIn === false &&
-        configToUpdate.groupSortTitleOptIn === true
+        (sortTitleCleared && configToUpdate.sortTitleOverride) ||
+        (req.body.groupSortTitleOptIn === false &&
+          configToUpdate.groupSortTitleOptIn === true)
       ) {
         updatedConfig = { ...updatedConfig, everLibraryPromoted: true };
       }
