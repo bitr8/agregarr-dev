@@ -8,6 +8,7 @@ import {
   PlayIcon,
   TrashIcon,
 } from '@heroicons/react/24/solid';
+import type { LayerOverride } from '@server/lib/overlays/layerOverrides';
 import {
   normalizeOverlaySyncTargets,
   type OverlayArtworkTarget,
@@ -56,6 +57,7 @@ interface LibraryConfig {
   libraryName: string;
   mediaType: 'movie' | 'show';
   enabledOverlays: EnabledOverlay[];
+  layerOverrides?: LayerOverride[];
   fullSyncTargets?: OverlayArtworkTarget[];
   quickSyncTargets?: OverlayArtworkTarget[];
 }
@@ -76,8 +78,9 @@ interface EnabledOverlay {
 const LibraryPreviewLarge: React.FC<{
   libraryId: string;
   enabledOverlays: EnabledOverlay[];
+  layerOverrides?: LayerOverride[];
   refreshTrigger?: number;
-}> = ({ libraryId, enabledOverlays, refreshTrigger = 0 }) => {
+}> = ({ libraryId, enabledOverlays, layerOverrides, refreshTrigger = 0 }) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const previewUrlRef = useRef<string | null>(null);
@@ -114,6 +117,7 @@ const LibraryPreviewLarge: React.FC<{
             templateIds: enabledIds,
             contextId: `library-${libraryId}`, // Each library gets its own context
             target: 'main',
+            layerOverrides,
           }),
           signal: abortController.signal,
         }
@@ -149,7 +153,7 @@ const LibraryPreviewLarge: React.FC<{
         abortControllerRef.current = null;
       }
     }
-  }, [enabledOverlays, libraryId]);
+  }, [enabledOverlays, layerOverrides, libraryId]);
 
   useEffect(() => {
     fetchPreview();
@@ -593,6 +597,7 @@ const LibraryConfigView: React.FC = () => {
                   <LibraryPreviewLarge
                     libraryId={library.key}
                     enabledOverlays={config.enabledOverlays}
+                    layerOverrides={config.layerOverrides}
                     refreshTrigger={refreshTriggers[library.key] || 0}
                   />
                 ) : (
