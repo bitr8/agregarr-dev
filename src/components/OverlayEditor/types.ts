@@ -763,12 +763,12 @@ export const AVAILABLE_VARIABLES = {
     },
     {
       field: 'nextEpisodeDownloaded',
-      label: 'Next Episode Already Downloaded (TV) - Show Poster',
+      label: 'Next Episode Already Downloaded (TV)',
       example: 'false',
     },
     {
       field: 'nextSeasonDownloaded',
-      label: 'Next Season Premiere Already Downloaded (TV) - Show Poster',
+      label: 'Next Season Premiere Already Downloaded (TV)',
       example: 'false',
     },
     {
@@ -1332,12 +1332,12 @@ export const CONDITION_FIELD_CATEGORIES = {
     },
     {
       field: 'nextEpisodeDownloaded',
-      label: 'Next Episode Already Downloaded (TV) - Show Poster',
+      label: 'Next Episode Already Downloaded (TV)',
       example: 'false',
     },
     {
       field: 'nextSeasonDownloaded',
-      label: 'Next Season Premiere Already Downloaded (TV) - Show Poster',
+      label: 'Next Season Premiere Already Downloaded (TV)',
       example: 'false',
     },
     {

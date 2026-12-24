@@ -353,7 +353,8 @@ const episodeKey = (e: { seasonNumber: number; episodeNumber: number }) =>
  * the undownloaded candidate is picked per instance so a row's date and monitored
  * flag always come from the same instance.
  * The downloaded flags describe the episodes the next-episode / next-season countdowns resolved to
- * and are only set for the whole show. With a scope the event fields cover that season or episode only.
+ * and are only set for the whole show or the season that holds them. With a scope the event fields
+ * cover that season or episode only.
  */
 export function summariseSonarrEpisodeLists(
   allLists: readonly (readonly SonarrEpisodeRow[])[],
@@ -400,10 +401,11 @@ export function summariseSonarrEpisodeLists(
   }
   const downloaded = (t: { seasonNumber: number; episodeNumber: number }) =>
     known.has(episodeKey(t)) ? filed.has(episodeKey(t)) : undefined;
-  if (!scope && targets.nextEpisode) {
+  const isEpisodeCard = scope?.episodeNumber !== undefined;
+  if (!isEpisodeCard && targets.nextEpisode) {
     summary.nextEpisodeDownloaded = downloaded(targets.nextEpisode);
   }
-  if (!scope && targets.nextSeason) {
+  if (!isEpisodeCard && targets.nextSeason) {
     summary.nextSeasonDownloaded = downloaded(targets.nextSeason);
   }
 

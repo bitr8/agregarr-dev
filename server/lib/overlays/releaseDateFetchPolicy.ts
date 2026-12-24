@@ -1,3 +1,7 @@
+import {
+  SEASON_PREMIERE_FIELDS,
+  SEASON_RELEASE_DATE_FIELDS,
+} from './releaseDateContext';
 import { SONARR_EPISODE_SUMMARY_FIELDS } from './sonarrEpisodeSummary';
 
 /**
@@ -57,7 +61,7 @@ export function shouldSkipOnReleaseDateFetchFailure(
   ].some((field) => requiredFields.has(field));
 }
 
-/** Whether Sonarr's premiere list should source daysAgoNextSeason and a show's releaseDate; undefined fields = could need it. */
+/** Whether Sonarr's premiere list should source daysAgoNextSeason and a show's or season's releaseDate; undefined fields = could need it. */
 export function usesSonarrPremiere(
   requiredFields: ReadonlySet<string> | undefined
 ): boolean {
@@ -117,4 +121,20 @@ export function needsSonarrEpisodeList(
   );
   if (used.length === 0) return false;
   return !used.every((f) => DOWNLOADED_FLAGS.includes(f)) || hasUpcomingEpisode;
+}
+
+/** The date fields a real season's templates read from its show's lookups, which they gate; undefined when they read none. */
+export function ownSeasonDateFields(
+  templateFields: ReadonlySet<string>
+): Set<string> | undefined {
+  const fields = [...SEASON_RELEASE_DATE_FIELDS, ...DOWNLOADED_FLAGS].filter(
+    (field) => templateFields.has(field)
+  );
+  return fields.length > 0 ? new Set(fields) : undefined;
+}
+
+/** Whether a season reads nothing but its premiere, which TMDB can answer without Sonarr. */
+export function readsOnlySeasonPremiere(fields: ReadonlySet<string>): boolean {
+  const premiereFields: readonly string[] = SEASON_PREMIERE_FIELDS;
+  return [...fields].every((field) => premiereFields.includes(field));
 }
