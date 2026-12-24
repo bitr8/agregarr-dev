@@ -3,6 +3,7 @@ export interface AnimeProviderIds {
   tmdb?: string;
   imdb?: string;
   specialsOnly?: boolean;
+  plexFallback?: { provider: 'tmdb' | 'tvdb'; id: string };
 }
 
 export type MediaType = 'movie' | 'tv';
@@ -104,8 +105,7 @@ export function parseMappings(data: unknown): Map<string, AnimeMapping> {
     }
   }
 
-  // Each source has over 11,000 provider-bearing rows in v3. Reject a
-  // severely truncated release before it can replace the last good index.
+  // Reject a severely truncated release before it can replace the last good index.
   const minimumRows = 5000;
   if (aniListCount < minimumRows || malCount < minimumRows) {
     throw new Error(

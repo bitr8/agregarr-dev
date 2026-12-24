@@ -182,10 +182,12 @@ export function findMappedAnime(
   ids?: AnimeProviderIds | null
 ) {
   if (!ids) return undefined;
+  const fallback = ids.plexFallback;
   return (
     (ids.tvdb ? index.tvdb.get(ids.tvdb) : undefined) ??
     (ids.tmdb ? index.tmdb.get(ids.tmdb) : undefined) ??
-    (ids.imdb ? index.imdb.get(ids.imdb) : undefined)
+    (ids.imdb ? index.imdb.get(ids.imdb) : undefined) ??
+    (fallback ? index[fallback.provider].get(fallback.id) : undefined)
   );
 }
 

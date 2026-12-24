@@ -53,6 +53,14 @@ describe('MAL collection sync', () => {
     'anilist:212888': series,
     'mal:64340': series,
     'mal:2': series,
+    'mal:18': {
+      'anilist:18': { '1-24': '1-24' },
+      'tvdb_show:70900:s4': { '1-24': '1-24' },
+    },
+    'anilist:18': {
+      'tmdb_show:40424:s3': { '1-24': '1-24' },
+      'tvdb_show:70900:s4': { '1-24': '1-24' },
+    },
     'mal:103': {
       'anidb:854:R': { '1-74': '1-74' },
       'anilist:103': { '1-74': '1-74' },
@@ -140,36 +148,44 @@ describe('MAL collection sync', () => {
     }
   );
 
-  it('writes MAL 103 via its AniList providers without requesting the show', async () => {
-    getRankedAnime.mockResolvedValue({
-      data: [
-        {
-          node: { id: 103, title: 'MAL 103', media_type: 'tv' },
-          ranking: { rank: 1 },
-        },
-      ],
-    });
-    plex.getLibraryContents.mockResolvedValue({
-      items: [
-        { ratingKey: '103', title: 'MAL 103', Guid: [{ id: 'tvdb://72878' }] },
-      ],
-    });
-    const sync = new Sync();
-    vi.spyOn(sync, 'generateCollectionNameWithCustom').mockResolvedValue('MAL');
-    await sync['processConfiguration'](
-      config,
-      client,
-      [],
-      undefined,
-      await prefetchAllLibraryItems(client)
-    );
-    expect(plex.updateCollectionContents).toHaveBeenCalledWith(
-      'collection',
-      [{ ratingKey: '103', title: 'MAL 103' }],
-      'MAL'
-    );
-    expect(autoRequestService.processAutoRequests).not.toHaveBeenCalled();
-  });
+  it.each([
+    [103, 'tvdb://72878'],
+    [18, 'tmdb://40424'],
+  ] as const)(
+    'writes MAL %i via its AniList providers without requesting the show',
+    async (id, guid) => {
+      const title = `MAL ${id}`;
+      const ratingKey = String(id);
+      getRankedAnime.mockResolvedValue({
+        data: [
+          {
+            node: { id, title, media_type: 'tv' },
+            ranking: { rank: 1 },
+          },
+        ],
+      });
+      plex.getLibraryContents.mockResolvedValue({
+        items: [{ ratingKey, title, Guid: [{ id: guid }] }],
+      });
+      const sync = new Sync();
+      vi.spyOn(sync, 'generateCollectionNameWithCustom').mockResolvedValue(
+        'MAL'
+      );
+      await sync['processConfiguration'](
+        config,
+        client,
+        [],
+        undefined,
+        await prefetchAllLibraryItems(client)
+      );
+      expect(plex.updateCollectionContents).toHaveBeenCalledWith(
+        'collection',
+        [{ ratingKey, title }],
+        'MAL'
+      );
+      expect(autoRequestService.processAutoRequests).not.toHaveBeenCalled();
+    }
+  );
 
   it('matches owned specials but never requests their parent series', async () => {
     const sync = new Sync();
