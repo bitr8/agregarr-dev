@@ -430,6 +430,23 @@ describe('getBasePosterForOverlay driven by resolveBasePosterSource (fork#110)',
     ).rejects.toThrow('ETIMEDOUT');
   });
 
+  it('keeps the tried sources on a failed Plex poster lookup', async () => {
+    const result = plexBasePosterManager.getBasePosterForOverlay(
+      plexApiWithQuery(vi.fn().mockRejectedValue(new Error('ETIMEDOUT'))),
+      item({ Guid: [{ id: 'imdb://tt0000001' }] }),
+      'lib-1',
+      'Shows',
+      'show',
+      'tmdb',
+      {}
+    );
+
+    await expect(result).rejects.toThrow(
+      'ETIMEDOUT (Sources tried: TMDB (item has no TMDB id))'
+    );
+    await expect(result).rejects.not.toBeInstanceOf(NoBasePosterError);
+  });
+
   it('still reports no poster when Plex answers with none', async () => {
     const query = vi.fn(async (path: string) => ({
       MediaContainer: { Metadata: path.endsWith('/posters') ? [] : [{}] },
