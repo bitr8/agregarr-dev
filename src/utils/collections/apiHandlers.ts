@@ -339,6 +339,9 @@ export const saveIndividualConfigs = async (
           comingSoonIncludeMidSeason:
             collectionConfig.comingSoonIncludeMidSeason,
         }),
+        ...(collectionConfig.imdbSkipNewsLists !== undefined && {
+          imdbSkipNewsLists: collectionConfig.imdbSkipNewsLists,
+        }),
         ...buildSelectionFieldsPayload(collectionConfig),
         ...(collectionConfig.isMultiSource !== undefined && {
           isMultiSource: collectionConfig.isMultiSource,

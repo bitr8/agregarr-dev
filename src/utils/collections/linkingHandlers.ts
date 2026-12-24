@@ -204,6 +204,7 @@ export const linkCollectionConfig = async (
             comingSoonRadarrRootFolder: masterConfig.comingSoonRadarrRootFolder,
             comingSoonSonarrRootFolder: masterConfig.comingSoonSonarrRootFolder,
             comingSoonIncludeMidSeason: masterConfig.comingSoonIncludeMidSeason,
+            imdbSkipNewsLists: masterConfig.imdbSkipNewsLists ?? false,
             searchMissingMovies: masterConfig.searchMissingMovies,
             searchMissingTV: masterConfig.searchMissingTV,
             autoApproveMovies: masterConfig.autoApproveMovies,

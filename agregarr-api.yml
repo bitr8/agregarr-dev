@@ -802,6 +802,11 @@ components:
           description: 'Also include TV shows whose next episode is mid-season (default false: season premieres only)'
           default: false
           nullable: true
+        imdbSkipNewsLists:
+          type: boolean
+          description: 'IMDb random lists: never pick news-style lists, matched on list title (default false)'
+          default: false
+          nullable: true
         comingSoonRadarrTagIds:
           type: array
           items:
@@ -1576,6 +1581,11 @@ components:
         comingSoonIncludeMidSeason:
           type: boolean
           description: 'Also include TV shows whose next episode is mid-season (default false: season premieres only)'
+          default: false
+          nullable: true
+        imdbSkipNewsLists:
+          type: boolean
+          description: 'IMDb random lists: never pick news-style lists, matched on list title (default false)'
           default: false
           nullable: true
         comingSoonRadarrTagIds:
@@ -2534,6 +2544,10 @@ components:
           type: boolean
           description: 'Also include TV shows whose next episode is mid-season (default false: season premieres only)'
           default: false
+          nullable: true
+        imdbSkipNewsLists:
+          type: boolean
+          description: 'IMDb random lists: never pick news-style lists, matched on list title (default false)'
           nullable: true
         comingSoonRadarrTagIds:
           type: array

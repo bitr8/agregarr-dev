@@ -112,6 +112,7 @@ interface PreviewCollectionModalProps {
     comingSoonRadarrRootFolder?: string;
     comingSoonSonarrRootFolder?: string;
     comingSoonIncludeMidSeason?: boolean;
+    imdbSkipNewsLists?: boolean;
     // Multi-source specific fields
     isMultiSource?: boolean;
     sources?: {
@@ -249,6 +250,7 @@ const PreviewCollectionModal = ({
     comingSoonRadarrRootFolder: previewConfig.comingSoonRadarrRootFolder,
     comingSoonSonarrRootFolder: previewConfig.comingSoonSonarrRootFolder,
     comingSoonIncludeMidSeason: previewConfig.comingSoonIncludeMidSeason,
+    ...(previewConfig.imdbSkipNewsLists && { imdbSkipNewsLists: true }),
     isMultiSource: previewConfig.isMultiSource,
     sources: previewConfig.sources,
     combineMode: previewConfig.combineMode,
@@ -342,6 +344,7 @@ const PreviewCollectionModal = ({
           comingSoonRadarrRootFolder: previewConfig.comingSoonRadarrRootFolder,
           comingSoonSonarrRootFolder: previewConfig.comingSoonSonarrRootFolder,
           comingSoonIncludeMidSeason: previewConfig.comingSoonIncludeMidSeason,
+          imdbSkipNewsLists: previewConfig.imdbSkipNewsLists,
           forceRefresh: forceRefresh,
           // Multi-source specific fields
           isMultiSource: previewConfig.isMultiSource,

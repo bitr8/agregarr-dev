@@ -27,6 +27,9 @@ export function normalizeListUrl(url: string): string {
   return canonical ? canonical[0] : bare;
 }
 
+export const NEWS_LIST_TITLE =
+  /^(?:what['’]s|everything) new on\b|\bcoming to (?:(?:netflix|(?:amazon )?prime video|hulu|hbo(?: max)?|max|peacock|paramount|apple tv)\b|disney(?:\+| plus))|\b(?:tv|streaming)(?: premiere)? calendar\b|\b(?:tv|streaming) guide$|^new (?:and|&) upcoming\b|\bfestival\b.*\bguide\b|\bcoming to streaming\b|\banime lineup\b|^tv tracker\b/i;
+
 /**
  * RandomListManager - Manages random list configuration files with built-in defaults
  *
@@ -60,6 +63,8 @@ export class RandomListManager {
   private static readonly MAX_IMDB_CHECKS = 25;
   private static readonly MIN_IMDB_LIST_ITEMS = 10;
   private static readonly NEGATIVE_CACHE_TTL = 4 * 60 * 60 * 1000; // 4 hours for failed discovery
+
+  private static imdbListNames = new Map<string, string>();
 
   // URLs already claimed by another config in the current sync run
   private static syncRunSelectedUrls = new Set<string>();
@@ -325,6 +330,37 @@ https://letterboxd.com/dave/list/imdb-top-250/
     return kept;
   }
 
+  private static dropNewsLists(
+    urls: string[],
+    targetMediaType?: 'movie' | 'tv'
+  ): string[] {
+    if (!urls.some((url) => this.imdbListNames.has(url))) {
+      logger.warn(
+        'IMDb list titles are unknown, so news-style lists cannot be skipped',
+        { label: 'RandomListManager' }
+      );
+      return urls;
+    }
+
+    const kept = urls.filter(
+      (url) => !NEWS_LIST_TITLE.test(this.imdbListNames.get(url) ?? '')
+    );
+    if (kept.length > 0) return kept;
+
+    // TV has no built-in lists
+    const builtIn =
+      targetMediaType === 'movie'
+        ? this.applyExclusions('imdb', this.FALLBACK_LISTS.imdb)
+        : [];
+    logger.warn(
+      builtIn.length > 0
+        ? 'Every discovered IMDb list is news-style, using the built-in lists'
+        : 'Every discovered IMDb list is news-style, so there is none to pick',
+      { label: 'RandomListManager', targetMediaType }
+    );
+    return builtIn;
+  }
+
   /**
    * Get a random URL with title for a given source type with optional media type validation
    */
@@ -333,14 +369,16 @@ https://letterboxd.com/dave/list/imdb-top-250/
     maxItems: number,
     targetMediaType?: 'movie' | 'tv',
     libraryCache?: LibraryItemsCache,
-    configId?: string
+    configId?: string,
+    skipNewsLists?: boolean
   ): Promise<{ url: string; title: string } | null> {
     const result = await this.getRandomUrl(
       sourceType,
       maxItems,
       targetMediaType,
       libraryCache,
-      configId
+      configId,
+      skipNewsLists
     );
     if (!result) {
       return null;
@@ -599,7 +637,8 @@ https://letterboxd.com/dave/list/imdb-top-250/
     maxItems: number,
     targetMediaType?: 'movie' | 'tv',
     libraryCache?: LibraryItemsCache,
-    configId?: string
+    configId?: string,
+    skipNewsLists?: boolean
   ): Promise<string | null> {
     let urls = await this.getRandomUrls(sourceType, targetMediaType);
     const userConfig = this.readConfig(sourceType);
@@ -607,6 +646,14 @@ https://letterboxd.com/dave/list/imdb-top-250/
       userConfig.enabled &&
       this.applyExclusions(sourceType, userConfig.urls, userConfig.excludes)
         .length > 0;
+    if (
+      skipNewsLists &&
+      sourceType === 'imdb' &&
+      !hasUserUrls &&
+      urls.length > 0
+    ) {
+      urls = this.dropNewsLists(urls, targetMediaType);
+    }
     const usesLibraryPool =
       sourceType === 'tmdb' &&
       !!libraryCache &&
@@ -1476,6 +1523,7 @@ https://letterboxd.com/dave/list/imdb-top-250/
                     node?.name?.originalText ?? node?.listName ?? '';
                   const name = typeof rawName === 'string' ? rawName : '';
                   const url = `https://www.imdb.com/list/${listId}/`;
+                  if (name) this.imdbListNames.set(url, name);
 
                   if (targetMediaType === 'tv') {
                     if (name.length === 0) continue;

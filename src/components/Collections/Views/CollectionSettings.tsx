@@ -644,6 +644,7 @@ const CollectionSettings = ({
           comingSoonRadarrRootFolder: config.comingSoonRadarrRootFolder,
           comingSoonSonarrRootFolder: config.comingSoonSonarrRootFolder,
           comingSoonIncludeMidSeason: config.comingSoonIncludeMidSeason,
+          imdbSkipNewsLists: config.imdbSkipNewsLists,
           sortOrder: config.sortOrder,
           timeRestriction: config.timeRestriction,
           customPoster: config.customPoster,

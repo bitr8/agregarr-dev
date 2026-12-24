@@ -3166,6 +3166,8 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
     if (config.networksCountry) parts.push(config.networksCountry);
     if (config.subtype === 'advanced_custom_tmdb' && config.tmdbAdvancedFilters)
       parts.push(JSON.stringify(config.tmdbAdvancedFilters));
+    if (config.subtype === 'random' && config.imdbSkipNewsLists)
+      parts.push('skip-news');
 
     return parts.join(':');
   }

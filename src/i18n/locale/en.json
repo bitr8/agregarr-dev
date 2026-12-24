@@ -550,6 +550,8 @@
   "components.Collections.Forms.shufflePositionLabel": "Shuffle position on Home/Recommended screens",
   "components.Collections.Forms.skipEstimatedDates": "Skip items with an estimated release date",
   "components.Collections.Forms.skipEstimatedDatesHelp": "Leave out movies that only have a cinema date so far. Their date is a guess of cinema plus 90 days until TMDB lists a digital or physical release.",
+  "components.Collections.Forms.skipNewsLists": "Skip news-style lists",
+  "components.Collections.Forms.skipNewsListsHelp": "Never pick IMDb lists titled like news, such as What's New on Netflix, TV calendars or festival guides. Your own lists in imdb.txt (enabled=true) are not filtered.",
   "components.Collections.Forms.smartCollectionHelp": "When enabled, creates a smart collection for the user viewing the collection.",
   "components.Collections.Forms.smartCollectionSort": "Smart Collection Sort Order",
   "components.Collections.Forms.smartCollectionSortNote": "Choose how items in the smart collection should be sorted. Due to Plex limitations, the original list order cannot be preserved when using smart collections.",

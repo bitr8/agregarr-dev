@@ -202,6 +202,21 @@ describe('comingSoonIncludeMidSeason round trip', () => {
   });
 });
 
+describe('imdbSkipNewsLists round trip', () => {
+  it('survives export and import', () => {
+    const exported = buildExportPayload(
+      makeConfig({
+        type: 'imdb',
+        subtype: 'random',
+        imdbSkipNewsLists: true,
+      })
+    );
+    expect(exported.imdbSkipNewsLists).toBe(true);
+    const imported = buildConfigFromImport(exported, '10050', '2', 'TV Shows');
+    expect(imported.imdbSkipNewsLists).toBe(true);
+  });
+});
+
 describe('buildConfigFromImport', () => {
   it('mints the provided ID, never adopts embedded', () => {
     const config = buildConfigFromImport(

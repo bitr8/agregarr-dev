@@ -168,7 +168,8 @@ export class ImdbCollectionSync extends BaseCollectionSync<'imdb'> {
           9999,
           mediaType,
           libraryCache,
-          config.id
+          config.id,
+          config.imdbSkipNewsLists
         );
         if (!randomResult) {
           throw this.createSyncError(

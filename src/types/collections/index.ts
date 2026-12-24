@@ -445,6 +445,7 @@ export interface CollectionFormConfig {
   readonly comingSoonRadarrRootFolder?: string; // Radarr root folder path to filter by
   readonly comingSoonSonarrRootFolder?: string; // Sonarr root folder path to filter by
   readonly comingSoonIncludeMidSeason?: boolean; // TV monitored: also include shows whose next episode is mid-season
+  readonly imdbSkipNewsLists?: boolean;
   // Generic ordering options (applicable to all collection types)
   readonly sortOrder?: CollectionSortOrder; // Sort order for collection items (default: 'default')
   // Plex Library label subtype: build a collection from items carrying this Plex label
@@ -674,6 +675,7 @@ export interface CollectionConfigCreateRequest {
   readonly comingSoonRadarrRootFolder?: string;
   readonly comingSoonSonarrRootFolder?: string;
   readonly comingSoonIncludeMidSeason?: boolean;
+  readonly imdbSkipNewsLists?: boolean;
   readonly sortOrder?: CollectionSortOrder;
   // Plex Library label subtype: build a collection from items carrying this Plex label
   readonly plexLabel?: string;
@@ -840,6 +842,7 @@ export const toCollectionCreateRequest = (
     comingSoonRadarrRootFolder: config.comingSoonRadarrRootFolder,
     comingSoonSonarrRootFolder: config.comingSoonSonarrRootFolder,
     comingSoonIncludeMidSeason: config.comingSoonIncludeMidSeason,
+    imdbSkipNewsLists: config.imdbSkipNewsLists,
     sortOrder: config.sortOrder,
     personMinimumItems: config.personMinimumItems,
     franchiseMinimumItems: config.franchiseMinimumItems,

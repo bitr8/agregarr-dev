@@ -361,7 +361,8 @@ export async function processMultiSourcePreview(
   libraryCache: LibraryItemsCache,
   cycleIndex: number,
   forceRefresh = false,
-  excludeLabels?: string[]
+  excludeLabels?: string[],
+  imdbSkipNewsLists?: boolean
 ): Promise<void> {
   const { collectionSyncService } = await import(
     '@server/lib/collections/services/CollectionSyncService'
@@ -430,6 +431,10 @@ export async function processMultiSourcePreview(
         isLibraryPromoted: false,
         everLibraryPromoted: false,
       };
+
+      if (source.type === 'imdb') {
+        sourceConfigRecord.imdbSkipNewsLists = imdbSkipNewsLists;
+      }
 
       // Add type-specific fields
       if (source.customUrl) {
@@ -997,6 +1002,7 @@ export async function processPreviewAsync(
     comingSoonRadarrRootFolder?: string;
     comingSoonSonarrRootFolder?: string;
     comingSoonIncludeMidSeason?: boolean;
+    imdbSkipNewsLists?: boolean;
     forceRefresh?: boolean; // If true, bypass cache and fetch fresh data
     // Multi-source specific fields
     isMultiSource?: boolean;
@@ -1049,6 +1055,7 @@ export async function processPreviewAsync(
       comingSoonRadarrRootFolder,
       comingSoonSonarrRootFolder,
       comingSoonIncludeMidSeason,
+      imdbSkipNewsLists,
       forceRefresh,
       isMultiSource,
       sources,
@@ -1201,6 +1208,10 @@ export async function processPreviewAsync(
         comingSoonIncludeMidSeason;
     }
 
+    if (type === 'imdb') {
+      previewConfigRecord.imdbSkipNewsLists = imdbSkipNewsLists;
+    }
+
     const previewConfig = previewConfigRecord as unknown as CollectionConfig;
 
     logger.debug('Preview config built', {
@@ -1237,7 +1248,8 @@ export async function processPreviewAsync(
         libraryCache,
         cycleIndex || 0,
         forceRefresh || false,
-        excludeLabels
+        excludeLabels,
+        imdbSkipNewsLists
       );
     }
 
