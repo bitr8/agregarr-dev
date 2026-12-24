@@ -88,6 +88,13 @@ vi.mock('@server/api/servarr/sonarr', () => ({
   },
 }));
 
+const mockGetImdbRatings = vi.fn();
+vi.mock('@server/api/imdbRatings', () => ({
+  default: class {
+    getRatings = mockGetImdbRatings;
+  },
+}));
+
 // Stops the render at the hash step, which receives the finished context
 const mockHash = vi.fn();
 vi.mock('@server/utils/metadataHashing', async (importOriginal) => ({
@@ -373,6 +380,26 @@ describe('season and episode posters inherit the show’s Sonarr status', () => 
     // An episode whose templates don't read the fields still renders
     expect(result.Pilot).toBeDefined();
     expect(result.Pilot.context.seasonsAvailable).toBe(2);
+  });
+
+  it('keeps it when the show’s IMDb lookup fails', async () => {
+    mockGetSeries.mockResolvedValue([series(true)]);
+    mockGetImdbRatings.mockRejectedValue(new Error('ETIMEDOUT'));
+    mockFindByIds.mockResolvedValue([
+      template(1, MONITORED, ['target:season', 'target:episode']),
+      template(2, { sections: [{ rules: [rule('imdbRating', 'gte', 1)] }] }, [
+        'target:main',
+      ]),
+    ]);
+    const show = {
+      ...realShow,
+      Guid: [...realShow.Guid, { id: 'imdb://tt0000700' }],
+    };
+    const result = await run(show, [season1, episode]);
+
+    expect(result['Upcoming Show']).toBeUndefined();
+    expect(result['Season 1'].context.isMonitored).toBe(true);
+    expect(result.Pilot.context.isMonitored).toBe(true);
   });
 
   it('skips the children that read it when Plex lost their show', async () => {

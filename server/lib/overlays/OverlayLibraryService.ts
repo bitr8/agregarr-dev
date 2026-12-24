@@ -3325,12 +3325,10 @@ class OverlayLibraryService {
             requiredContextFields,
             seasonFallbackFor(config)
           );
-          if (!fallbackResult.criticalApiFailed) {
-            fallbackContexts.set(fallbackRatingKey, {
-              ...fallbackResult.context,
-              ...sonarrContext,
-            });
-          }
+          fallbackContexts.set(fallbackRatingKey, {
+            ...(fallbackResult.criticalApiFailed ? {} : fallbackResult.context),
+            ...sonarrContext,
+          });
         }
 
         // Load episode-derived quality data (resolution/HDR/DV) for show
