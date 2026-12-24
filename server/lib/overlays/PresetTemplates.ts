@@ -6,6 +6,7 @@ import type {
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
 import logger from '@server/logger';
 import { getDefaultMappings } from './DefaultMappingsService';
+import { dropMissingLayers } from './layerOverrides';
 
 /**
  * Preset overlay templates that ship with Agregarr
@@ -4087,13 +4088,8 @@ class PresetTemplateServiceClass {
         const configs = await configRepository.find();
 
         for (const config of configs) {
-          const originalLength = config.enabledOverlays.length;
-          config.enabledOverlays = config.enabledOverlays.filter(
-            (overlay) => overlay.templateId !== dbTemplate.id
-          );
-
           // Only save if we actually removed something
-          if (config.enabledOverlays.length !== originalLength) {
+          if (dropMissingLayers(config, (id) => id !== dbTemplate.id) > 0) {
             await configRepository.save(config);
             logger.debug(
               `Removed deleted preset "${dbTemplate.name}" from library config "${config.libraryName}"`,

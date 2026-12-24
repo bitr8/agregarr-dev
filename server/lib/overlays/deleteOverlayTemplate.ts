@@ -2,6 +2,7 @@ import { getRepository } from '@server/datasource';
 import { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
 import type { EntityManager } from 'typeorm';
+import { dropMissingLayers } from './layerOverrides';
 
 export type DeleteOverlayTemplateResult =
   | { status: 'deleted'; name: string; cleanedLibraryConfigs: number }
@@ -35,12 +36,7 @@ export async function deleteOverlayTemplate(
 
   let cleanedLibraryConfigs = 0;
   for (const config of allLibraryConfigs) {
-    const originalLength = config.enabledOverlays.length;
-    config.enabledOverlays = config.enabledOverlays.filter(
-      (overlay) => overlay.templateId !== templateId
-    );
-
-    if (config.enabledOverlays.length < originalLength) {
+    if (dropMissingLayers(config, (id) => id !== templateId) > 0) {
       await libraryConfigRepository.save(config);
       cleanedLibraryConfigs++;
     }
