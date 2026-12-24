@@ -16095,6 +16095,11 @@ paths:
                     type: integer
                   description: Array of template IDs to render in order
                   example: [1, 2, 3]
+                layerOverrides:
+                  type: array
+                  description: A library's overrides, applied to the templates' own targets
+                  items:
+                    $ref: '#/components/schemas/OverlayLayerOverride'
       responses:
         '200':
           description: Combined preview image generated successfully
