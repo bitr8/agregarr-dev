@@ -615,6 +615,28 @@ describe('Seerr fields on the full library path', () => {
     expect(renderedContext()).toBeDefined();
   });
 
+  it('keeps the poster while a request has no TMDB ID, and reads the list again next run', async () => {
+    useMovieLibrary([mainStatus]);
+    mockGetRequests.mockResolvedValueOnce(
+      listOf(
+        requests((r) => ({
+          ...r,
+          media: { ...(r.media as object), tmdbId: undefined },
+        }))
+      )
+    );
+
+    await overlayLibraryService
+      .applyOverlaysToLibrary('lib')
+      .catch(() => undefined);
+    expect(mockHash).not.toHaveBeenCalled();
+
+    await overlayLibraryService
+      .applyOverlaysToLibrary('lib')
+      .catch(() => undefined);
+    expect(renderedContext()).toMatchObject({ seerrRequestStatus: 'approved' });
+  });
+
   it('skips the poster, rendering nothing, when Seerr cannot be reached', async () => {
     useMovieLibrary([mainStatus]);
     mockGetRequests.mockRejectedValue(new Error('connect ECONNREFUSED'));

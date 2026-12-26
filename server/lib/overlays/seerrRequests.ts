@@ -174,6 +174,9 @@ export async function fetchAllSeerrRequests(
   }
 }
 
+const withoutTmdbId = (requests: readonly OverseerrMediaRequest[]) =>
+  requests.filter((request) => typeof request.media?.tmdbId !== 'number');
+
 interface CacheEntry {
   key: string;
   expiresAt: number;
@@ -212,7 +215,9 @@ export function getSeerrRequests(
   };
   entry.promise = fetchAllSeerrRequests(new OverseerrAPI(settings)).then(
     (result) => {
-      if (result.status !== 'ok' && cache === entry) cache = undefined;
+      const usable =
+        result.status === 'ok' && withoutTmdbId(result.requests).length === 0;
+      if (!usable && cache === entry) cache = undefined;
       return result;
     }
   );
@@ -234,6 +239,24 @@ export function indexSeerrRequests(
     else index.set(key, [request]);
   }
   return index;
+}
+
+/** The index overlays read. A request without a TMDB ID can't be tied to a title, so the whole list counts as unreachable. */
+export function overlaySeerrIndex(listed: SeerrListResult): SeerrJobResult {
+  if (listed.status !== 'ok') return listed;
+  const unmatched = withoutTmdbId(listed.requests);
+  if (unmatched.length === 0) {
+    return { status: 'ok', index: indexSeerrRequests(listed.requests) };
+  }
+  logger.error('Seerr sent requests without a TMDB ID', {
+    label: 'SeerrRequests',
+    count: unmatched.length,
+    requestIds: unmatched.slice(0, 10).map((request) => request.id),
+  });
+  return {
+    status: 'unreachable',
+    hint: 'some requests came back without a TMDB ID',
+  };
 }
 
 export function seerrIndexKey(

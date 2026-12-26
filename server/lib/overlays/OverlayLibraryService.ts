@@ -123,7 +123,7 @@ import { restoreSeasonBasePoster } from './seasonPosterRestore';
 import { calculateSeasonImdbRatings } from './seasonRatingPolicy';
 import {
   getSeerrRequests,
-  indexSeerrRequests,
+  overlaySeerrIndex,
   readsSeerrFields,
   seerrFieldsForItem,
   SEERR_OUTAGE_SKIP_MESSAGE,
@@ -810,12 +810,8 @@ class OverlayLibraryService {
     let result: Promise<SeerrJobResult> | undefined;
     let warned = false;
     const libraries = new Set<string>();
-    const load = async (): Promise<SeerrJobResult> => {
-      const listed = await getSeerrRequests();
-      return listed.status === 'ok'
-        ? { status: 'ok', index: indexSeerrRequests(listed.requests) }
-        : listed;
-    };
+    const load = async (): Promise<SeerrJobResult> =>
+      overlaySeerrIndex(await getSeerrRequests());
     return async (libraryId) => {
       const newLibrary = !libraries.has(libraryId);
       libraries.add(libraryId);

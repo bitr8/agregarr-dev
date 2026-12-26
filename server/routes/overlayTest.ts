@@ -49,7 +49,7 @@ import {
 } from '@server/lib/overlays/releaseDateFetchPolicy';
 import {
   getSeerrRequests,
-  indexSeerrRequests,
+  overlaySeerrIndex,
   readsSeerrFields,
   seerrFieldsForItem,
   type SeerrRequestIndex,
@@ -360,9 +360,9 @@ overlayTestRouter.post('/', async (req, res) => {
 
     let seerrIndex: SeerrRequestIndex | undefined;
     if (readsSeerrFields(requiredContextFields)) {
-      const listed = await getSeerrRequests();
+      const listed = overlaySeerrIndex(await getSeerrRequests());
       if (listed.status === 'ok') {
-        seerrIndex = indexSeerrRequests(listed.requests);
+        seerrIndex = listed.index;
       } else if (listed.status === 'unreachable') {
         logger.warn(
           'Seerr unreachable during overlay test - proceeding anyway',
