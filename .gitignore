@@ -46,6 +46,9 @@ config/youtube-cookies.txt
 # random lists
 config/random-lists/*.txt
 
+# auto franchise lists for the overrides screen
+config/auto-franchise/**
+
 # custom icons/images
 config/icons/*.*
 

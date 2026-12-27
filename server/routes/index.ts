@@ -228,6 +228,41 @@ router.use('/anilist', isAuthenticated(), anilistRoutes);
 router.use('/myanimelist', isAuthenticated(), myanimelistRoutes);
 router.use('/uploads', isAuthenticated(), uploadsRoutes);
 
+// The TMDB movie for an IMDb title id, so lists can take IMDb ids and links
+router.get<{ imdbId: string }>(
+  '/movie/imdb/:imdbId',
+  isAuthenticated(),
+  async (req, res, next) => {
+    const tmdb = new TheMovieDb({ originalLanguage: await getTmdbLanguage() });
+
+    try {
+      const found = await tmdb.getByExternalId({
+        externalId: req.params.imdbId,
+        type: 'imdb',
+      });
+      const movie = found.movie_results[0];
+      if (!movie) {
+        return next({
+          status: 404,
+          message: 'No TMDB movie for that IMDb id.',
+        });
+      }
+
+      return res.status(200).json({ id: movie.id, title: movie.title });
+    } catch (e) {
+      logger.debug('Something went wrong finding a movie by IMDb id', {
+        label: 'API',
+        errorMessage: e.message,
+        imdbId: req.params.imdbId,
+      });
+      return next({
+        status: 500,
+        message: 'Unable to look up the IMDb id.',
+      });
+    }
+  }
+);
+
 router.get<{ id: string }>('/movie/:id', async (req, res, next) => {
   const tmdb = new TheMovieDb({ originalLanguage: await getTmdbLanguage() });
 

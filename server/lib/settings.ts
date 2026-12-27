@@ -258,6 +258,10 @@ export interface CollectionConfig {
   readonly personMinimumItems?: number;
   readonly franchiseMinimumItems?: number; // tmdb auto_franchise: minimum owned movies (default 2)
   readonly franchiseCountReleasedOnly?: boolean; // tmdb auto_franchise: only released TMDB parts count towards franchise size
+  readonly franchiseOverrides?: Record<
+    string,
+    { include?: number[]; exclude?: number[] }
+  >; // tmdb auto_franchise: movies added to or excluded from each franchise, keyed by TMDB collection id
   // Plex Library separator settings for auto person collections
   readonly useSeparator?: boolean; // Create a separator collection for actors/directors multi-collections
   readonly separatorTitle?: string; // Custom title for the separator collection

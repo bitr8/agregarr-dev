@@ -15,6 +15,13 @@ import {
 import { libraryCacheService } from '@server/lib/collections/services/LibraryCacheService';
 import { PreExistingCollectionConfigService } from '@server/lib/collections/services/PreExistingCollectionConfigService';
 import { OriginalsCollectionSync } from '@server/lib/collections/sources/originals';
+import { normalizeFranchiseOverrides } from '@server/lib/collections/utils/franchiseOverrides';
+import {
+  deleteFranchiseSnapshot,
+  mergeFranchiseSnapshots,
+  readFranchiseSnapshot,
+  type FranchiseSnapshot,
+} from '@server/lib/collections/utils/franchiseSnapshot';
 import { templateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
 import collectionsSync from '@server/lib/collectionsSync';
@@ -338,6 +345,13 @@ collectionsRoutes.put('/:id/settings', isAuthenticated(), async (req, res) => {
         });
       }
       req.body.franchiseMinimumItems = franchiseMinimum;
+    }
+
+    // The form sends null once every override is cleared, which removes the field
+    if (req.body && 'franchiseOverrides' in req.body) {
+      req.body.franchiseOverrides = normalizeFranchiseOverrides(
+        req.body.franchiseOverrides
+      );
     }
 
     // Debug logging for person settings payload (directors/actors)
@@ -1540,6 +1554,7 @@ collectionsRoutes.delete('/:id', isAuthenticated(), async (req, res) => {
     deletedConfigIds.forEach((cid) =>
       rotationGroupService.onCollectionDeleted(cid)
     );
+    deletedConfigIds.forEach(deleteFranchiseSnapshot);
 
     // Deleting a promoted collection leaves a hole in the rank sequence the
     // same way demoting one does - ordering still holds, but the sequence
@@ -1823,6 +1838,12 @@ collectionsRoutes.post('/create', isAuthenticated(), async (req, res) => {
     const { IdGenerator } = await import('@server/utils/idGenerator');
 
     // Cache warming removed - caused double requests and rate limiting issues
+
+    if (req.body && 'franchiseOverrides' in req.body) {
+      req.body.franchiseOverrides = normalizeFranchiseOverrides(
+        req.body.franchiseOverrides
+      );
+    }
 
     // Extract libraryIds from request - support both single libraryId and multiple libraryIds
     const libraryIds = req.body.libraryIds
@@ -2681,6 +2702,23 @@ collectionsRoutes.post(
     }
   }
 );
+
+// GET /api/v1/collections/:id/franchises - The franchises and TMDB members the last sync found, for the overrides list
+collectionsRoutes.get('/:id/franchises', isAuthenticated(), (req, res) => {
+  const configs = getSettings().plex.collectionConfigs || [];
+  const config = configs.find((c) => c.id === req.params.id);
+  if (!config) {
+    return res.status(404).json({ error: 'Collection not found' });
+  }
+  const group =
+    config.isLinked && config.linkId
+      ? configs.filter((c) => c.isLinked && c.linkId === config.linkId)
+      : [config];
+  const snapshots = group
+    .map((c) => readFranchiseSnapshot(c.id))
+    .filter((snapshot): snapshot is FranchiseSnapshot => !!snapshot);
+  return res.status(200).json(mergeFranchiseSnapshots(snapshots));
+});
 
 // GET /api/v1/collections/preexisting - Get pre-existing Plex collections (non-Overseerr)
 collectionsRoutes.get('/preexisting', isAuthenticated(), async (_req, res) => {

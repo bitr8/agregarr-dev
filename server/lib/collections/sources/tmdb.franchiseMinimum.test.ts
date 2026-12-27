@@ -35,6 +35,10 @@ vi.mock('@server/lib/collections/utils/TemplateEngine', () => ({
     ),
   },
 }));
+vi.mock('@server/lib/collections/utils/franchiseSnapshot', () => ({
+  buildFranchiseSnapshot: vi.fn(),
+  writeFranchiseSnapshot: vi.fn(),
+}));
 vi.mock('@server/logger', () => ({
   default: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

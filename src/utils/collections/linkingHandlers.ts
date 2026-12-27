@@ -235,6 +235,7 @@ export const linkCollectionConfig = async (
             useTmdbFranchisePoster: masterConfig.useTmdbFranchisePoster,
             franchiseMinimumItems: masterConfig.franchiseMinimumItems,
             franchiseCountReleasedOnly: masterConfig.franchiseCountReleasedOnly,
+            franchiseOverrides: masterConfig.franchiseOverrides,
             hideIndividualItems: masterConfig.hideIndividualItems,
             applyOverlaysDuringSync: masterConfig.applyOverlaysDuringSync,
             showUnwatchedOnly: masterConfig.showUnwatchedOnly,

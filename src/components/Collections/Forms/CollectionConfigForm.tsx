@@ -2124,6 +2124,8 @@ const CollectionFormConfigForm = ({
           franchiseCountReleasedOnly:
             (config as CollectionFormConfig).franchiseCountReleasedOnly ??
             false,
+          franchiseOverrides:
+            (config as CollectionFormConfig).franchiseOverrides ?? undefined,
           useSeparator: (config as CollectionFormConfig).useSeparator ?? false,
           separatorTitle:
             (config as CollectionFormConfig).separatorTitle ||
@@ -2800,6 +2802,11 @@ const CollectionFormConfigForm = ({
             franchiseCountReleasedOnly:
               values.type === 'tmdb' && values.subtype === 'auto_franchise'
                 ? values.franchiseCountReleasedOnly ?? false
+                : undefined,
+            // null clears the saved overrides once every change is undone
+            franchiseOverrides:
+              values.type === 'tmdb' && values.subtype === 'auto_franchise'
+                ? values.franchiseOverrides ?? null
                 : undefined,
             filterSettings:
               values.enableGrabMissingItems && values.filterSettings

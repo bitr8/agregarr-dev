@@ -445,6 +445,10 @@ export const saveIndividualConfigs = async (
           franchiseCountReleasedOnly:
             collectionConfig.franchiseCountReleasedOnly,
         }),
+        // null is kept: it clears the saved overrides
+        ...(collectionConfig.franchiseOverrides !== undefined && {
+          franchiseOverrides: collectionConfig.franchiseOverrides,
+        }),
         ...(collectionConfig.hideIndividualItems !== undefined && {
           hideIndividualItems: collectionConfig.hideIndividualItems,
         }),

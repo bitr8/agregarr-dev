@@ -41,6 +41,10 @@ vi.mock('@server/lib/collections/sources/overseerr', () => ({
 vi.mock('@server/lib/placeholders/services/PlaceholderCleanup', () => ({
   handlePlaceholderCleanup: vi.fn(async () => undefined),
 }));
+vi.mock('@server/lib/collections/utils/franchiseSnapshot', () => ({
+  buildFranchiseSnapshot: vi.fn(),
+  writeFranchiseSnapshot: vi.fn(),
+}));
 vi.mock('@server/logger', () => ({
   default: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

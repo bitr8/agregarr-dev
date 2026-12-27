@@ -78,6 +78,7 @@ const portableFields = [
   'personMinimumItems',
   'franchiseMinimumItems',
   'franchiseCountReleasedOnly',
+  'franchiseOverrides',
   'useSeparator',
   'separatorTitle',
   'hideIndividualItems',
