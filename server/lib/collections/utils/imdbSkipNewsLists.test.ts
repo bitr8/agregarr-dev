@@ -23,7 +23,7 @@ vi.mock('@server/logger', () => ({
   },
 }));
 
-// Titles from IMDb's editors' lists page; the last is from a user report
+// Titles from IMDb's editors' lists page and user reports
 const NEWS = [
   "What's New on Prime Video in January 2027",
   "What's New on Netflix in December 2026",
@@ -44,6 +44,10 @@ const NEWS = [
   'September 2026 TV and Streaming Guide',
   'Cannes Film Festival 2026 Film Guide',
   'New Horror Coming to Streaming in July 2026',
+  '  The Most Anticipated Movies of 2026',
+  'The Most Anticipated Movies and Series for May 2026',
+  'Most Anticipated Indian Movies: July-December 2026',
+  'Weekly Watchlist: The Most Watchlisted Movies and Shows on IMDb (Week of 6/1/2026)',
 ];
 const EVERGREEN = [
   'Marvel Cinematic Universe films ranked by IMDb rating',
@@ -60,6 +64,9 @@ const EVERGREEN = [
   'Marvel Cinematic Universe TV Shows, Ranked',
   "IMDb's Top 50 anime series ranked by fans",
   'Best Films About Coming to Disney World',
+  'Top 10 Most Popular Indian Movies of 2025',
+  "IMDb's Asian Pacific American Heritage Month Watchlist",
+  'The Big List of Summer Movies 2026',
 ];
 
 const manager = RandomListManager as unknown as {
@@ -200,7 +207,7 @@ describe('skipping news-style lists', () => {
   );
 
   it('leaves the shared pool alone for the next collection', async () => {
-    const get = serve(listsPage(NEWS.concat(EVERGREEN[0])));
+    const get = serve(listsPage(POOL));
     userConfig(false);
 
     await offered(true);
@@ -209,7 +216,7 @@ describe('skipping news-style lists', () => {
     expect(await offered(false)).toEqual(expect.arrayContaining(newsUrls));
     expect(get).toHaveBeenCalledTimes(requests);
     expect(manager.discoveryCache.get('imdb-movie')?.urls).toHaveLength(
-      NEWS.length + 1
+      POOL.length
     );
   });
 
