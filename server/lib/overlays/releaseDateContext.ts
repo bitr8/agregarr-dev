@@ -6,7 +6,7 @@ import {
   isDateInFuture,
   toServerCalendarDate,
 } from '@server/utils/dateHelpers';
-import { omit } from 'lodash';
+import { omit, pick } from 'lodash';
 import type { ReleaseDateInfo } from './OverlayContextBuilder';
 import type { OverlayRenderContext } from './OverlayTemplateRenderer';
 
@@ -254,12 +254,58 @@ export function deriveReleaseDateContext(
   };
 }
 
-/** A whole-show placeholder's Specials season takes its show's dates but keeps its own season number. */
-export function standInReleaseDateContext(
-  info: ReleaseDateInfo
+// Only the season that holds the next episode gets these
+const SEASON_NEXT_EPISODE_FIELDS = [
+  'nextEpisodeAirDate',
+  'daysUntilNextEpisode',
+  'nextSeasonAirDate',
+  'daysUntilNextSeason',
+] as const;
+
+/** The premiere fields a real season can get. */
+export const SEASON_PREMIERE_FIELDS = [
+  'releaseDate',
+  'daysUntilRelease',
+  'daysAgo',
+] as const;
+
+/** The release-date fields a real season can get. */
+export const SEASON_RELEASE_DATE_FIELDS = [
+  ...SEASON_PREMIERE_FIELDS,
+  ...SEASON_NEXT_EPISODE_FIELDS,
+] as const;
+
+function seasonReleaseDateContext(
+  info: ReleaseDateInfo,
+  seasonNumber: number
 ): Partial<OverlayRenderContext> {
-  return omit(deriveReleaseDateContext(info), [
-    'seasonNumber',
-    'episodeNumber',
-  ]);
+  const show = deriveReleaseDateContext(info);
+  const holdsNextEpisode =
+    !!show.nextEpisodeAirDate && info.seasonNumber === seasonNumber;
+  const { releaseDate, daysUntilRelease, daysAgo } = deriveReleaseDateContext({
+    releaseDate: info.seasonAirDates?.[seasonNumber] ?? undefined,
+  });
+  return {
+    releaseDate,
+    daysUntilRelease,
+    daysAgo,
+    ...(holdsNextEpisode ? pick(show, SEASON_NEXT_EPISODE_FIELDS) : {}),
+  };
+}
+
+/** An item's release-date fields: a whole-show placeholder's Specials season takes its show's, a real season (ownSeason) its own. */
+export function itemReleaseDateContext(
+  info: ReleaseDateInfo,
+  standsInForShow: boolean,
+  ownSeason?: number
+): Partial<OverlayRenderContext> {
+  if (standsInForShow) {
+    return omit(deriveReleaseDateContext(info), [
+      'seasonNumber',
+      'episodeNumber',
+    ]);
+  }
+  return ownSeason === undefined
+    ? deriveReleaseDateContext(info)
+    : seasonReleaseDateContext(info, ownSeason);
 }

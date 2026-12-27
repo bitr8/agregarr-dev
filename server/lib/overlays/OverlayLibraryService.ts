@@ -100,14 +100,16 @@ import {
 import { resolveBasePosterSourceWithTrail } from './PlexBasePosterManager';
 import {
   deriveReleaseDateContext,
+  itemReleaseDateContext,
   latestAiredSeasonDate,
   movieReleaseInfoFromTmdb,
   preferRadarrReleaseDate,
-  standInReleaseDateContext,
   type RadarrReleaseDates,
 } from './releaseDateContext';
 import {
   needsSonarrEpisodeList,
+  ownSeasonDateFields,
+  readsOnlySeasonPremiere,
   RELEASE_DATE_CONTEXT_FIELDS,
   shouldSkipOnReleaseDateFetchFailure,
   usesSonarrNextEpisode,
@@ -3323,12 +3325,10 @@ class OverlayLibraryService {
             requiredContextFields,
             seasonFallbackFor(config)
           );
-          if (!fallbackResult.criticalApiFailed) {
-            fallbackContexts.set(fallbackRatingKey, {
-              ...fallbackResult.context,
-              ...sonarrContext,
-            });
-          }
+          fallbackContexts.set(fallbackRatingKey, {
+            ...(fallbackResult.criticalApiFailed ? {} : fallbackResult.context),
+            ...sonarrContext,
+          });
         }
 
         // Load episode-derived quality data (resolution/HDR/DV) for show
@@ -3895,27 +3895,41 @@ class OverlayLibraryService {
       // A show poster only pays for what the templates applied to it read; season and
       // episode templates in the same library do not turn on the show's episode lists.
       const libraryFields = this.requiredContextFieldsByLibrary.get(libraryId);
+      const itemFields = await this.templateFields(templates);
+      const childScope = sonarrChildScope(
+        item,
+        parentShowGuids ?? [],
+        contextOverrides
+      );
+      // A whole-show placeholder's Specials season stands in for the show
+      const standsInForShow = item.type === 'season' && isPlaceholder;
+      // A real season reads its own dates from the show's, only when its templates use them
+      const ownSeasonFields =
+        item.type === 'season' && childScope && !standsInForShow
+          ? ownSeasonDateFields(itemFields)
+          : undefined;
       const gatingFields =
-        item.type === 'show' || item.type === 'movie'
-          ? await this.templateFields(templates)
-          : libraryFields;
+        ownSeasonFields ??
+        (item.type === 'show' || item.type === 'movie'
+          ? itemFields
+          : libraryFields);
 
       // Fetch release date information for ALL items with TMDB ID
       // Uses preloaded data from batch prefetch when available
       let releaseDateContext: Partial<OverlayRenderContext> = {};
       let releaseDateInfo: ReleaseDateInfo | undefined;
-      // A whole-show placeholder's Specials season stands in for the show
-      const standsInForShow = item.type === 'season' && isPlaceholder;
-      const releaseTmdbId = standsInForShow
-        ? extractTmdbId(parentShowGuids)
-        : tmdbId;
+      const releaseTmdbId =
+        standsInForShow || ownSeasonFields
+          ? extractTmdbId(parentShowGuids)
+          : tmdbId;
       if (releaseTmdbId) {
-        const releaseDateFetch = { failed: false };
+        const releaseDateFetch = { failed: false, sonarrFailed: false };
         releaseDateInfo = await fetchReleaseDateInfo(
           releaseTmdbId,
           actualMediaType,
           this.sonarrSeriesCache,
-          this.preloadedTmdbReleaseDates,
+          // The season air dates come from the live fetch only
+          ownSeasonFields ? undefined : this.preloadedTmdbReleaseDates,
           releaseDateFetch,
           usesSonarrPremiere(gatingFields),
           usesSonarrNextEpisode(gatingFields)
@@ -3928,8 +3942,18 @@ class OverlayLibraryService {
         // the criticalApiFailed IMDb guard above. Scoped to required fields so a
         // genuinely date-less show still clears and unrelated poster/quality
         // updates are not blocked by an unrelated date-API blip.
+        // TMDB can number the next episode into another season, so without Sonarr a
+        // season renders only its premiere, and only when TMDB dates that season.
+        const dateFetchFailed = ownSeasonFields
+          ? (releaseDateFetch.failed || releaseDateFetch.sonarrFailed) &&
+            !(
+              readsOnlySeasonPremiere(ownSeasonFields) &&
+              childScope &&
+              releaseDateInfo?.seasonAirDates?.[childScope.scope.seasonNumber]
+            )
+          : releaseDateFetch.failed;
         if (
-          releaseDateFetch.failed &&
+          dateFetchFailed &&
           shouldSkipOnReleaseDateFetchFailure(gatingFields)
         ) {
           logger.info(
@@ -3947,9 +3971,11 @@ class OverlayLibraryService {
           // Shared read-time derivation: clears a next-episode countdown whose
           // date has already passed (fork#35), used identically here and by the
           // overlay-test route so the two cannot diverge.
-          releaseDateContext = standsInForShow
-            ? standInReleaseDateContext(releaseDateInfo)
-            : deriveReleaseDateContext(releaseDateInfo);
+          releaseDateContext = itemReleaseDateContext(
+            releaseDateInfo,
+            standsInForShow,
+            ownSeasonFields && childScope?.scope.seasonNumber
+          );
           logger.debug('Release date calculation', {
             label: 'OverlayLibrary',
             itemTitle: item.title,
@@ -3967,11 +3993,6 @@ class OverlayLibraryService {
       }
 
       let sonarrEpisodeContext: Partial<OverlayRenderContext> = {};
-      const childScope = sonarrChildScope(
-        item,
-        parentShowGuids ?? [],
-        contextOverrides
-      );
       const isShowItem = actualMediaType === 'show' && !!tmdbId;
       const episodeListNeeded = isShowItem
         ? needsSonarrEpisodeList(
@@ -3980,13 +4001,16 @@ class OverlayLibraryService {
               isAirDateUpcoming(releaseDateInfo.nextEpisodeAirDate)
           )
         : !!childScope &&
-          needsSonarrEpisodeList(await this.templateFields(templates), false);
+          needsSonarrEpisodeList(
+            itemFields,
+            !!releaseDateContext.nextEpisodeAirDate
+          );
       const parentKey =
         item.type === 'season'
           ? item.parentRatingKey
           : (item as { grandparentRatingKey?: string }).grandparentRatingKey;
-      const itemFields = await this.templateFields(templates);
       const needsParentShow =
+        !!ownSeasonFields ||
         (standsInForShow &&
           RELEASE_DATE_CONTEXT_FIELDS.some((f) => itemFields.has(f))) ||
         (((episodeListNeeded && !isShowItem) ||
@@ -4011,7 +4035,7 @@ class OverlayLibraryService {
               childScope?.tvdbId,
               this.sonarrSeriesCache,
               episodeFetch,
-              undefined,
+              nextEpisodeTargets(releaseDateInfo, childScope?.tvdbId),
               childScope?.scope
             )
           : await fetchSonarrEpisodeContext(
@@ -4781,10 +4805,12 @@ class OverlayLibraryService {
       fetchSeerr && readsSeerrFields(seasonRequiredContextFields)
         ? await fetchSeerr(libraryId)
         : { status: 'unavailable' };
-    // A placeholder Specials season takes its show's release dates
-    const needsReleaseDates = RELEASE_DATE_CONTEXT_FIELDS.some((field) =>
-      seasonRequiredContextFields.has(field)
-    );
+    // Seasons read their dates from their show's
+    const needsReleaseDates =
+      !!ownSeasonDateFields(seasonRequiredContextFields) ||
+      RELEASE_DATE_CONTEXT_FIELDS.some((field) =>
+        seasonRequiredContextFields.has(field)
+      );
     const parentShows =
       needsSonarrEpisodeList(seasonRequiredContextFields, false) ||
       usesSeriesSonarrFields(seasonRequiredContextFields) ||
@@ -4912,8 +4938,8 @@ class OverlayLibraryService {
         // Guid is deliberately absent. A season's Plex Guid holds a TMDB id from
         // TMDB's season namespace, which resolves to an unrelated show on the
         // endpoints this code calls. Every TMDB and Sonarr branch downstream is
-        // gated on a tmdbId, so omitting it makes them all no-op, except that a
-        // placeholder Specials season fetches release dates by the show's id.
+        // gated on a tmdbId, so omitting it makes them all no-op, except that
+        // the season's dates are fetched by the show's id.
         const item: PlexLibraryItem = {
           ratingKey: meta.ratingKey,
           parentRatingKey: meta.parentRatingKey,
@@ -4951,7 +4977,7 @@ class OverlayLibraryService {
           // survives the merge. contextOverrides is the last writer for these two
           // fields only because the spreads after it never set them for a season:
           // monitoringContext is tmdbId-gated and a season has no tmdbId, and a
-          // placeholder season's release dates omit them.
+          // season's release dates omit them.
           {
             seasonNumber: meta.index,
             episodeNumber: undefined,
