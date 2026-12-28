@@ -236,8 +236,9 @@ const TargetControl = ({
       ? messages.defaultOn
       : messages.defaultOff
   );
+  // An explicit Off stops countdown layers too
   const description =
-    scope === 'in'
+    scope === 'in' || (scope === 'countdownOnly' && state === 'off')
       ? stateName
       : intl.formatMessage(
           scope === 'out' ? messages.outOfScope : messages.countdownOnly,

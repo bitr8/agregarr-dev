@@ -448,9 +448,24 @@ describe('library overlay scope controls', () => {
       expect(button('Main overlay, Season').getAttribute('aria-disabled')).toBe(
         'false'
       );
+      await click('Main overlay, Season');
+      expect(state('Season')).toBe('Off for this library');
+      await click('Main overlay, Season');
+      expect(state('Season')).toBe(
+        'Template default (off). Season is off in Sync scope, so only countdown layers draw'
+      );
 
       await act(async () => checkboxes('Season posters')[1].click());
-      expect(state('Season')).toBe('On for this library');
+      expect(state('Season')).toBe('Template default (off)');
+
+      mocks.config = {
+        ...mocks.config,
+        enableMaintainerrSeasonOverlays: false,
+      };
+      await render();
+      expect(state('Season')).toBe(
+        'On for this library. Season is off in Sync scope'
+      );
     });
 
     it('counts overrides in the missing layer warning and the preview', async () => {
