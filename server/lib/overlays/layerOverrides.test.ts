@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { layerDrawsOn, normalizeLayerOverrides } from './layerOverrides';
+import {
+  layerDrawsOn,
+  normalizeLayerOverrides,
+  type LayerOverride,
+} from './layerOverrides';
 
 const layer = (id: number, ...tags: string[]) => ({ id, getTags: () => tags });
 
@@ -12,6 +16,11 @@ describe('layerDrawsOn', () => {
       expect(layerDrawsOn(season, 'main', overrides)).toBe(false);
     }
     expect(layerDrawsOn(layer(1), 'main', [])).toBe(true);
+  });
+
+  it("follows the template's targets when a stored row has none", () => {
+    const overrides = [{ templateId: 1 }] as LayerOverride[];
+    expect(layerDrawsOn(season, 'season', overrides)).toBe(true);
   });
 
   it('lets On add a target and Off remove one, leaving the rest', () => {

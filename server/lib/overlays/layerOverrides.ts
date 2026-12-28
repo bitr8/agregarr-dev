@@ -20,7 +20,7 @@ export function layerOverrideState(
   target: OverlayArtworkTarget,
   overrides: readonly LayerOverride[] | undefined
 ): LayerOverrideState | undefined {
-  return overrides?.find((o) => o.templateId === templateId)?.targets[target];
+  return overrides?.find((o) => o.templateId === templateId)?.targets?.[target];
 }
 
 /** Whether a layer draws on a target in one library. */
@@ -61,12 +61,11 @@ export function dropMissingLayers(
   config: Pick<OverlayLibraryConfig, 'enabledOverlays' | 'layerOverrides'>,
   exists: (templateId: number) => boolean
 ): number {
-  const before = config.enabledOverlays.length + config.layerOverrides.length;
+  const overrides = config.layerOverrides ?? [];
+  const before = config.enabledOverlays.length + overrides.length;
   config.enabledOverlays = config.enabledOverlays.filter((o) =>
     exists(o.templateId)
   );
-  config.layerOverrides = config.layerOverrides.filter((o) =>
-    exists(o.templateId)
-  );
+  config.layerOverrides = overrides.filter((o) => exists(o.templateId));
   return before - config.enabledOverlays.length - config.layerOverrides.length;
 }
