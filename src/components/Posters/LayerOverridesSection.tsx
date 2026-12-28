@@ -65,7 +65,12 @@ let nextKey = 0;
 
 export const toOverrideRows = (
   overrides: readonly LayerOverride[] = []
-): OverrideRow[] => overrides.map((o) => ({ key: nextKey++, ...o }));
+): OverrideRow[] =>
+  overrides.map(({ templateId, targets = {} }) => ({
+    key: nextKey++,
+    templateId,
+    targets,
+  }));
 
 export const toLayerOverrides = (
   rows: readonly OverrideRow[]

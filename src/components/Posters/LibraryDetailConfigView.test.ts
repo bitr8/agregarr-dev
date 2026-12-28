@@ -341,6 +341,12 @@ describe('library overlay scope controls', () => {
       expect(await save()).not.toHaveProperty('layerOverrides');
     });
 
+    it('shows a stored row that has no targets as following the template', async () => {
+      mocks.config.layerOverrides = [{ templateId: 1 }];
+      await render();
+      expect(state('Show')).toBe('Template default (on)');
+    });
+
     it('keeps the layer field when the dialog renders again', async () => {
       mocks.config.layerOverrides = [
         { templateId: 1, targets: { main: 'off' } },
