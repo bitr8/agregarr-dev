@@ -118,7 +118,15 @@ const layer = (id: number, field: string, ...tags: string[]) => ({
       },
     ],
   }),
-  getApplicationCondition: () => null,
+  getApplicationCondition: (): unknown => null,
+});
+
+/** The layer, drawn only on items that have the field. */
+const onlyWith = (field: string, base: ReturnType<typeof layer>) => ({
+  ...base,
+  getApplicationCondition: (): unknown => ({
+    sections: [{ rules: [{ field, operator: 'exists', value: true }] }],
+  }),
 });
 
 const maintainerr = (seasonKeys: string[]) => () =>
@@ -446,6 +454,81 @@ describe('season posters only quick sync draws', () => {
     setUp([layer(1, 'title', 'target:episode')], [], quickOnly);
     await fullSync();
     expect(cleanup).not.toHaveBeenCalled();
+  });
+
+  const toggleOn = { ...quickOnly, enableMaintainerrSeasonOverlays: true };
+  const countdown = layer(2, 'daysUntilAction', 'target:season');
+  const main = layer(3, 'title', 'target:main');
+  const OFF = { season: 'off' } as const;
+
+  it.each<[string, LayerOverride[], typeof drawn]>([
+    ['no overrides', [], {}],
+    [
+      'an override',
+      [{ templateId: 1, targets: { main: 'off' } }],
+      { '20': [2] },
+    ],
+    [
+      'one on a disabled layer',
+      [{ templateId: 9, targets: OFF }],
+      { '20': [2] },
+    ],
+  ])(
+    'survive a countdown pass with nothing else to sync, %s',
+    async (_name, overrides, expected) => {
+      setUp([seasonal, countdown], overrides, toggleOn);
+      await fullSync(['20']);
+      expect(drawn).toEqual(expected);
+      expect(cleanup).not.toHaveBeenCalled();
+    }
+  );
+
+  describe.each<[string, LayerOverride[]]>([
+    ['no overrides', []],
+    ['the show layer Off for seasons', [{ templateId: 3, targets: OFF }]],
+  ])('beside a show layer, %s', (_name, overrides) => {
+    beforeEach(() => setUp([seasonal, main], overrides, toggleOn));
+
+    it.each(['unavailable', 'unreachable'])(
+      'survive while Maintainerr is %s',
+      async (status) => {
+        await fullSync([], () => Promise.resolve({ status }));
+        expect(cleanup).not.toHaveBeenCalled();
+      }
+    );
+
+    it('are cleaned up only where nothing is leaving', async () => {
+      await fullSync(['20']);
+      expect(cleanup.mock.calls[0][2]).toEqual(new Set(['20']));
+    });
+  });
+
+  it('survive an outage with the countdown Off, which then leaves its seasons', async () => {
+    setUp(
+      [seasonal, countdown, main],
+      [{ templateId: 2, targets: OFF }],
+      toggleOn
+    );
+    await fullSync([], () => Promise.resolve({ status: 'unreachable' }));
+    expect(cleanup).not.toHaveBeenCalled();
+
+    await fullSync(['20']);
+    expect(drawn['20']).toBeUndefined();
+    expect(cleanup.mock.calls[0][2]).toEqual(new Set());
+  });
+
+  it('survive a layer that shows the countdown but draws without one', async () => {
+    const overrides: LayerOverride[] = [
+      { templateId: 2, targets: { main: 'off', season: 'on' } },
+    ];
+    setUp([countdown], overrides, toggleOn);
+    await fullSync(['20']);
+    expect(cleanup).not.toHaveBeenCalled();
+
+    // Nothing but the pass draws this one, so the pass cleans up after itself
+    setUp([onlyWith('daysUntilAction', countdown)], overrides, toggleOn);
+    await fullSync(['20']);
+    expect(cleanup.mock.calls[0][2]).toEqual(new Set(['20']));
   });
 
   it('survive a Maintainerr outage with an Off on a disabled layer', async () => {
