@@ -3259,9 +3259,6 @@ class OverlayLibraryService {
 
       // Prefetch IMDb ratings and TMDB release dates for collection items
       // (mirrors the library-level prefetch in applyOverlaysToLibrary)
-      const { extractUsedContextFields } = await import(
-        '@server/utils/metadataHashing'
-      );
       const batchTargets = new Set<OverlayArtworkTarget>(
         normalizedItems.map((item) => item.target || 'main')
       );
@@ -3840,9 +3837,6 @@ class OverlayLibraryService {
   ): Promise<Set<string>> {
     let fields = this.templateFieldCache.get(templates);
     if (!fields) {
-      const { extractUsedContextFields } = await import(
-        '@server/utils/metadataHashing'
-      );
       fields = extractUsedContextFields(
         templates.map((t) => t.getTemplateData()),
         templates.map((t) => t.getApplicationCondition())
@@ -4829,9 +4823,6 @@ class OverlayLibraryService {
     // its normal season templates so this final subpass composes the
     // rating/badges with the countdown rather than replacing the season overlay
     // produced immediately before it.
-    const { extractUsedContextFields } = await import(
-      '@server/utils/metadataHashing'
-    );
     const includeFullSeasonTemplates = normalizeOverlaySyncTargets(
       config.fullSyncTargets,
       getOverlayLibraryType(libraryId, config.mediaType)
@@ -4841,10 +4832,7 @@ class OverlayLibraryService {
         !isOffForSeasons(template, config) &&
         ((includeFullSeasonTemplates &&
           layerDrawsOn(template, 'season', config.layerOverrides)) ||
-          extractUsedContextFields(
-            [template.getTemplateData()],
-            [template.getApplicationCondition()]
-          ).has('daysUntilAction'))
+          readsCountdown(template))
     );
 
     logger.info('Maintainerr season subpass - resolved', {
