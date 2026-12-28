@@ -481,6 +481,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
     if (configData?.enabledOverlays) {
       setEnabledOverlays(configData.enabledOverlays);
     }
+    setEditedRows(undefined);
     setFullSyncTargets(
       normalizeOverlaySyncTargets(
         configData?.fullSyncTargets,

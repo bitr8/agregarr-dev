@@ -320,7 +320,7 @@ describe('library overlay scope controls', () => {
       ]);
     });
 
-    it('follows a refreshed config until a row is edited, then keeps the edit', async () => {
+    it('follows a config that changed elsewhere, even after an edit', async () => {
       const refresh = async (main: 'on' | 'off') => {
         mocks.config = {
           ...mocks.config,
@@ -336,9 +336,9 @@ describe('library overlay scope controls', () => {
       mocks.fetch.mockClear();
       await click('Main overlay, Season');
       await refresh('off');
-      expect((await save()).layerOverrides).toEqual([
-        { templateId: 1, targets: { main: 'on', season: 'on' } },
-      ]);
+      expect(state('Show')).toBe('Off for this library');
+      expect(state('Season')).toBe('Template default (off)');
+      expect(await save()).not.toHaveProperty('layerOverrides');
     });
 
     it('keeps the layer field when the dialog renders again', async () => {
