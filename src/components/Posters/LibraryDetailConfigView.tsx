@@ -43,7 +43,7 @@ import {
   normalizeOverlaySyncTargets,
   type OverlayArtworkTarget,
 } from '@server/lib/overlays/overlayTargets';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import useSWR, { mutate } from 'swr';
 import LayerOverridesSection, {
@@ -403,14 +403,6 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
   const [quickSyncTargets, setQuickSyncTargets] = useState<
     OverlayArtworkTarget[]
   >(() => getDefaultOverlaySyncTargets());
-  const [overrideRows, setOverrideRows] = useState<OverrideRow[]>([]);
-  const layerOverrides = toLayerOverrides(overrideRows);
-  // Main only, and a string: every redraw picks another random poster
-  const previewOverrides = JSON.stringify(
-    layerOverrides.flatMap(({ templateId, targets: { main } }) =>
-      main ? [{ templateId, targets: { main } }] : []
-    )
-  );
   const [tmdbLanguage, setTmdbLanguage] = useState<string | undefined>(
     undefined
   );
@@ -465,6 +457,21 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
     isOpen ? `/api/v1/overlay-library-configs/${libraryId}` : null
   );
 
+  // Row keys must survive a render, or the layer field loses focus
+  const savedRows = useMemo(
+    () => toOverrideRows(configData?.layerOverrides),
+    [configData?.layerOverrides]
+  );
+  const [editedRows, setEditedRows] = useState<OverrideRow[]>();
+  const overrideRows = editedRows ?? savedRows;
+  const layerOverrides = toLayerOverrides(overrideRows);
+  // Main only, and a string: every redraw picks another random poster
+  const previewOverrides = JSON.stringify(
+    layerOverrides.flatMap(({ templateId, targets: { main } }) =>
+      main ? [{ templateId, targets: { main } }] : []
+    )
+  );
+
   const { data: overlaySettings } = useSWR<{
     defaultPosterSource: 'tmdb' | 'plex' | 'local';
   }>(isOpen ? '/api/v1/overlay-settings' : null);
@@ -474,7 +481,6 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
     if (configData?.enabledOverlays) {
       setEnabledOverlays(configData.enabledOverlays);
     }
-    setOverrideRows(toOverrideRows(configData?.layerOverrides));
     setFullSyncTargets(
       normalizeOverlaySyncTargets(
         configData?.fullSyncTargets,
@@ -753,7 +759,8 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
             libraryName,
             mediaType: detectedLibraryType,
             enabledOverlays,
-            layerOverrides,
+            // Unedited overrides stay out, so a save can't replace newer ones
+            layerOverrides: editedRows && layerOverrides,
             fullSyncTargets,
             quickSyncTargets,
             tmdbLanguage: tmdbLanguage || undefined,
@@ -984,7 +991,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
                 (target === 'season' && enableMaintainerrSeasonOverlays)
               }
               rows={overrideRows}
-              onChange={setOverrideRows}
+              onChange={setEditedRows}
             />
           )}
 

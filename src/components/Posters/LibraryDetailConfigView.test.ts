@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   templates: [
     { id: 1, name: 'Main overlay', type: 'custom', tags: ['target:main'] },
   ],
+  configLoaded: true,
   fetch: vi.fn(),
 }));
 
@@ -27,7 +28,9 @@ vi.mock('swr', () => ({
       url === '/api/v1/overlay-templates'
         ? { templates: mocks.templates }
         : url?.startsWith('/api/v1/overlay-library-configs/')
-        ? mocks.config
+        ? mocks.configLoaded
+          ? mocks.config
+          : undefined
         : {},
   }),
   mutate: vi.fn(),
@@ -69,6 +72,7 @@ describe('library overlay scope controls', () => {
     vi.useFakeTimers();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('fetch', mocks.fetch.mockResolvedValue({ ok: true }));
+    mocks.configLoaded = true;
     mocks.config.fullSyncTargets = undefined;
     mocks.config.quickSyncTargets = undefined;
     mocks.config.layerOverrides = undefined;
@@ -293,6 +297,58 @@ describe('library overlay scope controls', () => {
       expect(button('Spare badge, Show').getAttribute('aria-disabled')).toBe(
         'true'
       );
+    });
+
+    it('leaves overrides out of a save made before the config loads', async () => {
+      mocks.config.layerOverrides = [
+        { templateId: 1, targets: { main: 'off' } },
+      ];
+      mocks.configLoaded = false;
+      await render();
+      expect(container.textContent).not.toContain('Layer overrides');
+      expect(await save()).not.toHaveProperty('layerOverrides');
+
+      mocks.fetch.mockClear();
+      mocks.configLoaded = true;
+      await render();
+      await search('season');
+      await choose('Season badge');
+      await click('Season badge, Season');
+      expect((await save()).layerOverrides).toEqual([
+        { templateId: 1, targets: { main: 'off' } },
+        { templateId: 2, targets: { season: 'off' } },
+      ]);
+    });
+
+    it('follows a refreshed config until a row is edited, then keeps the edit', async () => {
+      const refresh = async (main: 'on' | 'off') => {
+        mocks.config = {
+          ...mocks.config,
+          layerOverrides: [{ templateId: 1, targets: { main } }],
+        };
+        await render();
+      };
+      await refresh('off');
+      await refresh('on');
+      expect(state('Show')).toBe('On for this library');
+      expect(await save()).not.toHaveProperty('layerOverrides');
+
+      mocks.fetch.mockClear();
+      await click('Main overlay, Season');
+      await refresh('off');
+      expect((await save()).layerOverrides).toEqual([
+        { templateId: 1, targets: { main: 'on', season: 'on' } },
+      ]);
+    });
+
+    it('keeps the layer field when the dialog renders again', async () => {
+      mocks.config.layerOverrides = [
+        { templateId: 1, targets: { main: 'off' } },
+      ];
+      await render();
+      const input = await search('badge', 0);
+      await render();
+      expect(document.activeElement).toBe(input);
     });
 
     it('marks a removed row, and undo brings back only the layer', async () => {
