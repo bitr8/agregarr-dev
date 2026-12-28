@@ -64,6 +64,8 @@ vi.mock(
   '@server/lib/collections/services/IndividualCollectionScheduler',
   () => ({
     IndividualCollectionScheduler: {
+      anyIndividualSyncRunning: () => h.individualRunning,
+      manualSyncCount: 0,
       getLibraryQueuesStatus: () =>
         h.individualRunning
           ? [{ libraryId: '1', queueSize: 1, running: true }]

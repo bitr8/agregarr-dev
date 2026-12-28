@@ -401,15 +401,14 @@ class CollectionsSync {
     );
 
     const anyIndividualSyncsRunning =
-      IndividualCollectionScheduler.getLibraryQueuesStatus().some(
-        (queue) => queue.running || queue.queueSize > 0
-      );
+      IndividualCollectionScheduler.anyIndividualSyncRunning();
 
     if (anyIndividualSyncsRunning) {
       logger.info(
         'Individual collection syncs are running, waiting for completion...',
         {
           label: 'Collections Sync',
+          manualSyncs: IndividualCollectionScheduler.manualSyncCount,
           runningQueues: IndividualCollectionScheduler.getLibraryQueuesStatus()
             .filter((q) => q.running || q.queueSize > 0)
             .map((q) => ({

@@ -80,6 +80,8 @@ export class IndividualCollectionScheduler {
   private static libraryQueues: Map<string, LibraryQueue> = new Map();
   private static fullSyncRunning = false;
   private static apiQueues: Map<string, ApiQueue> = new Map();
+  // Syncs started from a collection's sync button run outside the library queues
+  private static manualSyncs: Set<Promise<unknown>> = new Set();
 
   private static desired(
     sched: CustomSyncSchedule | undefined
@@ -331,6 +333,32 @@ export class IndividualCollectionScheduler {
         collectionId,
       });
     }
+  }
+
+  /**
+   * Track a sync started from a collection's sync button until it settles,
+   * so a full sync waits for it like a queued one
+   */
+  public static trackManualSync(sync: Promise<unknown>): void {
+    this.manualSyncs.add(sync);
+    const settle = () => this.manualSyncs.delete(sync);
+    sync.then(settle, settle);
+  }
+
+  public static get manualSyncCount(): number {
+    return this.manualSyncs.size;
+  }
+
+  /**
+   * True while a queued, scheduled or button-started individual sync is pending or running
+   */
+  public static anyIndividualSyncRunning(): boolean {
+    return (
+      this.manualSyncs.size > 0 ||
+      Array.from(this.libraryQueues.values()).some(
+        (queue) => queue.running || queue.queue.length > 0
+      )
+    );
   }
 
   /**
@@ -1069,9 +1097,7 @@ export class IndividualCollectionScheduler {
     let anyRunning = true;
     while (anyRunning) {
       if (shouldStop() || Date.now() >= deadline) return false;
-      anyRunning = Array.from(this.libraryQueues.values()).some(
-        (queue) => queue.running || queue.queue.length > 0
-      );
+      anyRunning = this.anyIndividualSyncRunning();
 
       if (!anyRunning) {
         logger.debug('All individual collection syncs have completed', {
@@ -1085,6 +1111,7 @@ export class IndividualCollectionScheduler {
       if (now - lastLogTime >= logIntervalMs) {
         logger.debug('Waiting for individual collection syncs to complete...', {
           label: 'Individual Collection Scheduler',
+          manualSyncs: this.manualSyncs.size,
           runningQueues: Array.from(this.libraryQueues.values())
             .filter((q) => q.running || q.queue.length > 0)
             .map((q) => ({

@@ -2398,6 +2398,10 @@ collectionsRoutes.post('/:id/sync', isAuthenticated(), async (req, res) => {
       plexSettings: settings.plex,
     });
 
+    const { IndividualCollectionScheduler } = await import(
+      '@server/lib/collections/services/IndividualCollectionScheduler'
+    );
+
     // Start individual collection sync
     const syncPromise = (async () => {
       try {
@@ -2571,6 +2575,9 @@ collectionsRoutes.post('/:id/sync', isAuthenticated(), async (req, res) => {
         throw error;
       }
     })();
+
+    // A full sync started meanwhile waits for this one instead of overlapping it
+    IndividualCollectionScheduler.trackManualSync(syncPromise);
 
     // Start sync in background
     syncPromise.catch((error) => {
