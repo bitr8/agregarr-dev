@@ -71,6 +71,7 @@ type Internals = {
     }
   ) => Promise<void>;
   applyOverlaysToItem: (...args: unknown[]) => Promise<{ skipped: boolean }>;
+  buildCollectionMembershipMap: () => Promise<Map<string, string[]>>;
   cleanupDepartedSeasonOverlays: (...args: unknown[]) => Promise<void>;
   fetchSeasonImdbRatings: (...args: unknown[]) => Promise<Map<string, number>>;
   processLibraryOverlays: (
@@ -267,6 +268,22 @@ describe('layer overrides decide which targets a layer draws on', () => {
     ).toBe(true);
   });
 
+  it('a layer that is Off everywhere triggers no collection lookups', async () => {
+    const lookups = vi
+      .spyOn(svc, 'buildCollectionMembershipMap')
+      .mockResolvedValue(new Map());
+    const withCollection = [...layers, layer(3, 'collection', 'target:main')];
+
+    setUp(withCollection);
+    await svc.applyOverlaysToCollectionItems(ITEMS, 'lib');
+    expect(lookups).toHaveBeenCalledTimes(1);
+
+    setUp(withCollection, [{ templateId: 3, targets: { main: 'off' } }]);
+    await svc.applyOverlaysToCollectionItems(ITEMS, 'lib');
+    await fullSync();
+    expect(lookups).toHaveBeenCalledTimes(1);
+  });
+
   it('a layer that is Off for seasons triggers no season lookups', async () => {
     const ratings = vi
       .spyOn(svc, 'fetchSeasonImdbRatings')
@@ -293,6 +310,9 @@ describe('the season subpass', () => {
   const toggleOn = { enableMaintainerrSeasonOverlays: true };
   const mainOnly = { ...toggleOn, fullSyncTargets: ['main'] };
   const OFF: LayerOverride[] = [{ templateId: 1, targets: { season: 'off' } }];
+  const SHOW_OFF: LayerOverride[] = [
+    { templateId: 1, targets: { main: 'off' } },
+  ];
 
   it('draws a countdown layer by default, whatever its targets', async () => {
     setUp([countdown], [], mainOnly);
@@ -403,8 +423,10 @@ describe('the season subpass', () => {
     await apply();
     setUp([countdown, badge], OFF, toggleOn);
     await apply();
+    setUp([countdown, badge], SHOW_OFF, toggleOn);
+    await apply();
 
-    expect(outcomes).toEqual(['skipped', 'success']);
+    expect(outcomes).toEqual(['skipped', 'success', 'skipped']);
   });
 });
 

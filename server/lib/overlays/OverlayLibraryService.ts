@@ -19,6 +19,10 @@ import logger from '@server/logger';
 import { isAirDateUpcoming } from '@server/utils/dateHelpers';
 import { scrubSecrets } from '@server/utils/logRedaction';
 import { mapWithConcurrency } from '@server/utils/mapWithConcurrency';
+import {
+  extractFieldsFromCondition,
+  extractUsedContextFields,
+} from '@server/utils/metadataHashing';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -290,6 +294,43 @@ function isOffForSeasons(
   { layerOverrides }: OverlayLibraryConfig
 ): boolean {
   return layerOverrideState(template.id, 'season', layerOverrides) === 'off';
+}
+
+function readsCountdown(template: OverlayTemplate): boolean {
+  return extractUsedContextFields(
+    [template.getTemplateData()],
+    [template.getApplicationCondition()]
+  ).has('daysUntilAction');
+}
+
+/** Whether the season subpass draws a layer in this library, whatever the layer's targets. */
+function drawsSeasonCountdown(
+  template: OverlayTemplate,
+  config: OverlayLibraryConfig
+): boolean {
+  return (
+    !!config.enableMaintainerrSeasonOverlays &&
+    !isOffForSeasons(template, config) &&
+    readsCountdown(template)
+  );
+}
+
+/** Drops layers whose overrides leave them nowhere to draw, so they cost no lookups. */
+function drawableTemplates(
+  templates: OverlayTemplate[],
+  config: OverlayLibraryConfig
+): OverlayTemplate[] {
+  return templates.filter(
+    (template) =>
+      !config.layerOverrides?.some((o) => o.templateId === template.id) ||
+      normalizeOverlaySyncTargets(
+        ALL_OVERLAY_ARTWORK_TARGETS,
+        getOverlayLibraryType(config.libraryId, config.mediaType)
+      ).some((target) =>
+        layerDrawsOn(template, target, config.layerOverrides)
+      ) ||
+      drawsSeasonCountdown(template, config)
+  );
 }
 
 /** Whether a poster draws a countdown from Maintainerr's data (a season's through the subpass). */
@@ -2136,33 +2177,10 @@ class OverlayLibraryService {
         return;
       }
 
-      const { extractFieldsFromCondition, extractUsedContextFields } =
-        await import('@server/utils/metadataHashing');
-      const readsCountdown = (template: OverlayTemplate) =>
-        extractUsedContextFields(
-          [template.getTemplateData()],
-          [template.getApplicationCondition()]
-        ).has('daysUntilAction');
-      const drawsSeasonCountdown = (template: OverlayTemplate) =>
-        !!config.enableMaintainerrSeasonOverlays &&
-        !isOffForSeasons(template, config) &&
-        readsCountdown(template);
-
-      // A layer whose overrides leave it nowhere to draw must not cost any lookups
-      const drawableTemplates = templates.filter(
-        (template) =>
-          !config.layerOverrides?.some((o) => o.templateId === template.id) ||
-          normalizeOverlaySyncTargets(
-            ALL_OVERLAY_ARTWORK_TARGETS,
-            mediaType
-          ).some((target) =>
-            layerDrawsOn(template, target, config.layerOverrides)
-          ) ||
-          drawsSeasonCountdown(template)
-      );
+      const drawable = drawableTemplates(templates, config);
 
       // Sort templates by layer order
-      const sortedTemplates = drawableTemplates.sort((a, b) => {
+      const sortedTemplates = drawable.sort((a, b) => {
         const orderA =
           config.enabledOverlays.find((o) => o.templateId === a.id)
             ?.layerOrder || 0;
@@ -2189,7 +2207,9 @@ class OverlayLibraryService {
         sortedTemplates.some((template) =>
           layerDrawsOn(template, 'episode', config.layerOverrides)
         );
-      const seasonCountdown = sortedTemplates.some(drawsSeasonCountdown);
+      const seasonCountdown = sortedTemplates.some((template) =>
+        drawsSeasonCountdown(template, config)
+      );
       // Cleaning these up still needs Maintainerr's outage check
       const quickOnlySeasons = !syncSeasons && seasonTemplates.length > 0;
       // An Off that leaves no season countdown works like the toggle being off
@@ -3070,8 +3090,10 @@ class OverlayLibraryService {
         return;
       }
 
+      const drawable = drawableTemplates(templates, config);
+
       // Sort templates by layer order
-      const sortedTemplates = templates.sort((a, b) => {
+      const sortedTemplates = drawable.sort((a, b) => {
         const orderA =
           config.enabledOverlays.find((o) => o.templateId === a.id)
             ?.layerOrder || 0;
