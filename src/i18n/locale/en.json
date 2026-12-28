@@ -1302,6 +1302,7 @@
   "components.Posters.copyOverlayElements": "Copy Elements",
   "components.Posters.copyTemplate": "Copy Elements",
   "components.Posters.copyingFrom": "Copying from:",
+  "components.Posters.countdownOnly": "{state}. {target} is off in Sync scope, so only countdown layers draw",
   "components.Posters.createFirstOverlayTemplate": "Create your first overlay template to get started",
   "components.Posters.createFirstPoster": "Create your first poster to get started",
   "components.Posters.createFirstTemplate": "Create your first template to get started",

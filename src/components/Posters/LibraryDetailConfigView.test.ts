@@ -435,6 +435,24 @@ describe('library overlay scope controls', () => {
       ]);
     });
 
+    it('says that only countdown layers draw on seasons outside Sync scope', async () => {
+      mocks.config.layerOverrides = [
+        { templateId: 1, targets: { season: 'on' } },
+      ];
+      mocks.config.fullSyncTargets = ['main'];
+      mocks.config.enableMaintainerrSeasonOverlays = true;
+      await render();
+      expect(state('Season')).toBe(
+        'On for this library. Season is off in Sync scope, so only countdown layers draw'
+      );
+      expect(button('Main overlay, Season').getAttribute('aria-disabled')).toBe(
+        'false'
+      );
+
+      await act(async () => checkboxes('Season posters')[1].click());
+      expect(state('Season')).toBe('On for this library');
+    });
+
     it('counts overrides in the missing layer warning and the preview', async () => {
       mocks.config.layerOverrides = [
         { templateId: 2, targets: { main: 'on', season: 'off' } },

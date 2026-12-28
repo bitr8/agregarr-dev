@@ -984,11 +984,14 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
               layers={sortedTemplates}
               isEnabled={isEnabled}
               targets={availableSyncTargets}
-              isInScope={(target) =>
+              getScope={(target) =>
                 fullSyncTargets.includes(target) ||
-                quickSyncTargets.includes(target) ||
-                // The season countdown toggle draws on seasons outside the scope
-                (target === 'season' && enableMaintainerrSeasonOverlays)
+                quickSyncTargets.includes(target)
+                  ? 'in'
+                  : // The season countdown toggle draws on seasons outside the scope
+                  target === 'season' && enableMaintainerrSeasonOverlays
+                  ? 'countdownOnly'
+                  : 'out'
               }
               rows={overrideRows}
               onChange={setEditedRows}

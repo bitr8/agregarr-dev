@@ -34,6 +34,8 @@ const messages = defineMessages({
   on: 'On for this library',
   off: 'Off for this library',
   outOfScope: '{state}. {target} is off in Sync scope',
+  countdownOnly:
+    '{state}. {target} is off in Sync scope, so only countdown layers draw',
   targetControl: '{layer}, {target}: {state}',
   removeOverride: 'Remove {layer}',
   undoRemoveOverride: 'Undo removing {layer}',
@@ -205,12 +207,14 @@ const LayerField = ({ picked, layers, isEnabled, onPick }: LayerFieldProps) => {
   );
 };
 
+type TargetScope = 'in' | 'countdownOnly' | 'out';
+
 interface TargetControlProps {
   layerName: string;
   targetName: string;
   state?: LayerOverrideState;
   defaultOn: boolean;
-  inScope: boolean;
+  scope: TargetScope;
   disabled: boolean;
   onChange: (state?: LayerOverrideState) => void;
 }
@@ -220,7 +224,7 @@ const TargetControl = ({
   targetName,
   state,
   defaultOn,
-  inScope,
+  scope,
   disabled,
   onChange,
 }: TargetControlProps) => {
@@ -232,15 +236,16 @@ const TargetControl = ({
       ? messages.defaultOn
       : messages.defaultOff
   );
-  const description = inScope
-    ? stateName
-    : intl.formatMessage(messages.outOfScope, {
-        state: stateName,
-        target: targetName,
-      });
+  const description =
+    scope === 'in'
+      ? stateName
+      : intl.formatMessage(
+          scope === 'out' ? messages.outOfScope : messages.countdownOnly,
+          { state: stateName, target: targetName }
+        );
   // Off has no icon
   const Icon = state === 'on' || defaultOn ? CheckIcon : MinusIcon;
-  const inactive = disabled || !inScope;
+  const inactive = disabled || scope === 'out';
 
   return (
     <Tooltip
@@ -280,7 +285,7 @@ interface LayerOverridesSectionProps {
   layers: Layer[];
   isEnabled: (templateId: number) => boolean;
   targets: OverlayArtworkTarget[];
-  isInScope: (target: OverlayArtworkTarget) => boolean;
+  getScope: (target: OverlayArtworkTarget) => TargetScope;
   rows: OverrideRow[];
   onChange: (rows: OverrideRow[]) => void;
 }
@@ -294,7 +299,7 @@ const LayerOverridesSection = ({
   layers,
   isEnabled,
   targets,
-  isInScope,
+  getScope,
   rows,
   onChange,
 }: LayerOverridesSectionProps) => {
@@ -338,7 +343,9 @@ const LayerOverridesSection = ({
           {targets.map((target) => (
             <span
               key={target}
-              className={`text-center ${isInScope(target) ? '' : 'opacity-50'}`}
+              className={`text-center ${
+                getScope(target) === 'out' ? 'opacity-50' : ''
+              }`}
             >
               {intl.formatMessage(COLUMN_LABELS[target])}
             </span>
@@ -371,7 +378,7 @@ const LayerOverridesSection = ({
                   targetName={intl.formatMessage(COLUMN_LABELS[target])}
                   state={row.targets[target]}
                   defaultOn={targetsArtwork(layer.tags, target)}
-                  inScope={isInScope(target)}
+                  scope={getScope(target)}
                   disabled={!isEnabled(layer.id)}
                   onChange={(state) =>
                     update(row.key, {
