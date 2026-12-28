@@ -74,6 +74,7 @@ type Internals = {
   buildCollectionMembershipMap: () => Promise<Map<string, string[]>>;
   cleanupDepartedSeasonOverlays: (...args: unknown[]) => Promise<void>;
   fetchSeasonImdbRatings: (...args: unknown[]) => Promise<Map<string, number>>;
+  runEpisodeScan: (...args: unknown[]) => Promise<void>;
   processLibraryOverlays: (
     libraryId: string,
     config: unknown,
@@ -410,6 +411,34 @@ describe('the season subpass', () => {
 
     expect(drawn['20']).toEqual([1]);
   });
+
+  it.each<[string, string, LayerOverride[], boolean]>([
+    ['a show layer Off for shows', 'target:main', SHOW_OFF, true],
+    [
+      'one Off for seasons too',
+      'target:main',
+      [{ templateId: 1, targets: { main: 'off', season: 'off' } }],
+      false,
+    ],
+    ['an episode layer without overrides', 'target:episode', [], false],
+  ])(
+    'the episode scan fetches the stream details of a countdown: %s',
+    async (_name, tag, overrides, expected) => {
+      const scan = vi.spyOn(svc, 'runEpisodeScan').mockResolvedValue();
+      setUp(
+        [
+          onlyWith('hdr10Plus', layer(1, 'daysUntilAction', tag)),
+          layer(3, 'title', 'target:main'),
+        ],
+        overrides,
+        { ...mainOnly, enableEpisodeScanning: true }
+      );
+      await fullSync(['20']);
+      expect((scan.mock.calls[0][3] as Set<string>).has('hdr10Plus')).toBe(
+        expected
+      );
+    }
+  );
 
   it('an outage only holds back seasons whose countdown it draws', async () => {
     const outcomes: string[] = [];

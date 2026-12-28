@@ -2527,7 +2527,11 @@ class OverlayLibraryService {
         const showPosterTemplates = sortedTemplates.filter(
           (template) =>
             layerDrawsOn(template, 'main', config.layerOverrides) ||
-            layerDrawsOn(template, 'season', config.layerOverrides)
+            layerDrawsOn(template, 'season', config.layerOverrides) ||
+            // Off for shows, its season countdown still needs the details
+            (layerOverrideState(template.id, 'main', config.layerOverrides) ===
+              'off' &&
+              drawsSeasonCountdown(template, config))
         );
         await this.runEpisodeScan(
           plexApi,
