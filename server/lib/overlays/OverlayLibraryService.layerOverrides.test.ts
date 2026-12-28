@@ -359,6 +359,7 @@ describe('the season subpass', () => {
     await fullSync(['20']);
 
     expect(drawn['20']).toEqual([3]);
+    expect(cleanup.mock.calls[0][2]).toEqual(new Set(['20']));
   });
 
   it('draws a layer that is On for seasons with the countdown', async () => {
@@ -487,7 +488,10 @@ describe('turning the last layer Off', () => {
 
 describe('season posters only quick sync draws', () => {
   const seasonal = layer(1, 'title', 'target:season');
-  const quickOnly = { fullSyncTargets: ['main'] };
+  const quickOnly = {
+    fullSyncTargets: ['main'],
+    quickSyncTargets: ['main', 'season'],
+  };
   const rows: [string, LayerOverride[]][] = [
     ['no overrides', []],
     ['the layer On', [{ templateId: 1, targets: { season: 'on' } }]],
@@ -533,6 +537,30 @@ describe('season posters only quick sync draws', () => {
       expect(cleanup).not.toHaveBeenCalled();
     }
   );
+
+  it('survive an override with the season countdown toggle off', async () => {
+    setUp(
+      [seasonal, countdown],
+      [{ templateId: 1, targets: { main: 'off' } }],
+      quickOnly
+    );
+    await fullSync(['20']);
+    expect(drawn).toEqual({});
+    expect(cleanup).not.toHaveBeenCalled();
+  });
+
+  it('do not exist without season in Quick scope, so departed seasons are restored', async () => {
+    setUp([seasonal, countdown], [{ templateId: 9, targets: OFF }], {
+      ...toggleOn,
+      quickSyncTargets: ['main'],
+    });
+    await fullSync(['20']);
+    expect(drawn).toEqual({ '20': [2] });
+    expect(cleanup.mock.calls[0][2]).toEqual(new Set(['20']));
+
+    await fullSync([]);
+    expect(cleanup.mock.calls[1][2]).toEqual(new Set());
+  });
 
   describe.each<[string, LayerOverride[]]>([
     ['no overrides', []],

@@ -2211,19 +2211,13 @@ class OverlayLibraryService {
         drawsSeasonCountdown(template, config)
       );
       // Cleaning these up still needs Maintainerr's outage check
-      const quickOnlySeasons = !syncSeasons && seasonTemplates.length > 0;
-      // An Off that leaves no season countdown works like the toggle being off
+      const seasonsOutsideFullSync = !syncSeasons && seasonTemplates.length > 0;
+      // An Off that leaves seasons no layer works like the toggle being off
       const seasonSubpass =
         !!config.enableMaintainerrSeasonOverlays &&
         (seasonCountdown ||
-          quickOnlySeasons ||
+          seasonsOutsideFullSync ||
           !templates.some((template) => isOffForSeasons(template, config)));
-      const countdownTurnedOff =
-        !seasonCountdown &&
-        templates.some(
-          (template) =>
-            isOffForSeasons(template, config) && readsCountdown(template)
-        );
 
       // Pre-analyze all enabled templates to determine which context fields are needed
       // This allows skipping expensive API calls (e.g., RT ratings) if no template uses them
@@ -2425,15 +2419,6 @@ class OverlayLibraryService {
         nothingToList &&
         !!config.layerOverrides?.length &&
         (seasonCountdown || seasonTemplates.length === 0);
-      // Quick sync draws these without a countdown, so nothing here redraws them
-      const keepQuickSeasonPosters =
-        seasonsNeedPass &&
-        seasonTemplates.some(
-          (template) =>
-            !extractFieldsFromCondition(template.getApplicationCondition()).has(
-              'daysUntilAction'
-            )
-        );
 
       // Handle empty library - mark completed immediately
       if (
@@ -2789,6 +2774,26 @@ class OverlayLibraryService {
         if (seasonResult.cancelled) {
           return; // Cancellation state already recorded by the subpass
         }
+
+        // Quick sync draws these without a countdown, so nothing here redraws them
+        const keepQuickSeasonPosters =
+          seasonsNeedPass &&
+          normalizeOverlaySyncTargets(
+            config.quickSyncTargets,
+            mediaType
+          ).includes('season') &&
+          seasonTemplates.some(
+            (template) =>
+              !extractFieldsFromCondition(
+                template.getApplicationCondition()
+              ).has('daysUntilAction')
+          );
+        const countdownTurnedOff =
+          !seasonCountdown &&
+          templates.some(
+            (template) =>
+              isOffForSeasons(template, config) && readsCountdown(template)
+          );
 
         if (keepQuickSeasonPosters) {
           logger.info(
