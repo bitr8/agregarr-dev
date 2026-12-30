@@ -134,18 +134,16 @@ describe('multi-source custom poster', () => {
     expect(client.updateCollectionPoster).not.toHaveBeenCalled();
   });
 
-  it('lets an enabled auto poster replace the custom one, as single-source does', async () => {
+  it('leaves a saved custom poster out while the auto poster is on', async () => {
     const client = plex();
     const autoPoster = await sync(client, {
       customPoster: 'hearts.png',
       autoPoster: true,
     });
 
-    expect(client.updateCollectionPoster).toHaveBeenCalled();
+    expect(client.updateCollectionPoster).not.toHaveBeenCalled();
+    expect(h.recordPosterApplication).not.toHaveBeenCalled();
     expect(autoPoster).toHaveBeenCalled();
-    expect(
-      client.updateCollectionPoster.mock.invocationCallOrder[0]
-    ).toBeLessThan(autoPoster.mock.invocationCallOrder[0]);
   });
 
   it('leaves the poster alone when none is set', async () => {

@@ -2327,17 +2327,16 @@ export class MultiSourceOrchestrator {
       );
     }
 
-    // Custom poster first, so an enabled auto poster still wins as it does for single-source
-    await applyCustomPoster(plexClient, collectionRatingKey, {
-      customPoster: options.customPoster,
-      libraryKey: options.libraryKey,
-      configId: options.config.id,
-      collectionName: options.config.name,
-      logLabel: 'Multi-Source Orchestrator',
-    });
-
-    // Generate poster if autoPoster is enabled
-    if (options.config.autoPoster !== false) {
+    if (options.config.autoPoster === false) {
+      // Only without an auto poster, which would replace it and re-upload both each sync
+      await applyCustomPoster(plexClient, collectionRatingKey, {
+        customPoster: options.customPoster,
+        libraryKey: options.libraryKey,
+        configId: options.config.id,
+        collectionName: options.config.name,
+        logLabel: 'Multi-Source Orchestrator',
+      });
+    } else {
       await this.generateMultiSourcePoster(
         options.config,
         collectionRatingKey,
