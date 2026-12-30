@@ -3360,6 +3360,12 @@ export class MultiSourceOrchestrator {
             return 'MDBList List';
           }
 
+          if (parsedUrl.type !== 'user') {
+            return (
+              (await mdblistClient.getListName(parsedUrl)) ?? 'MDBList List'
+            );
+          }
+
           // Try to get list title from metadata
           if (
             parsedUrl.type === 'user' &&
