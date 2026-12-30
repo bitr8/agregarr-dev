@@ -42,6 +42,10 @@ export function normalizeArticleForDisplay(
   mode: SortTitleArticleMode | undefined
 ): string {
   if (!mode || mode === 'off') return title;
+  // A name that opens with a {placeholder} is still a template; its brace is
+  // not punctuation to strip, so it files where 'off' does instead of under
+  // the placeholder's own initial ("tagLabel} Movies" under T).
+  if (/^\{\w+\}/.test(title)) return title;
   const trimmed = title.replace(LEADING_PUNCTUATION_PATTERN, '') || title;
   const match = LEADING_ARTICLE_PATTERN.exec(trimmed);
   if (!match) return trimmed;
