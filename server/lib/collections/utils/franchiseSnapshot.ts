@@ -9,6 +9,7 @@ export interface FranchiseSnapshotMovie {
   id: number;
   title: string;
   year?: number;
+  releaseDate?: string; // so the form can show the order the sync will use
   owned: boolean;
 }
 
@@ -51,6 +52,7 @@ export const buildFranchiseSnapshot = (
           id: Number(movie.tmdbId),
           title: movie.title,
           ...(Number.isInteger(year) && year > 0 && { year }),
+          ...(movie.releaseDate && { releaseDate: movie.releaseDate }),
           owned: owned.has(Number(movie.tmdbId)),
         };
       }),

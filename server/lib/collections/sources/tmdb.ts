@@ -1612,6 +1612,12 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
       }
     }
 
+    // A skipped franchise never gets a collection, whatever its size
+    const skipped = [...validFranchises.keys()].filter(
+      (franchiseId) => config.franchiseOverrides?.[String(franchiseId)]?.skip
+    );
+    for (const franchiseId of skipped) validFranchises.delete(franchiseId);
+
     logger.info(
       `${validFranchises.size} franchises have 2+ movies in TMDB parts`,
       {
@@ -1750,6 +1756,13 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
         );
       }
     }
+
+    deleted += await this.removeSkippedFranchiseCollections(
+      config,
+      plexClient,
+      allCollections,
+      skipped
+    );
 
     if (qualifying.size === 0) {
       logger.info(
@@ -1966,6 +1979,53 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
       }
     }
 
+    return deleted;
+  }
+
+  // Removes the collections of franchises the user skipped
+  private async removeSkippedFranchiseCollections(
+    config: CollectionConfig,
+    plexClient: PlexAPI,
+    allCollections: PlexCollection[],
+    skipped: number[]
+  ): Promise<number> {
+    let deleted = 0;
+    for (const franchiseId of skipped) {
+      const label =
+        `AgregarrAutoFranchise-${config.id}-${franchiseId}`.toLowerCase();
+      for (const collection of allCollections) {
+        if (collection.libraryKey !== config.libraryId) continue;
+        const labels = Array.isArray(collection.labels)
+          ? collection.labels
+          : [];
+        const hasLabel = labels.some((entry) => {
+          const text = typeof entry === 'string' ? entry : entry?.tag;
+          return !!text && text.toLowerCase() === label;
+        });
+        if (!hasLabel) continue;
+        try {
+          await plexClient.deleteCollection(collection.ratingKey);
+          deleted++;
+          logger.info(
+            `Removed franchise collection skipped in settings: ${collection.title}`,
+            {
+              label: 'TMDB Franchise',
+              ratingKey: collection.ratingKey,
+              franchiseId,
+            }
+          );
+        } catch (error) {
+          logger.warn(
+            `Failed to remove franchise collection "${collection.title}"`,
+            {
+              label: 'TMDB Franchise',
+              ratingKey: collection.ratingKey,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+        }
+      }
+    }
     return deleted;
   }
 

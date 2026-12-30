@@ -4,6 +4,8 @@ import type { TmdbFranchiseSourceData } from '@server/lib/collections/core/types
 export interface CollectionMemberOverrides {
   include?: number[];
   exclude?: number[];
+  order?: number[]; // the user's arrangement, by TMDB id
+  skip?: boolean; // never build this collection
 }
 
 export type FranchiseOverrides = Record<string, CollectionMemberOverrides>;
@@ -32,10 +34,21 @@ export const normalizeFranchiseOverrides = (
     const include = toIdList(
       (entry as CollectionMemberOverrides).include
     ).filter((id) => !exclude.includes(id));
-    if (include.length === 0 && exclude.length === 0) continue;
+    const order = toIdList((entry as CollectionMemberOverrides).order);
+    const skip = (entry as CollectionMemberOverrides).skip === true;
+    if (
+      include.length === 0 &&
+      exclude.length === 0 &&
+      order.length === 0 &&
+      !skip
+    ) {
+      continue;
+    }
     result[String(franchiseId)] = {
       ...(include.length > 0 && { include }),
       ...(exclude.length > 0 && { exclude }),
+      ...(order.length > 0 && { order }),
+      ...(skip && { skip }),
     };
   }
   return Object.keys(result).length > 0 ? result : undefined;
@@ -48,6 +61,38 @@ const byReleaseDate = (a: FranchiseMovie, b: FranchiseMovie): number => {
   if (!dateA) return 1;
   if (!dateB) return -1;
   return dateA.localeCompare(dateB);
+};
+
+/**
+ * Movies in the user's saved order. One the order doesn't list (a sequel TMDB added
+ * since) goes after the last movie released on or before it, so it lands where
+ * release order would put it. Expects the movies in release order.
+ */
+export const arrangeInSavedOrder = (
+  movies: FranchiseMovie[],
+  order: readonly number[]
+): FranchiseMovie[] => {
+  if (order.length === 0) return movies;
+  const position = new Map(order.map((id, index) => [id, index]));
+  const result = movies
+    .filter((movie) => position.has(Number(movie.tmdbId)))
+    .sort(
+      (a, b) =>
+        (position.get(Number(a.tmdbId)) ?? 0) -
+        (position.get(Number(b.tmdbId)) ?? 0)
+    );
+  for (const movie of movies) {
+    if (position.has(Number(movie.tmdbId))) continue;
+    const date = movie.releaseDate;
+    let at = date ? 0 : result.length;
+    if (date) {
+      result.forEach((placed, index) => {
+        if (placed.releaseDate && placed.releaseDate <= date) at = index + 1;
+      });
+    }
+    result.splice(at, 0, movie);
+  }
+  return result;
 };
 
 /**
@@ -83,7 +128,10 @@ export const applyFranchiseOverrides = async (
     }
 
     movies.sort(byReleaseDate);
-    result.set(franchiseId, { ...franchiseData, movies });
+    result.set(franchiseId, {
+      ...franchiseData,
+      movies: arrangeInSavedOrder(movies, toIdList(override.order)),
+    });
   }
 
   return result;

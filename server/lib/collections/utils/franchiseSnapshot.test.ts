@@ -60,14 +60,28 @@ describe('buildFranchiseSnapshot', () => {
           id: 8091,
           name: 'Alien Collection',
           hasCollection: false,
-          movies: [{ id: 348, title: 'Alien', year: 1979, owned: false }],
+          movies: [
+            {
+              id: 348,
+              title: 'Alien',
+              year: 1979,
+              releaseDate: '1979-05-25',
+              owned: false,
+            },
+          ],
         },
         {
           id: 9888,
           name: 'The Crow Collection',
           hasCollection: true,
           movies: [
-            { id: 9495, title: 'The Crow', year: 1994, owned: true },
+            {
+              id: 9495,
+              title: 'The Crow',
+              year: 1994,
+              releaseDate: '1994-05-11',
+              owned: true,
+            },
             { id: 9496, title: 'City of Angels', owned: false },
           ],
         },

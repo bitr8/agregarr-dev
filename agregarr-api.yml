@@ -1075,7 +1075,7 @@ components:
         franchiseOverrides:
           type: object
           nullable: true
-          description: 'Auto franchise collections: movies added to or excluded from each franchise, keyed by TMDB collection id. Exclude wins over include.'
+          description: 'Auto franchise collections: movies added to or excluded from each franchise, its movie order, and whether to skip it, keyed by TMDB collection id. Exclude wins over include.'
           additionalProperties:
             type: object
             properties:
@@ -1087,6 +1087,14 @@ components:
                 type: array
                 items:
                   type: integer
+              order:
+                type: array
+                description: 'TMDB ids in the order the collection should show them; unlisted movies slot in by release date'
+                items:
+                  type: integer
+              skip:
+                type: boolean
+                description: 'Never build a collection for this franchise'
           example: { '9888': { 'include': [1196012], 'exclude': [] } }
         useSeparator:
           type: boolean
@@ -1877,7 +1885,7 @@ components:
         franchiseOverrides:
           type: object
           nullable: true
-          description: 'Auto franchise collections: movies added to or excluded from each franchise, keyed by TMDB collection id. Exclude wins over include.'
+          description: 'Auto franchise collections: movies added to or excluded from each franchise, its movie order, and whether to skip it, keyed by TMDB collection id. Exclude wins over include.'
           additionalProperties:
             type: object
             properties:
@@ -1889,6 +1897,14 @@ components:
                 type: array
                 items:
                   type: integer
+              order:
+                type: array
+                description: 'TMDB ids in the order the collection should show them; unlisted movies slot in by release date'
+                items:
+                  type: integer
+              skip:
+                type: boolean
+                description: 'Never build a collection for this franchise'
           example: { '9888': { 'include': [1196012], 'exclude': [] } }
         useSeparator:
           type: boolean
@@ -2828,7 +2844,7 @@ components:
         franchiseOverrides:
           type: object
           nullable: true
-          description: 'Auto franchise collections: movies added to or excluded from each franchise, keyed by TMDB collection id. Exclude wins over include.'
+          description: 'Auto franchise collections: movies added to or excluded from each franchise, its movie order, and whether to skip it, keyed by TMDB collection id. Exclude wins over include.'
           additionalProperties:
             type: object
             properties:
@@ -2840,6 +2856,14 @@ components:
                 type: array
                 items:
                   type: integer
+              order:
+                type: array
+                description: 'TMDB ids in the order the collection should show them; unlisted movies slot in by release date'
+                items:
+                  type: integer
+              skip:
+                type: boolean
+                description: 'Never build a collection for this franchise'
           example: { '9888': { 'include': [1196012], 'exclude': [] } }
         useSeparator:
           type: boolean
@@ -6961,6 +6985,41 @@ paths:
           description: No TMDB movie has this IMDb id
         '500':
           description: Unable to look up the IMDb id
+  /movie/collection/{collectionId}:
+    get:
+      summary: Get the movies in a TMDB collection
+      description: Returns the name and movie ids of a TMDB collection, so a whole collection can be added at once
+      tags:
+        - movies
+      parameters:
+        - in: path
+          name: collectionId
+          required: true
+          schema:
+            type: integer
+            example: 126209
+          description: TMDB collection id
+      responses:
+        '200':
+          description: The collection and its movie ids
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    example: 126209
+                  name:
+                    type: string
+                    example: Halloween (Rob Zombie) Collection
+                  movieIds:
+                    type: array
+                    items:
+                      type: integer
+                    example: [2082, 24150]
+        '404':
+          description: No TMDB collection has this id
   /movie/{id}:
     get:
       summary: Get movie details
@@ -7753,6 +7812,9 @@ paths:
                                 type: string
                               year:
                                 type: integer
+                              releaseDate:
+                                type: string
+                                example: '2007-08-31'
                               owned:
                                 type: boolean
         '404':

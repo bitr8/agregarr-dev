@@ -177,7 +177,7 @@ export type FormConfigType = 'collection' | 'hub' | 'preExisting';
 // Auto franchise: per-franchise movie changes, keyed by TMDB collection id
 export type FranchiseOverrides = Record<
   string,
-  { include?: number[]; exclude?: number[] }
+  { include?: number[]; exclude?: number[]; order?: number[]; skip?: boolean }
 >;
 
 export type TmdbAdvancedFilters = {

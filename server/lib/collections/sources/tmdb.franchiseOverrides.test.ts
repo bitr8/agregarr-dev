@@ -264,6 +264,48 @@ describe('auto franchise overrides', () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it('writes the collection in your saved order', async () => {
+    const sync = new TmdbCollectionSync();
+    const { write, plexClient } = wire(sync, [9495, 9496, 9497, REMAKE]);
+
+    await run(
+      sync,
+      cfg({
+        franchiseOverrides: {
+          '9888': { include: [REMAKE], order: [REMAKE, 9497, 9495] },
+        },
+      }),
+      plexClient
+    );
+
+    // 9496 isn't in the saved order, so it follows 9495, released before it
+    expect(writtenIds(write)).toEqual([REMAKE, 9497, 9495, 9496]);
+  });
+
+  it('never builds a skipped franchise and removes the collection it had', async () => {
+    const sync = new TmdbCollectionSync();
+    const { write, deleteCollection, plexClient } = wire(
+      sync,
+      [9495, 9496, 9497]
+    );
+
+    await run(
+      sync,
+      cfg({ franchiseOverrides: { '9888': { skip: true } } }),
+      plexClient,
+      [labelled('900')]
+    );
+
+    expect(write).not.toHaveBeenCalled();
+    expect(deleteCollection).toHaveBeenCalledWith('900');
+    const snapshot = writeSnapshotMock.mock.calls[0][1] as {
+      franchises: { id: number; hasCollection: boolean }[];
+    };
+    expect(snapshot.franchises).toEqual([
+      expect.objectContaining({ id: 9888, hasCollection: false }),
+    ]);
+  });
+
   it("saves TMDB's own members for the settings list, excluded ones included", async () => {
     const sync = new TmdbCollectionSync();
     const { plexClient } = wire(sync, [9495, 9496]);
@@ -285,9 +327,27 @@ describe('auto franchise overrides', () => {
         name: 'The Crow Collection',
         hasCollection: true,
         movies: [
-          { id: 9495, title: 'The Crow', year: 1994, owned: true },
-          { id: 9496, title: 'City of Angels', year: 1996, owned: true },
-          { id: 9497, title: 'Salvation', year: 2000, owned: false },
+          {
+            id: 9495,
+            title: 'The Crow',
+            year: 1994,
+            releaseDate: '1994-05-11',
+            owned: true,
+          },
+          {
+            id: 9496,
+            title: 'City of Angels',
+            year: 1996,
+            releaseDate: '1996-08-30',
+            owned: true,
+          },
+          {
+            id: 9497,
+            title: 'Salvation',
+            year: 2000,
+            releaseDate: '2000-01-11',
+            owned: false,
+          },
         ],
       },
     ]);

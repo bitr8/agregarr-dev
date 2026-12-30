@@ -2,6 +2,7 @@ import type { TmdbFranchiseSourceData } from '@server/lib/collections/core/types
 import { describe, expect, it, vi } from 'vitest';
 import {
   applyFranchiseOverrides,
+  arrangeInSavedOrder,
   normalizeFranchiseOverrides,
 } from './franchiseOverrides';
 
@@ -46,6 +47,16 @@ describe('normalizeFranchiseOverrides', () => {
         '4': { exclude: [8] },
       })
     ).toEqual({ '4': { exclude: [8] } });
+  });
+
+  it('keeps an order and a skip, even with nothing added or excluded', () => {
+    expect(
+      normalizeFranchiseOverrides({
+        '1': { order: [3, '2', 3, 0] },
+        '2': { skip: true },
+        '3': { skip: 'yes', order: [] },
+      })
+    ).toEqual({ '1': { order: [3, 2] }, '2': { skip: true } });
   });
 
   it('returns undefined when nothing is left, so a cleared form removes the field', () => {
@@ -126,6 +137,16 @@ describe('applyFranchiseOverrides', () => {
     expect(movies[3].title).toBe('TMDB 777');
   });
 
+  it('puts the movies in the saved order, added ones included', async () => {
+    const result = await applyFranchiseOverrides(
+      map,
+      { '9888': { include: [1196012], order: [9497, 1196012, 9495] } },
+      async (tmdbId) => ({ tmdbId, title: 'Added', releaseDate: '1995-01-01' })
+    );
+
+    expect(ids(result.get(9888))).toEqual([9497, 1196012, 9495, 9496]);
+  });
+
   it('ignores overrides for franchises the sync did not find', async () => {
     const result = await applyFranchiseOverrides(
       map,
@@ -134,5 +155,44 @@ describe('applyFranchiseOverrides', () => {
     );
 
     expect([...result.keys()]).toEqual([9888, 10]);
+  });
+});
+
+describe('arrangeInSavedOrder', () => {
+  const movie = (tmdbId: number, releaseDate?: string) => ({
+    tmdbId,
+    title: `Movie ${tmdbId}`,
+    releaseDate,
+  });
+  const order = (movies: { tmdbId: number }[]) =>
+    movies.map((entry) => entry.tmdbId);
+
+  it('leaves release order alone without a saved order', () => {
+    const movies = [movie(1, '2001-01-01'), movie(2, '2002-01-01')];
+    expect(arrangeInSavedOrder(movies, [])).toBe(movies);
+  });
+
+  it('slots a movie the order does not list after the last one released before it', () => {
+    const movies = [
+      movie(1, '1978-10-25'),
+      movie(2, '1981-10-30'),
+      movie(3, '2007-08-31'),
+      movie(4, '2018-10-19'),
+    ];
+    // The user moved 2018 to the front; 2007 is new since they saved
+    expect(order(arrangeInSavedOrder(movies, [4, 1, 2]))).toEqual([4, 1, 2, 3]);
+    expect(order(arrangeInSavedOrder(movies, [2, 4, 1]))).toEqual([2, 4, 1, 3]);
+    expect(order(arrangeInSavedOrder(movies, [4, 2]))).toEqual([1, 4, 2, 3]);
+  });
+
+  it('puts an unlisted movie without a date last and skips ids no longer present', () => {
+    expect(
+      order(
+        arrangeInSavedOrder(
+          [movie(1, '2001-01-01'), movie(2, '2002-01-01'), movie(3)],
+          [99, 2, 1]
+        )
+      )
+    ).toEqual([2, 1, 3]);
   });
 });

@@ -260,8 +260,8 @@ export interface CollectionConfig {
   readonly franchiseCountReleasedOnly?: boolean; // tmdb auto_franchise: only released TMDB parts count towards franchise size
   readonly franchiseOverrides?: Record<
     string,
-    { include?: number[]; exclude?: number[] }
-  >; // tmdb auto_franchise: movies added to or excluded from each franchise, keyed by TMDB collection id
+    { include?: number[]; exclude?: number[]; order?: number[]; skip?: boolean }
+  >; // tmdb auto_franchise: per-franchise added/excluded movies, movie order and skip, keyed by TMDB collection id
   // Plex Library separator settings for auto person collections
   readonly useSeparator?: boolean; // Create a separator collection for actors/directors multi-collections
   readonly separatorTitle?: string; // Custom title for the separator collection
