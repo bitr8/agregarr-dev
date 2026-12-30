@@ -150,7 +150,11 @@ export function validateExternalUrl(
         }
         break;
       case 'mdblist':
-        if (!urlObj.pathname.match(/^\/lists\/(?:\d+|[^/]+\/[^/?]+)\/?$/)) {
+        if (
+          !urlObj.pathname.match(
+            /^\/lists\/(?:\d+|official\/(?:movies|shows)\/[^/?]+|[^/]+\/[^/?]+)\/?$/
+          )
+        ) {
           return {
             isValid: false,
             error:

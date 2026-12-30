@@ -648,7 +648,7 @@ fetchTitleRoutes.get('/', isAuthenticated(), async (req, res) => {
 
         try {
           // Parse URL to get username and list name
-          const parsedUrl = mdblistClient.parseListUrl(sanitizedUrl);
+          const parsedUrl = mdblistClient.parseListUrl(url);
           if (!parsedUrl) {
             res.write(
               `data: ${JSON.stringify({
@@ -710,12 +710,14 @@ fetchTitleRoutes.get('/', isAuthenticated(), async (req, res) => {
             if (targetList) {
               title = targetList.name;
             }
+          } else {
+            title = await mdblistClient.getListName(parsedUrl);
           }
 
           // Validate list accessibility and get data with first 100 items
           sendProgress(res, 'analyzing', 'Analyzing list content...');
 
-          const listData = await mdblistClient.getCustomList(sanitizedUrl, {
+          const listData = await mdblistClient.getCustomList(url, {
             limit: 100,
           });
 

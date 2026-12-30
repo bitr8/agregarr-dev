@@ -229,13 +229,8 @@ export class MDBListCollectionSync extends BaseCollectionSync<'mdblist'> {
         );
       }
 
-      // Strip query parameters from URL before calling MDBList API
-      const cleanUrl =
-        config.mdblistCustomListUrl?.split('?')[0] ||
-        config.mdblistCustomListUrl;
-
       const customListData: MDBListResponse = await mdblistClient.getCustomList(
-        cleanUrl,
+        config.mdblistCustomListUrl,
         {
           limit: 9999,
         }
