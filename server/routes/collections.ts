@@ -2350,7 +2350,7 @@ collectionsRoutes.post('/:id/sync', isAuthenticated(), async (req, res) => {
     // Check if full sync is running before allowing individual sync
     const collectionsSync = (await import('@server/lib/collectionsSync'))
       .default;
-    if (collectionsSync.running) {
+    const blockedByFullSync = () => {
       logger.warn(
         'Manual individual sync blocked - full sync is currently running',
         {
@@ -2364,6 +2364,9 @@ collectionsRoutes.post('/:id/sync', isAuthenticated(), async (req, res) => {
         message:
           'Cannot start individual collection sync while a full sync is running. Please wait for the full sync to complete.',
       });
+    };
+    if (collectionsSync.running) {
+      return blockedByFullSync();
     }
 
     logger.info(
@@ -2401,6 +2404,11 @@ collectionsRoutes.post('/:id/sync', isAuthenticated(), async (req, res) => {
     const { IndividualCollectionScheduler } = await import(
       '@server/lib/collections/services/IndividualCollectionScheduler'
     );
+
+    // A full sync can claim `running` during the awaits above
+    if (collectionsSync.running) {
+      return blockedByFullSync();
+    }
 
     // Start individual collection sync
     const syncPromise = (async () => {

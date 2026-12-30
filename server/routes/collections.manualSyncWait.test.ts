@@ -12,6 +12,7 @@ import {
 
 const h = vi.hoisted(() => ({
   finish: undefined as undefined | ((fail?: boolean) => void),
+  fullSync: { running: false, status: { running: false } },
 }));
 
 const settings = vi.hoisted(() => ({
@@ -48,9 +49,7 @@ vi.mock('@server/lib/settings', async () => {
   const actual = await vi.importActual<object>('@server/lib/settings');
   return { ...actual, getSettings: () => settings };
 });
-vi.mock('@server/lib/collectionsSync', () => ({
-  default: { running: false, status: { running: false } },
-}));
+vi.mock('@server/lib/collectionsSync', () => ({ default: h.fullSync }));
 vi.mock('@server/lib/collections/core/CollectionUtilities', async () => ({
   ...(await vi.importActual<object>(
     '@server/lib/collections/core/CollectionUtilities'
@@ -85,6 +84,7 @@ vi.mock('@server/routes/reorder', () => ({
   autoReorderLibrary: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { getAdminUser } from '@server/lib/collections/core/CollectionUtilities';
 import { IndividualCollectionScheduler } from '@server/lib/collections/services/IndividualCollectionScheduler';
 
 describe("a collection's sync button holds off a full sync", () => {
@@ -104,6 +104,7 @@ describe("a collection's sync button holds off a full sync", () => {
   afterAll(() => server?.close());
   beforeEach(() => {
     h.finish = undefined;
+    h.fullSync.running = false;
   });
 
   const press = async () => {
@@ -138,5 +139,20 @@ describe("a collection's sync button holds off a full sync", () => {
         false
       )
     );
+  });
+
+  it('refuses the button sync when a full sync claims the run during its setup', async () => {
+    vi.mocked(getAdminUser).mockImplementationOnce(async () => {
+      h.fullSync.running = true;
+      return { plexToken: 'token' } as Awaited<ReturnType<typeof getAdminUser>>;
+    });
+
+    const res = await fetch(`${base}/c1/sync`, { method: 'POST' });
+
+    expect(res.status).toBe(409);
+    expect(IndividualCollectionScheduler.anyIndividualSyncRunning()).toBe(
+      false
+    );
+    expect(h.finish).toBeUndefined();
   });
 });

@@ -348,25 +348,7 @@ class CollectionsSync {
     // Wait for Overlay Application to complete if running
     const overlayApplication = (await import('@server/lib/overlayApplication'))
       .default;
-    if (overlayApplication.status.running) {
-      logger.info(
-        'Overlay Application is currently running, waiting for completion...',
-        {
-          label: 'Collections Sync',
-        }
-      );
-      while (overlayApplication.status.running && !this.cancelled) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-      if (!this.cancelled) {
-        logger.info(
-          'Overlay Application completed, starting Collections Sync',
-          {
-            label: 'Collections Sync',
-          }
-        );
-      }
-    }
+    await this.waitForOverlayApplication(overlayApplication);
 
     if (this.cancelled) {
       this.pending = false;
@@ -400,10 +382,16 @@ class CollectionsSync {
       '@server/lib/collections/services/IndividualCollectionScheduler'
     );
 
-    const anyIndividualSyncsRunning =
-      IndividualCollectionScheduler.anyIndividualSyncRunning();
+    // Overlay Application only checks `running`, so it can start during this
+    // wait; repeat both waits until neither is running
+    while (
+      IndividualCollectionScheduler.anyIndividualSyncRunning() ||
+      overlayApplication.status.running
+    ) {
+      await this.waitForOverlayApplication(overlayApplication);
+      if (this.cancelled) break;
+      if (!IndividualCollectionScheduler.anyIndividualSyncRunning()) continue;
 
-    if (anyIndividualSyncsRunning) {
       logger.info(
         'Individual collection syncs are running, waiting for completion...',
         {
@@ -432,6 +420,7 @@ class CollectionsSync {
         this.pending = false;
         return 'skipped';
       }
+      if (this.cancelled) break;
     }
 
     if (this.cancelled) {
@@ -778,6 +767,26 @@ class CollectionsSync {
       this.currentStage = '';
       this.totalCollections = 0;
       this.processedCollections = 0;
+    }
+  }
+
+  private async waitForOverlayApplication(overlayApplication: {
+    status: { running: boolean };
+  }): Promise<void> {
+    if (!overlayApplication.status.running) return;
+    logger.info(
+      'Overlay Application is currently running, waiting for completion...',
+      {
+        label: 'Collections Sync',
+      }
+    );
+    while (overlayApplication.status.running && !this.cancelled) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    if (!this.cancelled) {
+      logger.info('Overlay Application completed, starting Collections Sync', {
+        label: 'Collections Sync',
+      });
     }
   }
 
