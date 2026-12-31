@@ -610,6 +610,56 @@ describe('season posters only quick sync draws', () => {
     expect(cleanup.mock.calls[0][2]).toEqual(new Set(['20']));
   });
 
+  const leaving = { field: 'daysUntilAction', operator: 'lte', value: 7 };
+  const other = { field: 'title', operator: 'eq', value: 'Other' };
+  it.each<[string, object[], boolean]>([
+    [
+      'hides while leaving',
+      [{ rules: [{ ...leaving, operator: 'exists', value: false }] }],
+      true,
+    ],
+    [
+      'hides on the last day',
+      [{ rules: [{ ...leaving, operator: 'neq', value: 0 }] }],
+      true,
+    ],
+    [
+      'needs one or another rule',
+      [{ rules: [leaving, { ...other, ruleOperator: 'or' }] }],
+      true,
+    ],
+    [
+      'needs one or another section',
+      [{ rules: [leaving] }, { sectionOperator: 'or', rules: [other] }],
+      true,
+    ],
+    [
+      'needs one and another rule',
+      [{ rules: [other, { ...leaving, ruleOperator: 'and' }] }],
+      false,
+    ],
+    [
+      'needs one and another section',
+      [{ rules: [other] }, { sectionOperator: 'and', rules: [leaving] }],
+      false,
+    ],
+  ])(
+    'survive if the badge can draw without a countdown: %s',
+    async (_name, sections, survives) => {
+      const badge = {
+        ...seasonal,
+        getApplicationCondition: (): unknown => ({ sections }),
+      };
+      setUp([badge], [], toggleOn);
+      await fullSync();
+      expect(cleanup).not.toHaveBeenCalled();
+
+      setUp([badge], [{ templateId: 9, targets: OFF }], toggleOn);
+      await fullSync();
+      expect(cleanup).toHaveBeenCalledTimes(survives ? 0 : 1);
+    }
+  );
+
   it('survive a Maintainerr outage with an Off on a disabled layer', async () => {
     setUp(
       [seasonal, layer(2, 'title', 'target:main')],

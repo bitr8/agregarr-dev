@@ -19,10 +19,7 @@ import logger from '@server/logger';
 import { isAirDateUpcoming } from '@server/utils/dateHelpers';
 import { scrubSecrets } from '@server/utils/logRedaction';
 import { mapWithConcurrency } from '@server/utils/mapWithConcurrency';
-import {
-  extractFieldsFromCondition,
-  extractUsedContextFields,
-} from '@server/utils/metadataHashing';
+import { extractUsedContextFields } from '@server/utils/metadataHashing';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -301,6 +298,21 @@ function readsCountdown(template: OverlayTemplate): boolean {
     [template.getTemplateData()],
     [template.getApplicationCondition()]
   ).has('daysUntilAction');
+}
+
+/** Whether a layer can draw on a season that isn't leaving, taking its other rules as met. */
+function drawsWithoutCountdown(template: OverlayTemplate): boolean {
+  const sections = template
+    .getApplicationCondition()
+    ?.sections?.map((section) => ({
+      ...section,
+      rules: section.rules?.map((rule) =>
+        rule.field === 'daysUntilAction'
+          ? rule
+          : { ...rule, operator: 'exists' as const, value: false }
+      ),
+    }));
+  return evaluateCondition(sections && { sections }, {});
 }
 
 /** Whether the season subpass draws a layer in this library, whatever the layer's targets. */
@@ -2782,12 +2794,7 @@ class OverlayLibraryService {
             config.quickSyncTargets,
             mediaType
           ).includes('season') &&
-          seasonTemplates.some(
-            (template) =>
-              !extractFieldsFromCondition(
-                template.getApplicationCondition()
-              ).has('daysUntilAction')
-          );
+          seasonTemplates.some(drawsWithoutCountdown);
         const countdownTurnedOff =
           !seasonCountdown &&
           templates.some(
