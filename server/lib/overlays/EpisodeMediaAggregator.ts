@@ -3,19 +3,11 @@ import type {
   AggregatedMediaInfo,
   EpisodeMediaInfo,
 } from './episodeMediaTypes';
-import { resolutionBucket, UNKNOWN_RESOLUTION } from './episodeResolution';
-
-const RESOLUTION_RANK: Record<string, number> = {
-  '4k': 4,
-  '1080': 3,
-  '720': 2,
-  '480': 1,
-  sd: 0,
-};
-
-function resolutionRank(res: string): number {
-  return RESOLUTION_RANK[res.toLowerCase()] ?? 0;
-}
+import {
+  bestVersionRank,
+  resolutionBucket,
+  UNKNOWN_RESOLUTION,
+} from './episodeResolution';
 
 // Higher is better; a tie goes to the better format, not episode order.
 function audioProfileRank(token: string): number {
@@ -158,6 +150,49 @@ export function needsVersionCountResave(
       normalizeVersionCount(c.versionCount) !==
       normalizeVersionCount(mergedVersionCountByKey.get(c.ratingKey))
     );
+  });
+}
+
+type EpisodeIdentity = Pick<
+  EpisodeMediaInfo,
+  'showRatingKey' | 'seasonRatingKey' | 'seasonNumber' | 'episodeNumber'
+>;
+
+const sameIdentity = (a: EpisodeIdentity, b: EpisodeIdentity): boolean =>
+  a.showRatingKey === b.showRatingKey &&
+  a.seasonRatingKey === b.seasonRatingKey &&
+  a.seasonNumber === b.seasonNumber &&
+  a.episodeNumber === b.episodeNumber;
+
+// Plex omitted the parent keys; keep what the cache already knows.
+const hasParents = (fresh: EpisodeIdentity): boolean =>
+  !!fresh.showRatingKey && !!fresh.seasonRatingKey;
+
+// Plex owns where an episode sits; a cached row only owns its stream detail.
+export function withFreshIdentity(
+  ep: EpisodeMediaInfo,
+  fresh: EpisodeIdentity | undefined
+): EpisodeMediaInfo {
+  if (!fresh || !hasParents(fresh)) return ep;
+  return {
+    ...ep,
+    showRatingKey: fresh.showRatingKey,
+    seasonRatingKey: fresh.seasonRatingKey,
+    seasonNumber: fresh.seasonNumber,
+    episodeNumber: fresh.episodeNumber,
+  };
+}
+
+// Cached row sits under a different show/season/number than Plex now reports.
+export function needsIdentityResave(
+  cachedEpisodes: EpisodeMediaInfo[],
+  freshByKey: Map<string, EpisodeIdentity>,
+  currentKeys: Set<string>
+): boolean {
+  return cachedEpisodes.some((c) => {
+    if (!currentKeys.has(c.ratingKey)) return false;
+    const fresh = freshByKey.get(c.ratingKey);
+    return !!fresh && hasParents(fresh) && !sameIdentity(c, fresh);
   });
 }
 
@@ -317,7 +352,7 @@ export class EpisodeMediaAggregator {
           episodes.map((ep) =>
             ep.resolution === UNKNOWN_RESOLUTION ? 'sd' : ep.resolution
           ),
-          resolutionRank
+          (r) => (r.toLowerCase() === 'sd' ? 0.5 : bestVersionRank(r))
         ) || 'sd',
       hdr: booleanMajority(episodes.map((ep) => ep.hdr)),
       dolbyVision: booleanMajority(episodes.map((ep) => ep.dolbyVision)),

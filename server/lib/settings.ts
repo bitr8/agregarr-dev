@@ -319,6 +319,7 @@ export interface CollectionConfig {
   readonly comingSoonRadarrRootFolder?: string; // Radarr root folder path to filter by
   readonly comingSoonSonarrRootFolder?: string; // Sonarr root folder path to filter by
   readonly comingSoonIncludeMidSeason?: boolean; // TV monitored: also include shows whose next episode is mid-season
+  readonly imdbSkipNewsLists?: boolean; // IMDb random lists: never pick news-style list titles
   // Overlay sync option
   readonly applyOverlaysDuringSync?: boolean; // If true, apply overlays to collection items immediately after sync (default: true for Coming Soon, false for others)
   // Time restriction settings

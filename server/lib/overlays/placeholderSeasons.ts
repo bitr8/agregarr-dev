@@ -1,5 +1,7 @@
 import type PlexAPI from '@server/api/plexapi';
 import type { PlexLibraryItem } from '@server/api/plexapi';
+import type { SonarrSeries } from '@server/api/servarr/sonarr';
+import { checkMonitoringStatus } from '@server/lib/overlays/OverlayContextBuilder';
 import { placeholderContextService } from '@server/lib/placeholders/services/PlaceholderContextService';
 
 export const PLACEHOLDER_SEASON_SKIP_MESSAGE =
@@ -19,6 +21,24 @@ export function shouldSkipPlaceholderSeason(
   parentIsPlaceholder: boolean
 ): boolean {
   return parentIsPlaceholder && !hasOwnSeasonPoster(season);
+}
+
+/** A placeholder show's Specials season is a placeholder too; Plex can't tell from the season alone. */
+export async function isPlaceholderSpecialsSeason(
+  item: Pick<
+    PlexLibraryItem,
+    'type' | 'index' | 'leafCount' | 'parentRatingKey'
+  >,
+  isPlaceholderShow: (showRatingKey: string) => Promise<boolean>
+): Promise<boolean> {
+  return (
+    item.type === 'season' &&
+    item.index === 0 &&
+    // A placeholder's Specials holds only the trailer
+    (item.leafCount ?? 0) <= 1 &&
+    !!item.parentRatingKey &&
+    isPlaceholderShow(item.parentRatingKey)
+  );
 }
 
 export function findPlaceholderShowKeys(
@@ -45,13 +65,15 @@ export function findPlaceholderShowKeys(
   return keys;
 }
 
-export async function partitionPlaceholderSeasons(
-  seasons: PlexLibraryItem[],
+export async function partitionPlaceholderSeasons<
+  T extends SeasonLike & { parentRatingKey?: string }
+>(
+  seasons: T[],
   isPlaceholderShow: (showRatingKey: string) => boolean | Promise<boolean>
-): Promise<{ kept: PlexLibraryItem[]; skipped: PlexLibraryItem[] }> {
+): Promise<{ kept: T[]; skipped: T[] }> {
   const verdicts = new Map<string, Promise<boolean>>();
-  const kept: PlexLibraryItem[] = [];
-  const skipped: PlexLibraryItem[] = [];
+  const kept: T[] = [];
+  const skipped: T[] = [];
 
   for (const season of seasons) {
     const parentKey = season.parentRatingKey;
@@ -72,16 +94,54 @@ export async function partitionPlaceholderSeasons(
   return { kept, skipped };
 }
 
-/** One metadata call per poster-less season's parent; failures keep the season. */
+/** One metadata call per parent show per resolver; failures keep the season. */
 export function plexPlaceholderShowResolver(
   plexApi: Pick<PlexAPI, 'getMetadata'>
 ): (showRatingKey: string) => Promise<boolean> {
+  const verdicts = new Map<string, Promise<boolean>>();
+  return (showRatingKey) => {
+    let verdict = verdicts.get(showRatingKey);
+    if (!verdict) {
+      verdict = (async () => {
+        try {
+          const show = await plexApi.getMetadata(showRatingKey, {
+            includeChildren: true,
+          });
+          return placeholderContextService.isPlaceholderItem(show);
+        } catch {
+          return false;
+        }
+      })();
+      verdicts.set(showRatingKey, verdict);
+    }
+    return verdict;
+  };
+}
+
+/** The show poster's verdict: the placeholder check, overridden when Sonarr has a file. */
+export function showPosterPlaceholderResolver(
+  plexApi: Pick<PlexAPI, 'getMetadata'>,
+  sonarrCache?: Map<string, SonarrSeries[]>,
+  placeholderShowKeys?: ReadonlySet<string>
+): (showRatingKey: string) => Promise<boolean> {
   return async (showRatingKey) => {
+    if (placeholderShowKeys && !placeholderShowKeys.has(showRatingKey)) {
+      return false;
+    }
     try {
       const show = await plexApi.getMetadata(showRatingKey, {
         includeChildren: true,
       });
-      return placeholderContextService.isPlaceholderItem(show);
+      if (!placeholderContextService.isPlaceholderItem(show)) return false;
+      const tmdbGuid = show.Guid?.find((g) => g.id?.startsWith('tmdb://'));
+      if (!tmdbGuid) return true;
+      const { hasFile } = await checkMonitoringStatus(
+        Number(tmdbGuid.id.slice('tmdb://'.length)),
+        'show',
+        undefined,
+        sonarrCache
+      );
+      return hasFile !== true;
     } catch {
       return false;
     }

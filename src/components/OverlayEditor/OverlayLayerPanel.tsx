@@ -1405,6 +1405,13 @@ export const OverlayLayerPanel: React.FC<OverlayLayerPanelProps> = ({
                           </option>
                         ))}
                       </optgroup>
+                      <optgroup label="Seerr">
+                        {AVAILABLE_VARIABLES.seerr.map((v) => (
+                          <option key={v.field} value={v.field}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </optgroup>
                       <optgroup label="Show Raw Values">
                         {AVAILABLE_VARIABLES['show-raw'].map((v) => (
                           <option key={v.field} value={v.field}>

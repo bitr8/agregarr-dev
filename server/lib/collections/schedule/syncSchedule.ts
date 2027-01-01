@@ -1,4 +1,5 @@
 import type { CustomSyncSchedule } from '@server/lib/settings';
+import schedule from 'node-schedule';
 
 export type ScheduleSpec =
   | { kind: 'cron'; expr: string }
@@ -257,10 +258,31 @@ const anchorFromIso = (
   return Number.isNaN(d.getTime()) ? null : anchorFor(spec, d);
 };
 
+let cronProbeCount = 0;
+const acceptsCron = (expr: string): boolean => {
+  const name = `cron-validate-${++cronProbeCount}`;
+  const job = schedule.scheduleJob(name, expr, () => undefined);
+  job?.cancel();
+  // node-schedule keeps a named entry even when it rejects the expression
+  delete schedule.scheduledJobs[name];
+  return !!job;
+};
+
 export const validateScheduleInput = (
-  s: CustomSyncSchedule | undefined
+  s: CustomSyncSchedule | undefined,
+  prev?: CustomSyncSchedule
 ): string | null => {
-  if (!s?.enabled || s.scheduleType !== 'preset' || s.startNow) return null;
+  if (!s?.enabled) return null;
+  if (s.scheduleType === 'custom') {
+    const expr = cronOf(s);
+    const unchanged =
+      prev?.enabled && prev.scheduleType === 'custom' && cronOf(prev) === expr;
+    if (expr && !unchanged && !acceptsCron(expr)) {
+      return 'Custom cron expression is not valid';
+    }
+    return null;
+  }
+  if (s.scheduleType !== 'preset' || s.startNow) return null;
   if (!isRealDayMonth(s.startDate)) {
     return 'Start date must be a real date in DD-MM format';
   }

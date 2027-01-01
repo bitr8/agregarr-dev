@@ -802,6 +802,11 @@ components:
           description: 'Also include TV shows whose next episode is mid-season (default false: season premieres only)'
           default: false
           nullable: true
+        imdbSkipNewsLists:
+          type: boolean
+          description: 'IMDb random lists: never pick news-style lists, matched on list title (default false)'
+          default: false
+          nullable: true
         comingSoonRadarrTagIds:
           type: array
           items:
@@ -1576,6 +1581,11 @@ components:
         comingSoonIncludeMidSeason:
           type: boolean
           description: 'Also include TV shows whose next episode is mid-season (default false: season premieres only)'
+          default: false
+          nullable: true
+        imdbSkipNewsLists:
+          type: boolean
+          description: 'IMDb random lists: never pick news-style lists, matched on list title (default false)'
           default: false
           nullable: true
         comingSoonRadarrTagIds:
@@ -2534,6 +2544,10 @@ components:
           type: boolean
           description: 'Also include TV shows whose next episode is mid-season (default false: season premieres only)'
           default: false
+          nullable: true
+        imdbSkipNewsLists:
+          type: boolean
+          description: 'IMDb random lists: never pick news-style lists, matched on list title (default false)'
           nullable: true
         comingSoonRadarrTagIds:
           type: array
@@ -3846,6 +3860,10 @@ components:
           enum: [leave, strip, add]
           description: '" Collection" suffix on the Plex title. leave (default) never renames; strip removes it; add appends it.'
           example: 'leave'
+        resetSortTitle:
+          type: boolean
+          description: 'Clears the sort title override and hands the sort title back to Agregarr on the next sync, including one set outside Agregarr. Not stored.'
+          example: true
         collectionRatingKey:
           type: string
           description: 'Plex collection rating key'
@@ -4329,6 +4347,28 @@ components:
           description: 'Whether currently using system defaults (hasDefaults && !hasCustomMappings)'
           example: true
 
+    OverlayLayerOverride:
+      type: object
+      description: 'Per-library target choices for a layer. A target without an entry follows the template.'
+      properties:
+        templateId:
+          type: integer
+        targets:
+          type: object
+          properties:
+            main:
+              type: string
+              enum: ['on', 'off']
+            season:
+              type: string
+              enum: ['on', 'off']
+            episode:
+              type: string
+              enum: ['on', 'off']
+      required:
+        - templateId
+        - targets
+
     OverlayLibraryConfig:
       type: object
       description: 'Configuration for which overlay templates are applied to a specific library'
@@ -4385,6 +4425,10 @@ components:
                     type: number
                     description: 'For rating badges - minimum rating to display'
                     example: 7.0
+        layerOverrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/OverlayLayerOverride'
         fullSyncTargets:
           type: array
           description: 'Artwork types processed by manual and scheduled full overlay syncs'
@@ -7851,6 +7895,10 @@ paths:
                   running:
                     type: boolean
                     description: Whether a sync is currently running
+                    example: true
+                  busy:
+                    type: boolean
+                    description: Whether a sync is running or queued, or a rotation apply is running
                     example: true
                   currentStage:
                     type: string
@@ -16535,6 +16583,10 @@ paths:
                           minimumRating:
                             type: number
                             description: For rating badges - minimum rating to display
+                layerOverrides:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/OverlayLayerOverride'
                 fullSyncTargets:
                   type: array
                   description: Artwork types processed by full overlay syncs

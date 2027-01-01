@@ -23,7 +23,7 @@ import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
 import { loadIconFile } from './iconManager';
-import { applyTemplate } from './posterTemplates';
+import { applyTemplate, resolveActiveTemplateId } from './posterTemplates';
 import { sourceColorsService } from './services/SourceColorsService';
 
 // Import Canvas with fallback handling
@@ -1995,13 +1995,10 @@ export async function generatePosterBuffer(
 
     // Template-based poster generation (undefined/null = default template, number = specific template)
     try {
-      let templateId = config.autoPosterTemplate;
+      let templateId = await resolveActiveTemplateId(config.autoPosterTemplate);
 
       // If autoPosterTemplate is undefined or null, find and use the default template
-      if (
-        config.autoPosterTemplate === undefined ||
-        config.autoPosterTemplate === null
-      ) {
+      if (templateId === undefined || templateId === null) {
         const templateRepository = getRepository(PosterTemplate);
 
         const defaultTemplate = await templateRepository.findOne({

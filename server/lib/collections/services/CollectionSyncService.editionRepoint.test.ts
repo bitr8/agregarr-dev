@@ -1,12 +1,15 @@
 import type PlexAPI from '@server/api/plexapi';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { collectionSyncService } from './CollectionSyncService';
 
 const state = vi.hoisted(() => ({
   rows: [] as Record<string, unknown>[],
   configs: [] as Record<string, unknown>[],
 }));
-const cleanup = vi.hoisted(() => vi.fn(async () => true));
+const cleanup = vi.hoisted(() =>
+  vi.fn<(...a: unknown[]) => Promise<boolean>>(async () => true)
+);
+const roots = vi.hoisted(() => ({ map: {} as Record<string, string> }));
 
 vi.mock('@server/lib/settings', () => ({
   getSettings: () => ({ plex: { collectionConfigs: state.configs } }),
@@ -14,18 +17,26 @@ vi.mock('@server/lib/settings', () => ({
 vi.mock('@server/datasource', () => ({
   getRepository: () => ({
     createQueryBuilder: () => ({
-      where: () => ({ getMany: async () => state.rows }),
+      where: (sql: string) => ({
+        getMany: async () =>
+          sql.includes('pendingRealRatingKey IS NOT NULL')
+            ? state.rows.filter((r) => r.pendingRealRatingKey != null)
+            : state.rows,
+      }),
     }),
   }),
 }));
 vi.mock('@server/api/themoviedb', () => ({ default: class {} }));
 vi.mock('@server/lib/placeholders/services/PlaceholderCleanup', () => ({
   cleanupPlaceholderForRealContent: cleanup,
-  rootOf: () => '/root',
+  rootOf: (configId: string) => roots.map[configId] ?? '/root',
   removeGhostEntries: vi.fn(),
 }));
 vi.mock('@server/lib/placeholders/placeholderManager', () => ({
-  resolveRecordPath: (_root: string, p: string) => '/root/' + p,
+  resolveRecordPath: (root: string, p: string) => {
+    if (p.includes('..')) throw new Error('escapes root');
+    return root + '/' + p;
+  },
 }));
 vi.mock('@server/lib/placeholders/helpers/placeholderPathHelpers', () => ({
   getPlaceholderRootFolder: () => '/root',
@@ -67,6 +78,7 @@ const plexWith = (
 
 beforeEach(() => {
   cleanup.mockClear();
+  roots.map = {};
   state.rows = [
     {
       configId: 'cfg',
@@ -220,11 +232,170 @@ it('cleans up an unknown-ratingKey edition once every config synced this run', a
   expect(cleanup).toHaveBeenCalled();
 });
 
-it('does not let a custom-scheduled owner block an unknown-ratingKey edition', async () => {
+it('cleans up an unknown-ratingKey edition when the custom-scheduled owner already holds the real show', async () => {
+  state.rows[0].plexRatingKey = null;
+  state.configs[0].lastSyncedAt = '2026-11-27T00:00:00.000Z';
+  state.configs[0].customSyncSchedule = { enabled: true };
+  const plex = plexWith(['200']);
+  await run(plex);
+  expect(cleanup).toHaveBeenCalledTimes(1);
+});
+
+it('waits on an unknown-ratingKey edition when every owner is custom-scheduled and the real show is not in the collection', async () => {
   state.rows[0].plexRatingKey = null;
   state.configs[0].lastSyncedAt = '2026-11-27T00:00:00.000Z';
   state.configs[0].customSyncSchedule = { enabled: true };
   const plex = plexWith([]);
   await run(plex);
-  expect(cleanup).toHaveBeenCalled();
+  expect(cleanup).not.toHaveBeenCalled();
+});
+
+it('waits when a custom-scheduled co-owner lacks the real show even though the other owner synced', async () => {
+  state.rows[0].plexRatingKey = null;
+  state.rows.push({ ...state.rows[0], configId: 'cfg2' });
+  state.configs.push({
+    id: 'cfg2',
+    collectionRatingKey: '10',
+    libraryId: '1',
+    lastSyncedAt: '2026-11-27T00:00:00.000Z',
+    customSyncSchedule: { enabled: true },
+  });
+  const plex = plexWith({ '9': [], '10': [] });
+  await run(plex);
+  expect(cleanup).not.toHaveBeenCalled();
+});
+
+it('waits on an unknown-ratingKey edition when the membership read throws', async () => {
+  state.rows[0].plexRatingKey = null;
+  state.configs[0].lastSyncedAt = '2026-11-27T00:00:00.000Z';
+  const plex = plexWith(new Error('plex down'));
+  await run(plex);
+  expect(cleanup).not.toHaveBeenCalled();
+});
+
+it('cleans up an unknown-ratingKey edition when the owner has no collections', async () => {
+  state.rows[0].plexRatingKey = null;
+  state.configs[0] = {
+    id: 'cfg',
+    libraryId: '1',
+    lastSyncedAt: '2026-11-27T00:00:00.000Z',
+  };
+  const plex = plexWith([]);
+  await run(plex);
+  expect(cleanup).toHaveBeenCalledTimes(1);
+});
+
+it('treats identical relative paths in different TV roots as separate placeholders', async () => {
+  roots.map = { cfgA: '/rootA', cfgB: '/rootB' };
+  state.rows = [
+    { ...state.rows[0], configId: 'cfgA' },
+    { ...state.rows[0], configId: 'cfgB', pendingRealRatingKey: '300' },
+  ];
+  state.configs = [
+    {
+      id: 'cfgA',
+      collectionRatingKey: '9',
+      libraryId: '1',
+      lastSyncedAt: RUN_START,
+    },
+    {
+      id: 'cfgB',
+      collectionRatingKey: '10',
+      libraryId: '2',
+      lastSyncedAt: RUN_START,
+    },
+  ];
+  const plex = plexWith({ '9': [], '10': [] });
+  await run(plex);
+  const paths = cleanup.mock.calls.map((c) => (c as unknown[])[1]);
+  expect(paths).toEqual([
+    '/rootA/Show {edition-Trailer}',
+    '/rootB/Show {edition-Trailer}',
+  ]);
+});
+
+it('skips only a row whose stored path escapes its root', async () => {
+  state.rows = [
+    { ...state.rows[0], placeholderPath: '../evil', tmdbId: 7 },
+    { ...state.rows[0] },
+  ];
+  const plex = plexWith([]);
+  await run(plex);
+  expect(cleanup).toHaveBeenCalledTimes(1);
+  expect(cleanup.mock.calls[0][1]).toBe('/root/Show {edition-Trailer}');
+});
+
+describe('shared tmdbId across roots', () => {
+  beforeEach(() => {
+    roots.map = { cfgA: '/rootA', cfgB: '/rootB' };
+    state.rows = [
+      { ...state.rows[0], configId: 'cfgA' },
+      { ...state.rows[0], configId: 'cfgB', pendingRealRatingKey: '300' },
+    ];
+    state.configs = [
+      {
+        id: 'cfgA',
+        collectionRatingKey: '9',
+        libraryId: '1',
+        lastSyncedAt: RUN_START,
+      },
+      {
+        id: 'cfgB',
+        collectionRatingKey: '10',
+        libraryId: '2',
+        lastSyncedAt: RUN_START,
+      },
+    ];
+  });
+
+  it('still cleans root A, path-scoped, when root B fails its gate', async () => {
+    const plex = plexWith({ '9': [], '10': [] });
+    const getMetadata = plex.getMetadata as ReturnType<typeof vi.fn>;
+    const orig = getMetadata.getMockImplementation() as (
+      ...a: unknown[]
+    ) => Promise<unknown>;
+    getMetadata.mockImplementation(async (rk: string, o?: never) =>
+      rk === '300'
+        ? { type: 'show', Guid: [{ id: 'tmdb://999' }] }
+        : orig(rk, o)
+    );
+    await run(plex);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(cleanup.mock.calls[0]).toEqual([
+      1,
+      '/rootA/Show {edition-Trailer}',
+      'tv',
+      plex,
+      '100',
+      { scopeToPath: true },
+    ]);
+  });
+
+  it('cleans both roots, each path-scoped, when both pass', async () => {
+    const plex = plexWith({ '9': [], '10': [] });
+    await run(plex);
+    expect(cleanup).toHaveBeenCalledTimes(2);
+    for (const c of cleanup.mock.calls) {
+      expect((c as unknown[])[5]).toEqual({ scopeToPath: true });
+    }
+  });
+
+  it('cleans root A when root B has no pending real show (still a live placeholder)', async () => {
+    state.rows[1].pendingRealRatingKey = null;
+    const plex = plexWith({ '9': [], '10': [] });
+    await run(plex);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(cleanup.mock.calls[0][1]).toBe('/rootA/Show {edition-Trailer}');
+    expect((cleanup.mock.calls[0] as unknown[])[5]).toEqual({
+      scopeToPath: true,
+    });
+  });
+});
+
+it('never removes the real show when its key was stored as the placeholder key', async () => {
+  state.rows[0].plexRatingKey = '200';
+  const plex = plexWith(['200']);
+  await run(plex);
+  expect(plex.removeItemFromCollection).not.toHaveBeenCalled();
+  expect(cleanup).toHaveBeenCalledTimes(1);
 });

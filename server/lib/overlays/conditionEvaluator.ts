@@ -165,7 +165,11 @@ export function evaluateConditionDetailed(
 
 const anyString = (value: unknown, test: (item: string) => boolean): boolean =>
   Array.isArray(value)
-    ? value.some((item) => typeof item === 'string' && test(item))
+    ? value.some(
+        (item) =>
+          (typeof item === 'string' || typeof item === 'number') &&
+          test(String(item))
+      )
     : typeof value === 'string' && test(value);
 
 /**
@@ -207,8 +211,8 @@ function evaluateRule(
       if (Array.isArray(value) && typeof conditionValue === 'string') {
         return value.some(
           (item) =>
-            typeof item === 'string' &&
-            item.toLowerCase() === conditionValue.toLowerCase()
+            (typeof item === 'string' || typeof item === 'number') &&
+            String(item).toLowerCase() === conditionValue.toLowerCase()
         );
       }
       // Case-insensitive comparison for strings
@@ -221,8 +225,8 @@ function evaluateRule(
       if (Array.isArray(value) && typeof conditionValue === 'string') {
         return !value.some(
           (item) =>
-            typeof item === 'string' &&
-            item.toLowerCase() === conditionValue.toLowerCase()
+            (typeof item === 'string' || typeof item === 'number') &&
+            String(item).toLowerCase() === conditionValue.toLowerCase()
         );
       }
       // Case-insensitive comparison for strings
@@ -287,8 +291,8 @@ function evaluateRule(
       if (Array.isArray(value) && typeof conditionValue === 'string') {
         return value.some(
           (item) =>
-            typeof item === 'string' &&
-            item.toLowerCase().includes(conditionValue.toLowerCase())
+            (typeof item === 'string' || typeof item === 'number') &&
+            String(item).toLowerCase().includes(conditionValue.toLowerCase())
         );
       }
       return (
@@ -301,8 +305,8 @@ function evaluateRule(
       if (Array.isArray(value) && typeof conditionValue === 'string') {
         return !value.some(
           (item) =>
-            typeof item === 'string' &&
-            item.toLowerCase().includes(conditionValue.toLowerCase())
+            (typeof item === 'string' || typeof item === 'number') &&
+            String(item).toLowerCase().includes(conditionValue.toLowerCase())
         );
       }
       return (

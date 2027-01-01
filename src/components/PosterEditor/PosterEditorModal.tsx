@@ -25,9 +25,11 @@ import { useToasts } from 'react-toast-notifications';
 import useSWR from 'swr';
 import { LayerPanel } from './LayerPanel';
 import { PosterCanvas, type PosterCanvasRef } from './PosterCanvas';
+import { fetchPreviewPosters } from './previewPosters';
 
 const messages = defineMessages({
   previewValue: 'Preview Value',
+  previewPostersFailed: 'Failed to load preview posters',
   createPosterTitle: 'Create Poster',
   createTemplateTitle: 'Create Template',
   editPosterTitle: 'Edit Poster',
@@ -155,6 +157,7 @@ export interface PreviewCollectionConfig {
   sourceName?: string;
   posterUrls?: string[];
   totalItems?: number;
+  posterUrlsSettled?: boolean;
 }
 
 export interface PosterEditorModalProps {
@@ -271,6 +274,7 @@ export const PosterEditorModal: React.FC<PosterEditorModalProps> = ({
     useState<string>('');
   const [previewPosterUrls, setPreviewPosterUrls] = useState<string[]>([]);
   const [previewTotalItems, setPreviewTotalItems] = useState<number>(0);
+  const [previewPostersSettled, setPreviewPostersSettled] = useState(false);
 
   // Use external config if provided, otherwise use internal state
   const rawPreviewCollectionConfig =
@@ -289,8 +293,14 @@ export const PosterEditorModal: React.FC<PosterEditorModalProps> = ({
         rawPreviewCollectionConfig.name,
       posterUrls: previewPosterUrls,
       totalItems: previewTotalItems || previewPosterUrls.length,
+      posterUrlsSettled: previewPostersSettled,
     };
-  }, [rawPreviewCollectionConfig, previewPosterUrls, previewTotalItems]);
+  }, [
+    rawPreviewCollectionConfig,
+    previewPosterUrls,
+    previewTotalItems,
+    previewPostersSettled,
+  ]);
   const setPreviewCollectionConfig =
     externalSetPreviewConfig || setInternalPreviewConfig;
 
@@ -633,6 +643,7 @@ export const PosterEditorModal: React.FC<PosterEditorModalProps> = ({
 
   // Fetch poster URLs when a collection is selected for preview
   useEffect(() => {
+    setPreviewPostersSettled(false);
     if (!selectedPreviewCollectionId || !isOpen) {
       setPreviewPosterUrls([]);
       return;
@@ -647,27 +658,38 @@ export const PosterEditorModal: React.FC<PosterEditorModalProps> = ({
       return;
     }
 
-    const fetchPosterUrls = async () => {
-      try {
-        const response = await fetch(
-          `/api/v1/posters/collection-posters/${encodeURIComponent(
-            selected.id
-          )}?source=${selected.source}&limit=12`
-        );
-        if (response.ok) {
-          const data = await response.json();
-          setPreviewPosterUrls(data.posterUrls || []);
-          setPreviewTotalItems(data.totalItems ?? data.posterUrls?.length ?? 0);
-        } else {
-          setPreviewPosterUrls([]);
-        }
-      } catch (error) {
+    let stale = false;
+    fetchPreviewPosters(
+      `/api/v1/posters/collection-posters/${encodeURIComponent(
+        selected.id
+      )}?source=${selected.source}&limit=12`
+    )
+      .then((result) => {
+        if (stale) return;
+        setPreviewPosterUrls(result.posterUrls);
+        setPreviewTotalItems(result.totalItems);
+        setPreviewPostersSettled(true);
+      })
+      .catch(() => {
+        if (stale) return;
         setPreviewPosterUrls([]);
-      }
-    };
+        setPreviewPostersSettled(true);
+        addToast(intl.formatMessage(messages.previewPostersFailed), {
+          appearance: 'error',
+          autoDismiss: true,
+        });
+      });
 
-    fetchPosterUrls();
-  }, [selectedPreviewCollectionId, allPreviewCollections, isOpen]);
+    return () => {
+      stale = true;
+    };
+  }, [
+    selectedPreviewCollectionId,
+    allPreviewCollections,
+    isOpen,
+    addToast,
+    intl,
+  ]);
 
   const handleSave = useCallback(async () => {
     if (!name.trim()) {

@@ -49,7 +49,10 @@ import { TracearrStatsCollectionSync } from '@server/lib/collections/sources/tra
 import { TraktCollectionSync } from '@server/lib/collections/sources/trakt';
 import { TvdbCollectionSync } from '@server/lib/collections/sources/tvdb';
 import { requireAnimeLibraryItems } from '@server/lib/collections/utils/AnimeProviderIndex';
+import { applyCustomPoster } from '@server/lib/collections/utils/customPoster';
+import { extractImdbListTitle } from '@server/lib/collections/utils/imdbListTitle';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
+import type { MaintainerrFetch } from '@server/lib/overlays/OverlayLibraryService';
 import type { CollectionItemWithPoster } from '@server/lib/posterGeneration';
 import { generatePoster } from '@server/lib/posterStorage';
 import type {
@@ -87,6 +90,7 @@ interface CollectionUpdateOptions {
   config: MultiSourceCollectionConfig;
   existingTitle?: string;
   existingTitleSort?: string;
+  fetchMaintainerr?: MaintainerrFetch;
 }
 
 interface MetadataUpdateOptions {
@@ -600,7 +604,8 @@ export class MultiSourceOrchestrator {
         configForSync,
         plexClient,
         allCollections,
-        processedCollectionKeys
+        processedCollectionKeys,
+        options?.fetchMaintainerr
       );
 
       // Process missing items if enabled
@@ -1451,7 +1456,8 @@ export class MultiSourceOrchestrator {
     config: MultiSourceCollectionConfig,
     plexClient: PlexAPI,
     allCollections: PlexCollection[],
-    processedCollectionKeys?: Set<string>
+    processedCollectionKeys?: Set<string>,
+    fetchMaintainerr?: MaintainerrFetch
   ): Promise<{ created: number; updated: number }> {
     const mediaType = getMediaTypeFromLibrary(config.libraryId);
     const customLabel =
@@ -1491,6 +1497,7 @@ export class MultiSourceOrchestrator {
       processedCollectionKeys,
       libraryKey: config.libraryId,
       config,
+      fetchMaintainerr,
     };
 
     // Use standard collection creation/update pipeline
@@ -2246,7 +2253,8 @@ export class MultiSourceOrchestrator {
           // Apply overlays only to collection items
           await overlayLibraryService.applyOverlaysToCollectionItems(
             itemRatingKeys,
-            options.libraryKey
+            options.libraryKey,
+            { fetchMaintainerr: options.fetchMaintainerr }
           );
         }
       } catch (overlayError) {
@@ -2319,8 +2327,16 @@ export class MultiSourceOrchestrator {
       );
     }
 
-    // Generate poster if autoPoster is enabled
-    if (options.config.autoPoster !== false) {
+    if (options.config.autoPoster === false) {
+      // Only without an auto poster, which would replace it and re-upload both each sync
+      await applyCustomPoster(plexClient, collectionRatingKey, {
+        customPoster: options.customPoster,
+        libraryKey: options.libraryKey,
+        configId: options.config.id,
+        collectionName: options.config.name,
+        logLabel: 'Multi-Source Orchestrator',
+      });
+    } else {
       await this.generateMultiSourcePoster(
         options.config,
         collectionRatingKey,
@@ -3238,36 +3254,14 @@ export class MultiSourceOrchestrator {
         }
 
         case 'imdb': {
-          // Scrape title from IMDb HTML page
-          const axios = (await import('axios')).default;
+          const { ImdbAxiosClient } = await import(
+            '@server/lib/collections/utils/ImdbAxiosClient'
+          );
+          const axios = await ImdbAxiosClient.getInstance();
           const response = await axios.get(source.customUrl, {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            },
-            timeout: 10000,
+            timeout: 15000,
           });
-
-          const titleMatch = response.data.match(/<title>([^<]+)<\/title>/i);
-          if (titleMatch) {
-            let extractedTitle = titleMatch[1].replace(' - IMDb', '').trim();
-            // Decode HTML entities
-            extractedTitle = extractedTitle
-              .replace(/&lrm;/g, '')
-              .replace(/&rlm;/g, '')
-              .replace(/&bull;/g, '•')
-              .replace(/&ndash;/g, '–')
-              .replace(/&mdash;/g, '—')
-              .replace(/&hellip;/g, '…')
-              .replace(/&quot;/g, '"')
-              .replace(/&#0?39;/g, "'")
-              .replace(/&#x27;/g, "'")
-              .replace(/&amp;/g, '&')
-              .replace(/&lt;/g, '<')
-              .replace(/&gt;/g, '>');
-            return extractedTitle;
-          }
-          return 'IMDb List';
+          return extractImdbListTitle(response.data) ?? 'IMDb List';
         }
 
         case 'letterboxd': {
@@ -3373,6 +3367,12 @@ export class MultiSourceOrchestrator {
 
           if (!parsedUrl) {
             return 'MDBList List';
+          }
+
+          if (parsedUrl.type !== 'user') {
+            return (
+              (await mdblistClient.getListName(parsedUrl)) ?? 'MDBList List'
+            );
           }
 
           // Try to get list title from metadata

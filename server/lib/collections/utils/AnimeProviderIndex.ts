@@ -1,4 +1,8 @@
-import { getAllValues, lookupByMal } from '@server/api/animeIds';
+import {
+  aniListIdForMal,
+  lookupByMal,
+  type AnimeProviderIds,
+} from '@server/api/animeIds';
 import type { LibraryItemsCache } from '@server/lib/collections/core/CollectionUtilities';
 
 /**
@@ -25,6 +29,7 @@ export interface ProviderIndexEntry {
   ratingKey: string;
   title: string;
   libraryKey: string;
+  tmdbId?: number;
   tvdbId?: number;
 }
 
@@ -32,9 +37,20 @@ export interface ProviderIndexEntry {
  * Provider index containing maps for IMDb, TMDB, and TVDB lookups
  */
 export interface ProviderIndex {
+  anilist: Map<string, ProviderIndexEntry>;
   imdb: Map<string, ProviderIndexEntry>;
   tmdb: Map<string, ProviderIndexEntry>;
   tvdb: Map<string, ProviderIndexEntry>;
+}
+
+const TMDB_GUID = /(?:^|agents\.themoviedb:\/\/|tmdb:\/\/)(\d+)\b/i;
+const TVDB_GUID = /(?:^|agents\.thetvdb:\/\/|tvdb:\/\/)(\d+)\b/i;
+
+function firstProviderId(guids: string[], pattern: RegExp) {
+  for (const guid of guids) {
+    const match = guid.match(pattern);
+    if (match) return Number(match[1]);
+  }
 }
 
 /**
@@ -42,16 +58,18 @@ export interface ProviderIndex {
  * Shared between AniList and MyAnimeList collection sources.
  *
  * Indexes library items by their TMDb, IMDb, and TVDB IDs (extracted from Plex GUIDs)
- * and also resolves MyAnimeList agent GUIDs via the PlexAniBridge mapping.
+ * and also resolves MyAnimeList agent GUIDs via the AniBridge mapping.
  */
 export function buildProviderIndex(
-  libraryCache?: LibraryItemsCache
+  libraryCache: LibraryItemsCache | undefined,
+  mediaType: 'movie' | 'tv'
 ): ProviderIndex {
+  const anilist = new Map<string, ProviderIndexEntry>();
   const imdb = new Map<string, ProviderIndexEntry>();
   const tmdb = new Map<string, ProviderIndexEntry>();
   const tvdb = new Map<string, ProviderIndexEntry>();
 
-  if (!libraryCache) return { imdb, tmdb, tvdb };
+  if (!libraryCache) return { anilist, imdb, tmdb, tvdb };
 
   const extractGuidString = (g: string | PlexGuid | undefined): string | null =>
     typeof g === 'string' ? g : g && typeof g.id === 'string' ? g.id : null;
@@ -71,107 +89,48 @@ export function buildProviderIndex(
           : []),
       ];
 
-      // Extract tvdbId for this item to include in all index entries
-      let itemTvdbId: number | undefined;
-      for (const g of allGuidStrings) {
-        const mTvdbId = g.match(/(?:^|agents\.thetvdb:\/\/|tvdb:\/\/)(\d+)\b/i);
-        if (mTvdbId) {
-          itemTvdbId = parseInt(mTvdbId[1], 10);
-          break;
-        }
-      }
+      const item = {
+        ratingKey: it.ratingKey,
+        title: it.title,
+        libraryKey: libKey,
+        tmdbId: firstProviderId(allGuidStrings, TMDB_GUID),
+        tvdbId: firstProviderId(allGuidStrings, TVDB_GUID),
+      };
 
       for (const g of allGuidStrings) {
-        // Common forms:
-        //   tmdb://12345
-        //   com.plexapp.agents.themoviedb://12345?lang=en
-        //   tvdb://12345
-        //   com.plexapp.agents.thetvdb://12345?lang=en
-        //   imdb://tt1234567
-        //   com.plexapp.agents.imdb://tt1234567?lang=en
-        //   com.plexapp.agents.myanimelist://12345 (anime-specific)
-
-        const mTmdb = g.match(
-          /(?:^|agents\.themoviedb:\/\/|tmdb:\/\/)(\d+)\b/i
-        );
-        if (mTmdb)
-          tmdb.set(mTmdb[1], {
-            ratingKey: it.ratingKey,
-            title: it.title,
-            libraryKey: libKey,
-            tvdbId: itemTvdbId,
-          });
+        const mTmdb = g.match(TMDB_GUID);
+        if (mTmdb) tmdb.set(mTmdb[1], item);
 
         const mImdb = g.match(/(?:^|agents\.imdb:\/\/|imdb:\/\/)(tt\d{6,})\b/i);
-        if (mImdb)
-          imdb.set(mImdb[1].toLowerCase(), {
-            ratingKey: it.ratingKey,
-            title: it.title,
-            libraryKey: libKey,
-            tvdbId: itemTvdbId,
-          });
+        if (mImdb) imdb.set(mImdb[1].toLowerCase(), item);
 
-        const mTvdb = g.match(/(?:^|agents\.thetvdb:\/\/|tvdb:\/\/)(\d+)\b/i);
-        if (mTvdb)
-          tvdb.set(mTvdb[1], {
-            ratingKey: it.ratingKey,
-            title: it.title,
-            libraryKey: libKey,
-            tvdbId: itemTvdbId,
-          });
+        const mTvdb = g.match(TVDB_GUID);
+        if (mTvdb) tvdb.set(mTvdb[1], item);
 
         // MyAnimeList Agent: com.plexapp.agents.myanimelist://{mal_id}
         const mMalAgent = g.match(/myanimelist:\/\/(\d+)/i);
         if (mMalAgent) {
           const malId = parseInt(mMalAgent[1]);
-          const map = lookupByMal(malId);
-          if (map) {
-            // Add all available IDs from PlexAniBridge mapping
-            if (map.tvdb_id) {
-              tvdb.set(String(map.tvdb_id), {
-                ratingKey: it.ratingKey,
-                title: it.title,
-                libraryKey: libKey,
-                tvdbId: itemTvdbId ?? Number(map.tvdb_id),
-              });
-            }
-            if (map.tmdb_show_id) {
-              tmdb.set(String(map.tmdb_show_id), {
-                ratingKey: it.ratingKey,
-                title: it.title,
-                libraryKey: libKey,
-                tvdbId:
-                  itemTvdbId ?? (map.tvdb_id ? Number(map.tvdb_id) : undefined),
-              });
-            }
-            // tmdb_movie_id can be array - add all values
-            const tmdbMovieIds = getAllValues(map.tmdb_movie_id);
-            for (const mid of tmdbMovieIds) {
-              tmdb.set(String(mid), {
-                ratingKey: it.ratingKey,
-                title: it.title,
-                libraryKey: libKey,
-                tvdbId: itemTvdbId,
-              });
-            }
-            // imdb_id can be array - add all values
-            const imdbIds = getAllValues(map.imdb_id);
-            for (const iid of imdbIds) {
-              imdb.set(iid.toLowerCase(), {
-                ratingKey: it.ratingKey,
-                title: it.title,
-                libraryKey: libKey,
-                tvdbId:
-                  itemTvdbId ?? (map.tvdb_id ? Number(map.tvdb_id) : undefined),
-              });
-            }
-          }
+          const ids = lookupByMal(malId, mediaType);
+          const hit = {
+            ...item,
+            tmdbId: item.tmdbId ?? (ids?.tmdb ? Number(ids.tmdb) : undefined),
+            tvdbId:
+              mediaType === 'tv'
+                ? item.tvdbId ?? (ids?.tvdb ? Number(ids.tvdb) : undefined)
+                : undefined,
+          };
+          const alias = aniListIdForMal(malId);
+          if (alias) anilist.set(alias, hit);
+          if (ids?.tmdb) tmdb.set(ids.tmdb, hit);
+          if (ids?.tvdb) tvdb.set(ids.tvdb, hit);
+          if (ids?.imdb) imdb.set(ids.imdb, hit);
         }
       }
     }
   }
 
-  return { imdb, tmdb, tvdb };
+  return { anilist, imdb, tmdb, tvdb };
 }
 
 export function requireAnimeLibraryItems(
@@ -188,7 +147,48 @@ export function requireAnimeLibraryItems(
 
 export function buildLibraryProviderIndex(
   libraryCache: LibraryItemsCache | undefined,
-  libraryId: string | string[]
+  libraryId: string | string[],
+  mediaType: 'movie' | 'tv'
 ): ProviderIndex {
-  return buildProviderIndex(requireAnimeLibraryItems(libraryCache, libraryId));
+  return buildProviderIndex(
+    requireAnimeLibraryItems(libraryCache, libraryId),
+    mediaType
+  );
+}
+
+export function findMappedAnime(
+  index: ProviderIndex,
+  ids?: AnimeProviderIds | null
+) {
+  if (!ids) return undefined;
+  const direct =
+    (ids.tvdb ? index.tvdb.get(ids.tvdb) : undefined) ??
+    (ids.tmdb ? index.tmdb.get(ids.tmdb) : undefined) ??
+    (ids.imdb ? index.imdb.get(ids.imdb) : undefined);
+  if (direct || !ids.plexFallback) return direct;
+
+  // A borrowed ID must never override the item's own ID from the direct provider.
+  const { provider, id } = ids.plexFallback;
+  const hit = index[provider].get(id);
+  const directId = provider === 'tmdb' ? hit?.tvdbId : hit?.tmdbId;
+  return directId === undefined ? hit : undefined;
+}
+
+export async function resolveAnimeTmdbId(
+  ids: AnimeProviderIds,
+  type: 'movie' | 'tv'
+) {
+  if (ids.tmdb) return Number(ids.tmdb);
+  if (!ids.tvdb) return undefined;
+  try {
+    const TheMovieDb = (await import('@server/api/themoviedb')).default;
+    const result = await new TheMovieDb().getByExternalId({
+      externalId: Number(ids.tvdb),
+      type: 'tvdb',
+    });
+    const candidates = type === 'tv' ? result.tv_results : result.movie_results;
+    return candidates?.length === 1 ? candidates[0].id : undefined;
+  } catch {
+    return undefined;
+  }
 }

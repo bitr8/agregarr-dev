@@ -106,6 +106,18 @@ const SourceRankResetGuard = () => {
   return null;
 };
 
+const usesImdbRandomLists = (values: {
+  type?: string;
+  subtype?: string;
+  sources?: { type: string; subtype?: string }[];
+}): boolean => {
+  const isImdbRandom = (s: { type?: string; subtype?: string }) =>
+    s.type === 'imdb' && s.subtype === 'random';
+  return values.type === 'multi-source'
+    ? !!values.sources?.some(isImdbRandom)
+    : isImdbRandom(values);
+};
+
 const ROTATION_DEFAULT_INACTIVE_VISIBILITY = {
   usersHome: false,
   serverOwnerHome: false,
@@ -311,6 +323,9 @@ const messages = defineMessages({
   includeMidSeason: 'Include mid-season episodes (TV)',
   includeMidSeasonHelp:
     'Also list shows whose next episode airs inside the Days Ahead window, not just season premieres. These shows only appear if they are already in Plex, and no placeholder is created for them.',
+  skipNewsLists: 'Skip news-style lists',
+  skipNewsListsHelp:
+    "Never pick IMDb lists titled like news, such as What's New on Netflix, TV calendars or festival guides. Your own lists in imdb.txt (enabled=true) are not filtered.",
   releasedItems: 'Released Items',
   includeAllReleasedItems: 'Include all released items',
   includeAllReleasedItemsHelp:
@@ -2210,6 +2225,8 @@ const CollectionFormConfigForm = ({
           comingSoonIncludeMidSeason:
             (config as CollectionFormConfig).comingSoonIncludeMidSeason ??
             false,
+          imdbSkipNewsLists:
+            (config as CollectionFormConfig).imdbSkipNewsLists ?? false,
           // Direct download server selection
           directDownloadRadarrServerId:
             (config as CollectionFormConfig).directDownloadRadarrServerId ??
@@ -2891,6 +2908,9 @@ const CollectionFormConfigForm = ({
               values.type === 'comingsoon' && values.subtype === 'monitored'
                 ? values.comingSoonIncludeMidSeason
                 : undefined,
+            imdbSkipNewsLists: usesImdbRandomLists(values)
+              ? values.imdbSkipNewsLists
+              : undefined,
             selectionMode: isEssentials
               ? resolveSelectionMode(values.selectionMode, values.includeValues)
               : undefined,
@@ -4634,6 +4654,30 @@ const CollectionFormConfigForm = ({
                                 </div>
                               )}
 
+                            {usesImdbRandomLists(typedValues) && (
+                              <div className="form-row">
+                                <label
+                                  htmlFor="imdbSkipNewsLists"
+                                  className="text-label"
+                                >
+                                  {intl.formatMessage(messages.skipNewsLists)}
+                                </label>
+                                <div className="form-input-area">
+                                  <Field
+                                    type="checkbox"
+                                    id="imdbSkipNewsLists"
+                                    name="imdbSkipNewsLists"
+                                    className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                  />
+                                  <p className="mt-1 text-xs text-gray-400">
+                                    {intl.formatMessage(
+                                      messages.skipNewsListsHelp
+                                    )}
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+
                             {/* Placeholder Creation - show for external sources that can have missing items */}
                             {/* Hide for: overseerr, tautulli, recently_added, plex directors/actors, essentials */}
                             {typedValues.type &&
@@ -6042,6 +6086,7 @@ const CollectionFormConfigForm = ({
                           values.comingSoonSonarrRootFolder,
                         comingSoonIncludeMidSeason:
                           values.comingSoonIncludeMidSeason,
+                        imdbSkipNewsLists: values.imdbSkipNewsLists,
                         // Multi-source specific fields
                         isMultiSource: values.isMultiSource,
                         sources: values.sources as

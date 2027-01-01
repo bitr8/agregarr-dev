@@ -1,8 +1,6 @@
-import { getRepository } from '@server/datasource';
-import { PlaceholderItem } from '@server/entity/PlaceholderItem';
 import logger from '@server/logger';
 import path from 'path';
-import type { MigrationInterface } from 'typeorm';
+import type { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
  * Migration to convert placeholder paths from absolute to relative
@@ -23,14 +21,20 @@ export class ConvertPlaceholderPathsToRelative1765135349247
 {
   name = 'ConvertPlaceholderPathsToRelative1765135349247';
 
-  public async up(): Promise<void> {
+  public async up(queryRunner: QueryRunner): Promise<void> {
     logger.info('Converting placeholder paths from absolute to relative', {
       label: 'Migration',
     });
 
     try {
-      const repository = getRepository(PlaceholderItem);
-      const placeholders = await repository.find();
+      const placeholders: {
+        id: number;
+        title: string;
+        mediaType: string;
+        placeholderPath: string | null;
+      }[] = await queryRunner.query(
+        `SELECT "id", "title", "mediaType", "placeholderPath" FROM "coming_soon_item"`
+      );
 
       logger.info('Found placeholder records to convert', {
         label: 'Migration',
@@ -62,8 +66,10 @@ export class ConvertPlaceholderPathsToRelative1765135349247
         }
 
         if (relativePath && relativePath !== placeholder.placeholderPath) {
-          placeholder.placeholderPath = relativePath;
-          await repository.save(placeholder);
+          await queryRunner.query(
+            `UPDATE "coming_soon_item" SET "placeholderPath" = ? WHERE "id" = ?`,
+            [relativePath, placeholder.id]
+          );
           convertedCount++;
 
           logger.debug('Converted placeholder path to relative', {

@@ -452,6 +452,126 @@ class CollectionsQuickSync {
   }
 
   /**
+   * Ensure recent items that are still placeholders carry the exclusion label,
+   * so a late-indexed or re-added placeholder cannot leak into filtered hubs.
+   */
+  private async ensurePlaceholderLabels(
+    recentItems: PlexLibraryItem[],
+    libraryId: string,
+    plexClient: PlexAPI
+  ): Promise<void> {
+    try {
+      const settings = getSettings();
+      const configIds = (settings.plex.collectionConfigs ?? [])
+        .filter(
+          (c) =>
+            (Array.isArray(c.libraryId)
+              ? c.libraryId.includes(libraryId)
+              : c.libraryId === libraryId) && placeholdersEnabled(c)
+        )
+        .map((c) => c.id);
+      if (configIds.length === 0) return;
+
+      const { placeholderContextService } = await import(
+        '@server/lib/placeholders/services/PlaceholderContextService'
+      );
+      const libraryType = settings.plex.libraries?.find(
+        (l) => l.key === libraryId
+      )?.type;
+      const mediaType = libraryType === 'show' ? 'tv' : 'movie';
+      const records = (
+        await getRepository(ComingSoonItem)
+          .createQueryBuilder('placeholder')
+          .where('placeholder.mediaType = :mediaType', { mediaType })
+          .getMany()
+      ).filter((r) =>
+        configIds.includes(r.configId.replace(/-source-\d+$/, ''))
+      );
+      const dbRecordsByTmdb = new Map<number, typeof records>();
+      for (const r of records) {
+        const list = dbRecordsByTmdb.get(r.tmdbId) ?? [];
+        list.push(r);
+        dbRecordsByTmdb.set(r.tmdbId, list);
+      }
+      const editionTitles =
+        mediaType === 'tv'
+          ? ['trailer', 'placeholder', 'coming soon']
+          : ['trailer'];
+
+      for (const item of recentItems) {
+        const extended = item as PlexLibraryItem & {
+          childCount?: number;
+          Children?: { Metadata?: unknown[]; Directory?: unknown[] };
+          seasonCount?: number;
+          leafCount?: number;
+          Label?: { tag: string }[];
+        };
+        if (
+          extended.Label?.some(
+            (l) => l.tag?.toLowerCase() === 'trailer-placeholder'
+          )
+        ) {
+          continue;
+        }
+
+        const tmdbId = this.extractTmdbId(item);
+        const reason: 'db' | 'edition' | undefined =
+          tmdbId !== undefined &&
+          dbRecordsByTmdb
+            .get(tmdbId)
+            ?.some((r) => r.plexRatingKey === item.ratingKey)
+            ? 'db'
+            : editionTitles.includes(
+                extended.editionTitle?.toLowerCase().trim() ?? ''
+              )
+            ? 'edition'
+            : undefined;
+        if (!reason) continue;
+
+        if (
+          !placeholderContextService.isPlaceholderItem({
+            type: extended.type,
+            guid: extended.guid,
+            editionTitle: extended.editionTitle,
+            Guid: extended.Guid,
+            childCount: extended.childCount,
+            Children: extended.Children,
+            seasonCount: extended.seasonCount,
+            leafCount: extended.leafCount,
+          })
+        ) {
+          continue;
+        }
+
+        try {
+          await plexClient.addLabelToItem(
+            item.ratingKey,
+            'trailer-placeholder'
+          );
+          logger.info('Quick sync: applied missing placeholder label', {
+            label: 'Collections Quick Sync',
+            title: item.title,
+            ratingKey: item.ratingKey,
+            reason,
+          });
+        } catch (error) {
+          logger.warn('Quick sync: failed to apply placeholder label', {
+            label: 'Collections Quick Sync',
+            title: item.title,
+            ratingKey: item.ratingKey,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } catch (error) {
+      logger.warn('Quick sync: placeholder label check failed', {
+        label: 'Collections Quick Sync',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
    * Check recently added Plex items against placeholders and delete placeholders for real items
    * This prevents placeholder accumulation when real content is added
    */
@@ -466,6 +586,8 @@ class CollectionsQuickSync {
     itemsAdded: number;
     collectionsUpdated: number;
   }> {
+    await this.ensurePlaceholderLabels(recentItems, libraryId, plexClient);
+
     const placeholderRepository = getRepository(ComingSoonItem);
     const { placeholderContextService } = await import(
       '@server/lib/placeholders/services/PlaceholderContextService'

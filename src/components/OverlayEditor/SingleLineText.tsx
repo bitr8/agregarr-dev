@@ -5,7 +5,7 @@ import {
   singleLineAnchorX,
   singleLineFont,
   type SingleLineFontProps,
-} from './singleLineText';
+} from './normaliseSingleLine';
 
 interface SingleLineTextProps extends SingleLineFontProps {
   text: string;

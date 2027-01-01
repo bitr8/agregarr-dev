@@ -69,6 +69,7 @@ function withoutPlaceholderMedia(media: Media[]): Media[] {
 
 export class PlexEpisodeMediaScanner implements EpisodeMediaScanner {
   trailerRatingKeys: string[] = [];
+  listTruncated = false;
 
   constructor(private plexApi: PlexAPI) {}
 
@@ -78,7 +79,12 @@ export class PlexEpisodeMediaScanner implements EpisodeMediaScanner {
   ): Promise<EpisodeMediaInfo[]> {
     const startTime = Date.now();
 
-    const listed = await this.plexApi.getLibraryItemsByType(libraryId, 4);
+    this.listTruncated = false;
+    const listed = await this.plexApi.getLibraryItemsByType(libraryId, 4, {
+      onTruncated: () => {
+        this.listTruncated = true;
+      },
+    });
     this.trailerRatingKeys = [];
     const episodes: PlexLibraryItem[] = [];
     for (const ep of listed) {

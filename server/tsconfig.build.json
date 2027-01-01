@@ -1,4 +1,9 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["**/*.test.ts", "**/*.spec.ts", "migrationTests/**"]
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "migrationTests/**",
+    "vitest.setup.ts"
+  ]
 }

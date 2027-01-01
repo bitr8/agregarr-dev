@@ -274,6 +274,8 @@ class OverlayApplication {
 
       // Process each library
       let processed = 0;
+      const fetchMaintainerr = overlayLibraryService.maintainerrForJob();
+      const fetchSeerr = overlayLibraryService.seerrForJob();
 
       for (const config of targets) {
         if (this.cancelled) {
@@ -290,7 +292,9 @@ class OverlayApplication {
 
           await overlayLibraryService.applyOverlaysToLibrary(
             config.libraryId,
-            () => this.cancelled
+            () => this.cancelled,
+            fetchMaintainerr,
+            fetchSeerr
           );
 
           processed++;

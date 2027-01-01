@@ -60,6 +60,32 @@ export interface MDBListUserInfo {
   patreon_pledge: number;
 }
 
+export interface MDBListParsedUrl {
+  type: 'user' | 'list' | 'external' | 'official';
+  username?: string;
+  listName?: string;
+  listId?: number;
+  mediaType?: 'movie' | 'show';
+  chartParams?: Record<string, string>;
+}
+
+interface MDBListChartResponse {
+  error?: string | null;
+  results: {
+    rank: number;
+    title: string;
+    year: number | null;
+    ids: {
+      imdb?: string | null;
+      tmdb?: number | null;
+      tvdb?: number | null;
+    };
+  }[];
+}
+
+const JUSTWATCH_CHART_SLUG = 'justwatch-streaming-charts';
+const JUSTWATCH_CHART_PARAMS = ['locale', 'rank', 'provider', 'genre'];
+
 class MDBListAPI {
   private axios: AxiosInstance;
 
@@ -469,28 +495,124 @@ class MDBListAPI {
     }
   }
 
+  private async getJustWatchChart(
+    mediaType: 'movie' | 'show',
+    chartParams: Record<string, string> = {}
+  ): Promise<MDBListResponse> {
+    const { results, error } = await this.retryRequest(async () => {
+      const response = await this.axios.get<MDBListChartResponse>(
+        `/justwatch/streaming-charts/${mediaType}`,
+        { params: chartParams }
+      );
+      return response.data;
+    });
+
+    // A failed chart is cached and served as a 200 with no rows
+    if (error && results.length === 0) {
+      throw new Error(error);
+    }
+
+    const items = results.flatMap(({ rank, title, year, ids }) =>
+      ids.tmdb
+        ? [
+            {
+              id: ids.tmdb,
+              rank,
+              title,
+              adult: 0,
+              imdb_id: ids.imdb ?? '',
+              tvdb_id: ids.tvdb ?? 0,
+              language: '',
+              spoken_language: '',
+              release_year: year ?? 0,
+            },
+          ]
+        : []
+    );
+
+    return {
+      movies:
+        mediaType === 'movie'
+          ? items.map((item) => ({ ...item, mediatype: 'movie' as const }))
+          : [],
+      shows:
+        mediaType === 'show'
+          ? items.map((item) => ({ ...item, mediatype: 'show' as const }))
+          : [],
+    };
+  }
+
+  private async getItemsByPath(
+    path: string,
+    params: Record<string, string | number | undefined>
+  ): Promise<MDBListResponse> {
+    return this.retryRequest(async () => {
+      const response = await this.axios.get<MDBListResponse>(path, { params });
+      return response.data;
+    });
+  }
+
+  /**
+   * Get the name of a list that is addressed by ID or official slug
+   */
+  public async getListName(
+    parsedUrl: MDBListParsedUrl
+  ): Promise<string | null> {
+    const path = {
+      list: `/lists/${parsedUrl.listId}`,
+      external: `/external/lists/${parsedUrl.listId}`,
+      official: `/lists/official/${parsedUrl.listName}`,
+      user: null,
+    }[parsedUrl.type];
+    if (!path) return null;
+
+    const response = await this.axios.get<MDBListSummary[]>(path, {
+      params: { mediatype: parsedUrl.mediaType },
+    });
+    return response.data[0]?.name ?? null;
+  }
+
   /**
    * Parse a MDBList URL to extract useful information
    */
-  public parseListUrl(url: string): {
-    type: 'user' | 'list' | 'external';
-    username?: string;
-    listName?: string;
-    listId?: number;
-  } | null {
+  public parseListUrl(url: string): MDBListParsedUrl | null {
     try {
       // Expected formats:
       // - https://mdblist.com/lists/123456
       // - https://mdblist.com/lists/username/list-name
       // - https://mdblist.com/lists/external/12345
+      // - https://mdblist.com/lists/official/movies/trending
 
-      const listByIdMatch = url.match(/mdblist\.com\/lists\/(\d+)/);
-      const listByNameMatch = url.match(
-        /mdblist\.com\/lists\/([^/]+)\/([^/?]+)/
+      const { hostname, pathname, searchParams } = new URL(
+        /^https?:\/\//i.test(url) ? url : `https://${url}`
       );
-      const externalListMatch = url.match(
-        /mdblist\.com\/lists\/external\/(\d+)/
+      if (!/^(www\.)?mdblist\.com$/.test(hostname)) return null;
+
+      const officialListMatch = pathname.match(
+        /^\/lists\/official\/(?:(movies|shows)\/)?([^/]+)/
       );
+      if (officialListMatch) {
+        const [, media, listName] = officialListMatch;
+        return {
+          type: 'official',
+          listName,
+          mediaType: media
+            ? media === 'movies'
+              ? 'movie'
+              : 'show'
+            : undefined,
+          chartParams: Object.fromEntries(
+            JUSTWATCH_CHART_PARAMS.flatMap((key) => {
+              const value = searchParams.get(key);
+              return value ? [[key, value]] : [];
+            })
+          ),
+        };
+      }
+
+      const listByIdMatch = pathname.match(/^\/lists\/(\d+)/);
+      const listByNameMatch = pathname.match(/^\/lists\/([^/]+)\/([^/]+)/);
+      const externalListMatch = pathname.match(/^\/lists\/external\/(\d+)/);
 
       if (listByIdMatch) {
         return {
@@ -558,8 +680,33 @@ class MDBListAPI {
           options
         );
       } else if (parsedUrl.type === 'external' && parsedUrl.listId) {
-        // External lists use the same endpoint as regular lists
-        return await this.getListItems(parsedUrl.listId, options);
+        return await this.getItemsByPath(
+          `/external/lists/${parsedUrl.listId}/items`,
+          options
+        );
+      } else if (parsedUrl.type === 'official') {
+        // The official items endpoint ignores the chart's provider and locale
+        if (
+          parsedUrl.listName === JUSTWATCH_CHART_SLUG &&
+          parsedUrl.mediaType
+        ) {
+          return await this.getJustWatchChart(
+            parsedUrl.mediaType,
+            parsedUrl.chartParams
+          );
+        }
+        if (
+          parsedUrl.listName === JUSTWATCH_CHART_SLUG &&
+          Object.keys(parsedUrl.chartParams ?? {}).length > 0
+        ) {
+          throw new Error(
+            'Filtered streaming charts need /movies/ or /shows/ in the URL'
+          );
+        }
+        return await this.getItemsByPath(
+          `/lists/official/${parsedUrl.listName}/items`,
+          { ...options, mediatype: parsedUrl.mediaType }
+        );
       } else {
         throw new Error('Unable to determine list type from URL');
       }

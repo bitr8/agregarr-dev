@@ -148,21 +148,41 @@ describe('fetchImdbChart', () => {
       expect.any(Object)
     );
     expect(items).toEqual([
-      { imdbId: 'tt0903747', title: 'Breaking Bad', year: 2008, type: 'tv' },
+      {
+        imdbId: 'tt0903747',
+        title: 'Breaking Bad',
+        year: 2008,
+        type: 'tv',
+        rank: 1,
+      },
       {
         imdbId: 'tt5491994',
         title: 'Planet Earth II',
         year: 2016,
         type: 'tv',
+        rank: 2,
       },
-      { imdbId: 'tt0795176', title: 'Planet Earth', year: 2006, type: 'tv' },
+      {
+        imdbId: 'tt0795176',
+        title: 'Planet Earth',
+        year: 2006,
+        type: 'tv',
+        rank: 3,
+      },
       {
         imdbId: 'tt0185906',
         title: 'Band of Brothers',
         year: 2001,
         type: 'tv',
+        rank: 4,
       },
-      { imdbId: 'tt7366338', title: 'Chernobyl', year: 2019, type: 'tv' },
+      {
+        imdbId: 'tt7366338',
+        title: 'Chernobyl',
+        year: 2019,
+        type: 'tv',
+        rank: 5,
+      },
     ]);
   });
 
@@ -228,6 +248,7 @@ describe('ImdbAPI.getTopList', () => {
       title: 'Breaking Bad',
       year: 2008,
       type: 'tv',
+      rank: 1,
     });
   });
 });
@@ -314,39 +335,76 @@ describe('fetchImdbChart response validation', () => {
     );
   });
 
-  it('throws on a gapped/out-of-order rank sequence (e.g. [1, 3])', async () => {
-    vi.mocked(axios.post).mockResolvedValue({
+  const rankedResponse = (
+    ranks: (number | undefined)[],
+    total = ranks.length
+  ) => ({
+    data: {
       data: {
-        data: {
-          chartTitles: {
-            total: 2,
-            edges: [
-              {
-                currentRank: 1,
-                node: {
-                  id: 'tt0903747',
-                  titleText: { text: 'Breaking Bad' },
-                  releaseYear: { year: 2008 },
-                },
-              },
-              {
-                currentRank: 3,
-                node: {
-                  id: 'tt0795176',
-                  titleText: { text: 'Planet Earth' },
-                  releaseYear: { year: 2006 },
-                },
-              },
-            ],
-          },
+        chartTitles: {
+          total,
+          edges: ranks.map((currentRank, i) => ({
+            currentRank,
+            node: {
+              id: `tt${1000000 + i}`,
+              titleText: { text: `Movie ${i}` },
+              releaseYear: { year: 2000 },
+            },
+          })),
         },
       },
-      status: 200,
-    });
+    },
+    status: 200,
+  });
+
+  it('tolerates a gap in an otherwise increasing rank sequence and keeps the real rank', async () => {
+    vi.mocked(axios.post).mockResolvedValue(rankedResponse([1, 3, 4]));
+
+    const items = await fetchImdbChart('/chart/toptv/', 5);
+    expect(items.map((i) => i.rank)).toEqual([1, 3, 4]);
+  });
+
+  it.each([
+    ['out-of-order', [2, 1, 3]],
+    ['duplicate', [1, 2, 2]],
+    ['missing', [1, undefined, 3]],
+    ['non-integer', [1, 1.5, 3]],
+    ['non-positive', [0, 1, 2]],
+  ])('throws on a %s rank sequence', async (_name, ranks) => {
+    vi.mocked(axios.post).mockResolvedValue(rankedResponse(ranks));
 
     await expect(fetchImdbChart('/chart/toptv/', 5)).rejects.toThrow(
-      /out-of-order or gapped rank/i
+      /out-of-order, duplicate or missing rank/i
     );
+  });
+
+  it('throws when more than 5 ranks are missing', async () => {
+    vi.mocked(axios.post).mockResolvedValue(rankedResponse([1, 10]));
+
+    await expect(fetchImdbChart('/chart/toptv/', 5)).rejects.toThrow(
+      /missing ranks/i
+    );
+  });
+
+  it('throws on a chart that jumps far past the requested window', async () => {
+    const ranks = [1, ...Array.from({ length: 249 }, (_, i) => i + 300)];
+    vi.mocked(axios.post).mockResolvedValue(rankedResponse(ranks));
+
+    await expect(fetchImdbChart('/chart/top/', 250)).rejects.toThrow(
+      /missing ranks/i
+    );
+  });
+
+  it('returns every row IMDb sent, including ranks past the requested window', async () => {
+    const ranks = [
+      ...Array.from({ length: 238 }, (_, i) => i + 1),
+      ...Array.from({ length: 12 }, (_, i) => i + 240),
+    ];
+    vi.mocked(axios.post).mockResolvedValue(rankedResponse(ranks));
+
+    const items = await fetchImdbChart('/chart/top/', 250);
+    expect(items).toHaveLength(250);
+    expect(items[249].rank).toBe(251);
   });
 
   it('throws on a truncated tail (total 250, requested 250, got 249)', async () => {
@@ -432,5 +490,138 @@ describe('Top 250 cache resilience', () => {
 
     // The failed refresh must NOT have cleared the cache built by the first call.
     expect(second).toEqual({ isTop250: true, rank: 1 });
+  });
+
+  it('ranks by currentRank across a gap and ignores rows past 250', async () => {
+    const api = new ImdbAPI();
+    const ranks = [
+      ...Array.from({ length: 238 }, (_, i) => i + 1),
+      ...Array.from({ length: 12 }, (_, i) => i + 240),
+    ];
+    vi.mocked(axios.post).mockResolvedValue({
+      data: {
+        data: {
+          chartTitles: {
+            total: 250,
+            edges: ranks.map((currentRank) => ({
+              currentRank,
+              node: {
+                id: `tt${2000000 + currentRank}`,
+                titleText: { text: `Movie ${currentRank}` },
+                releaseYear: { year: 2000 },
+              },
+            })),
+          },
+        },
+      },
+      status: 200,
+    });
+
+    expect(await api.checkTop250('tt2000240', 'movie')).toEqual({
+      isTop250: true,
+      rank: 240,
+    });
+    expect(await api.checkTop250('tt2000238', 'movie')).toEqual({
+      isTop250: true,
+      rank: 238,
+    });
+    expect(await api.checkTop250('tt2000239', 'movie')).toEqual({
+      isTop250: false,
+    });
+    expect(await api.checkTop250('tt2000251', 'movie')).toEqual({
+      isTop250: false,
+    });
+  });
+
+  const chart = (ranks: number[], prefix: string) => ({
+    data: {
+      data: {
+        chartTitles: {
+          total: ranks.length,
+          edges: ranks.map((currentRank) => ({
+            currentRank,
+            node: {
+              id: `${prefix}${currentRank}`,
+              titleText: { text: `Movie ${currentRank}` },
+              releaseYear: { year: 2000 },
+            },
+          })),
+        },
+      },
+    },
+    status: 200,
+  });
+  const full = Array.from({ length: 250 }, (_, i) => i + 1);
+  const gapped = full.filter((r) => r !== 100);
+  type Internals = { top250LastRefresh: { movies?: number } };
+  const retriesSoon = (api: ImdbAPI) => {
+    const last = (api as unknown as Internals).top250LastRefresh.movies ?? 0;
+    const dueIn = last + 24 * 60 * 60 * 1000 - Date.now();
+    return dueIn > 0 && dueIn <= 5 * 60 * 1000;
+  };
+
+  it('keeps a warm cache when the new chart has a gap and retries soon', async () => {
+    const api = new ImdbAPI();
+    vi.mocked(axios.post).mockResolvedValueOnce(chart(full, 'tt1'));
+    expect(await api.checkTop250('tt1100', 'movie')).toEqual({
+      isTop250: true,
+      rank: 100,
+    });
+
+    (api as unknown as Internals).top250LastRefresh.movies = 0;
+    vi.mocked(axios.post).mockResolvedValueOnce(chart(gapped, 'tt2'));
+    expect(await api.checkTop250('tt1100', 'movie')).toEqual({
+      isTop250: true,
+      rank: 100,
+    });
+    expect(await api.checkTop250('tt2101', 'movie')).toEqual({
+      isTop250: false,
+    });
+    expect(retriesSoon(api)).toBe(true);
+  });
+
+  it('installs a gapped chart on a cold cache and retries soon', async () => {
+    const api = new ImdbAPI();
+    vi.mocked(axios.post).mockResolvedValueOnce(chart(gapped, 'tt2'));
+    expect(await api.checkTop250('tt2101', 'movie')).toEqual({
+      isTop250: true,
+      rank: 101,
+    });
+    expect(retriesSoon(api)).toBe(true);
+  });
+
+  it('replaces a warm cache with a complete chart shorter than 250 and refreshes normally', async () => {
+    const api = new ImdbAPI();
+    vi.mocked(axios.post).mockResolvedValueOnce(chart(full, 'tt1'));
+    await api.checkTop250('tt1100', 'movie');
+
+    (api as unknown as Internals).top250LastRefresh.movies = 0;
+    vi.mocked(axios.post).mockResolvedValueOnce(
+      chart(full.slice(0, 249), 'tt2')
+    );
+    expect(await api.checkTop250('tt2249', 'movie')).toEqual({
+      isTop250: true,
+      rank: 249,
+    });
+    expect(retriesSoon(api)).toBe(false);
+    expect(
+      (api as unknown as Internals).top250LastRefresh.movies
+    ).toBeGreaterThan(Date.now() - 1000);
+  });
+
+  it('keeps a warm cache when the only gap is hidden behind rank 251', async () => {
+    const api = new ImdbAPI();
+    vi.mocked(axios.post).mockResolvedValueOnce(chart(full, 'tt1'));
+    await api.checkTop250('tt1100', 'movie');
+
+    (api as unknown as Internals).top250LastRefresh.movies = 0;
+    vi.mocked(axios.post).mockResolvedValueOnce(
+      chart([...full.slice(0, 249), 251], 'tt2')
+    );
+    expect(await api.checkTop250('tt1100', 'movie')).toEqual({
+      isTop250: true,
+      rank: 100,
+    });
+    expect(retriesSoon(api)).toBe(true);
   });
 });

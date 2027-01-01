@@ -5,6 +5,8 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   save: vi.fn(),
   individualRunning: false,
+  buttonSyncRunning: false,
+  overlayRunning: false,
   onIndividualWait: undefined as undefined | (() => void),
 }));
 
@@ -64,12 +66,16 @@ vi.mock(
   '@server/lib/collections/services/IndividualCollectionScheduler',
   () => ({
     IndividualCollectionScheduler: {
+      anyIndividualSyncRunning: () =>
+        h.individualRunning || h.buttonSyncRunning,
+      manualSyncCount: 0,
       getLibraryQueuesStatus: () =>
         h.individualRunning
           ? [{ libraryId: '1', queueSize: 1, running: true }]
           : [],
       waitForIndividualSyncsToComplete: vi.fn(async () => {
         h.onIndividualWait?.();
+        return true;
       }),
       setFullSyncRunning: vi.fn(),
       processPendingQueues: vi.fn(async () => undefined),
@@ -84,7 +90,13 @@ vi.mock('@server/lib/collectionsQuickSync', () => ({
   default: { status: { running: false } },
 }));
 vi.mock('@server/lib/overlayApplication', () => ({
-  default: { status: { running: false } },
+  default: {
+    status: {
+      get running() {
+        return h.overlayRunning;
+      },
+    },
+  },
 }));
 vi.mock('@server/lib/placeholderSwapTrigger', () => ({
   default: { busy: false },
@@ -106,6 +118,7 @@ vi.mock('@server/lib/metadata/MetadataTrackingService', () => ({
   default: { getPosterLocalPath: vi.fn(async () => null) },
 }));
 
+import { IndividualCollectionScheduler } from '@server/lib/collections/services/IndividualCollectionScheduler';
 import collectionsSync from '@server/lib/collectionsSync';
 import rotationGroupService from '@server/lib/rotation/RotationGroupService';
 
@@ -124,8 +137,11 @@ beforeEach(() => {
   h.order.length = 0;
   h.save.mockClear();
   h.individualRunning = false;
+  h.buttonSyncRunning = false;
+  h.overlayRunning = false;
   h.onIndividualWait = undefined;
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('collectionsSync.run rotation hook', () => {
@@ -164,5 +180,58 @@ describe('collectionsSync.run rotation hook', () => {
 
     expect(h.order).toEqual([]);
     expect(collectionsSync.status.running).toBe(false);
+  });
+
+  it('waits for Overlay Application again when it starts during the individual sync wait', async () => {
+    vi.useFakeTimers();
+    h.individualRunning = true;
+    h.onIndividualWait = () => {
+      h.individualRunning = false;
+      // Overlays only check `running`, which a waiting full sync hasn't claimed
+      h.overlayRunning = true;
+      setTimeout(() => {
+        h.order.push('overlays done');
+        h.overlayRunning = false;
+      }, 2500);
+    };
+
+    const run = collectionsSync.run();
+    await vi.advanceTimersByTimeAsync(5000);
+    await run;
+
+    expect(h.order).toEqual(['overlays done', 'plex', 'configs']);
+  });
+
+  it('waits for a button sync when no library queue is busy', async () => {
+    h.buttonSyncRunning = true;
+    h.onIndividualWait = () => {
+      h.order.push('button sync done');
+      h.buttonSyncRunning = false;
+    };
+
+    await collectionsSync.run();
+
+    expect(h.order).toEqual(['button sync done', 'plex', 'configs']);
+  });
+
+  it('shares one wait limit across repeated individual waits', async () => {
+    vi.useFakeTimers();
+    const wait = vi.mocked(
+      IndividualCollectionScheduler.waitForIndividualSyncsToComplete
+    );
+    wait.mockClear();
+    const minute = 60 * 1000;
+    h.individualRunning = true;
+    h.onIndividualWait = () => {
+      vi.setSystemTime(Date.now() + 90 * minute);
+      h.individualRunning = wait.mock.calls.length < 2;
+    };
+
+    await collectionsSync.run();
+
+    expect(wait.mock.calls.map((call) => call[1])).toEqual([
+      120 * minute,
+      30 * minute,
+    ]);
   });
 });

@@ -14,9 +14,10 @@ vi.mock('@server/lib/settings', async () => {
   const actual = await vi.importActual<object>('@server/lib/settings');
   return { ...actual, getSettings: () => settings };
 });
+const midSync = vi.hoisted(() => ({ edit: (): void => undefined }));
 vi.mock('@server/lib/collections/core/CollectionUtilities', () => ({
   getAdminUser: async () => {
-    settings.plex.collectionConfigs = [];
+    midSync.edit();
     return null;
   },
 }));
@@ -30,16 +31,29 @@ type Internals = {
 const internals = S as unknown as Internals;
 
 describe('IndividualCollectionScheduler API lock', () => {
-  it('releases the lock when the config is deleted mid-sync', async () => {
+  const run = async (edit: () => void) => {
     internals.apiQueues = new Map();
     settings.plex.collectionConfigs = [
       { id: 'c1', name: 'C1', type: 'trakt', libraryId: '1' },
     ];
+    midSync.edit = edit;
     await S.waitForApiAccess('trakt', 'c1', 'C1', '1');
     expect(internals.apiQueues.get('trakt')?.inUse).toBe(true);
-
     await internals.executeCollectionSync('c1', 'trakt');
+  };
 
+  it('releases the lock when the config is deleted mid-sync', async () => {
+    await run(() => {
+      settings.plex.collectionConfigs = [];
+    });
     expect(internals.apiQueues.get('trakt')?.inUse).toBe(false);
+  });
+
+  it('releases the held lock, not the new type, when retyped mid-sync', async () => {
+    await run(() => {
+      settings.plex.collectionConfigs[0].type = 'mdblist';
+    });
+    expect(internals.apiQueues.get('trakt')?.inUse).toBe(false);
+    expect(internals.apiQueues.get('mdblist')).toBeUndefined();
   });
 });

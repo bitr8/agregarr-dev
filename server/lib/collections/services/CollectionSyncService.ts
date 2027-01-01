@@ -1,6 +1,4 @@
-import OverseerrAPI, {
-  type OverseerrMediaRequest,
-} from '@server/api/overseerr';
+import type { OverseerrMediaRequest } from '@server/api/overseerr';
 import type PlexAPI from '@server/api/plexapi';
 import { placeholdersEnabled } from '@server/constants/placeholders';
 import { PlaceholderItem } from '@server/entity/PlaceholderItem';
@@ -16,6 +14,7 @@ import type {
   SyncResult,
 } from '@server/lib/collections/core/types';
 import { RandomListManager } from '@server/lib/collections/utils/RandomListManager';
+import { getSeerrRequests } from '@server/lib/overlays/seerrRequests';
 import {
   findTrailerEditionRatingKey,
   resolveEditionRepoint,
@@ -119,25 +118,28 @@ export class CollectionSyncService {
         return [];
       }
 
-      const overseerrAPI = new OverseerrAPI(overseerrSettings);
-
       logger.info('Pre-fetching all Overseerr requests for sync optimization', {
         label: 'Collection Sync Service',
       });
 
-      // Fetch with a generous limit to get all requests
-      const response = await overseerrAPI.getRequests({ take: 5000 });
-      const requestCount = response.results.length;
+      const listed = await getSeerrRequests({ refresh: true });
+      if (listed.status !== 'ok') {
+        logger.warn(
+          'Overseerr request list unavailable, services will fall back to individual API calls',
+          { label: 'Collection Sync Service' }
+        );
+        return [];
+      }
 
       logger.info(
-        `Overseerr requests cache ready (${requestCount} requests cached)`,
+        `Overseerr requests cache ready (${listed.requests.length} requests cached)`,
         {
           label: 'Collection Sync Service',
-          cachedRequests: requestCount,
+          cachedRequests: listed.requests.length,
         }
       );
 
-      return response.results;
+      return listed.requests;
     } catch (error) {
       logger.warn(
         `Failed to pre-fetch Overseerr requests, services will fall back to individual API calls: ${extractErrorMessage(
@@ -797,6 +799,12 @@ export class CollectionSyncService {
     let totalUpdated = 0;
     const processedCollectionKeys = new Set<string>();
     let processedCount = 0;
+    const { overlayLibraryService } = await import(
+      '@server/lib/overlays/OverlayLibraryService'
+    );
+    const syncOptions = {
+      fetchMaintainerr: overlayLibraryService.maintainerrForJob(),
+    };
 
     // Cache getAllCollections() across loop iterations to avoid redundant Plex API calls.
     // Re-fetched only when a collection is created or deleted (structural changes to the list).
@@ -944,7 +952,7 @@ export class CollectionSyncService {
                 allCollections,
                 processedCollectionKeys,
                 libraryCache,
-                undefined // options
+                syncOptions
               );
             } else {
               // Use normal single-source sync
@@ -954,7 +962,8 @@ export class CollectionSyncService {
                 plexClient,
                 allCollections,
                 processedCollectionKeys,
-                libraryCache
+                libraryCache,
+                syncOptions
               );
             }
 
@@ -1130,14 +1139,59 @@ export class CollectionSyncService {
     const settings = getSettings();
     const allConfigs = settings.plex.collectionConfigs || [];
 
+    const { cleanupPlaceholderForRealContent, rootOf, removeGhostEntries } =
+      await import('@server/lib/placeholders/services/PlaceholderCleanup');
+    const { resolveRecordPath } = await import(
+      '@server/lib/placeholders/placeholderManager'
+    );
+    const absPathOf = (r: PlaceholderItem): string | null => {
+      try {
+        const rowRoot = rootOf(r.configId, 'tv');
+        return rowRoot ? resolveRecordPath(rowRoot, r.placeholderPath) : null;
+      } catch (error) {
+        logger.warn(
+          'Edition re-point: unresolvable placeholder path, skipping',
+          {
+            label: 'Edition Re-point',
+            configId: r.configId,
+            title: r.title,
+            error: extractErrorMessage(error),
+          }
+        );
+        return null;
+      }
+    };
+
+    const collectionRksOf = (c: (typeof allConfigs)[number]): string[] =>
+      c.collectionRatingKeys?.length
+        ? c.collectionRatingKeys
+        : c.collectionRatingKey
+        ? [c.collectionRatingKey]
+        : [];
+
+    const rowPaths = new Map<PlaceholderItem, string | null>(
+      rows.map((r) => [r, absPathOf(r)])
+    );
+    const ready: {
+      row: PlaceholderItem;
+      absPath: string;
+      root: string;
+      oldRk: string | null | undefined;
+      owningConfigs: (typeof allConfigs)[number][];
+    }[] = [];
     const handledPaths = new Set<string>();
     for (const row of rows) {
       if (this.cancelled) return;
+      const absPath = rowPaths.get(row);
+      if (!absPath) continue;
       // Rows sharing a placeholder file are re-pointed and cleaned up together
-      if (handledPaths.has(row.placeholderPath)) continue;
-      handledPaths.add(row.placeholderPath);
+      if (handledPaths.has(absPath)) continue;
+      handledPaths.add(absPath);
       const oldRk = row.plexRatingKey;
-      if (!oldRk) {
+      // A stored key equal to the real show's is not a trailer key to remove
+      const editionRk =
+        oldRk && oldRk !== row.pendingRealRatingKey ? oldRk : null;
+      if (!editionRk) {
         logger.info(
           'Edition re-point: edition ratingKey unknown, cleaning up only once every owning config synced this run',
           {
@@ -1152,7 +1206,7 @@ export class CollectionSyncService {
         // Find configs that own this placeholder — handle multi-source suffix
         const ownerIds = new Set(
           rows
-            .filter((r) => r.placeholderPath === row.placeholderPath)
+            .filter((r) => rowPaths.get(r) === absPath)
             .map((r) => r.configId.replace(/-source-\d+$/, ''))
         );
         const owningConfigs = allConfigs.filter((c) => ownerIds.has(c.id));
@@ -1186,22 +1240,38 @@ export class CollectionSyncService {
 
         // Remove edition from collections once the real show is in them or the owning config synced this run
         let allRepointed = true;
-        if (!oldRk) {
-          // Custom-scheduled configs are skipped by full syncs, so they cannot be required here
-          allRepointed = owningConfigs
-            .filter((c) => !c.customSyncSchedule?.enabled)
-            .every(
-              (c) =>
-                !!c.lastSyncedAt &&
-                Date.parse(c.lastSyncedAt) >= Date.parse(runStartedAt)
-            );
+        if (!editionRk) {
+          for (const config of owningConfigs) {
+            const collectionRks = collectionRksOf(config);
+            const syncedThisRun =
+              !!config.lastSyncedAt &&
+              Date.parse(config.lastSyncedAt) >= Date.parse(runStartedAt);
+            if (syncedThisRun || collectionRks.length === 0) continue;
+            for (const collRk of collectionRks) {
+              if (this.cancelled) return;
+              try {
+                const memberRks = await plexClient.getCollectionItemsOrThrow(
+                  collRk
+                );
+                if (
+                  !row.pendingRealRatingKey ||
+                  !memberRks.includes(row.pendingRealRatingKey)
+                ) {
+                  allRepointed = false;
+                }
+              } catch (error) {
+                allRepointed = false;
+                logger.warn('Edition re-point: could not read collection', {
+                  label: 'Edition Re-point',
+                  collectionRk: collRk,
+                  error: extractErrorMessage(error),
+                });
+              }
+            }
+          }
         } else {
           for (const config of owningConfigs) {
-            const collectionRks = config.collectionRatingKeys?.length
-              ? config.collectionRatingKeys
-              : config.collectionRatingKey
-              ? [config.collectionRatingKey]
-              : [];
+            const collectionRks = collectionRksOf(config);
 
             for (const collRk of collectionRks) {
               try {
@@ -1209,7 +1279,7 @@ export class CollectionSyncService {
                   collRk
                 );
                 const action = editionRepointAction({
-                  editionInCollection: memberRks.includes(oldRk),
+                  editionInCollection: memberRks.includes(editionRk),
                   realInCollection:
                     !!row.pendingRealRatingKey &&
                     memberRks.includes(row.pendingRealRatingKey),
@@ -1228,7 +1298,7 @@ export class CollectionSyncService {
                   continue;
                 }
                 if (this.cancelled) return;
-                await plexClient.removeItemFromCollection(collRk, oldRk);
+                await plexClient.removeItemFromCollection(collRk, editionRk);
                 logger.info('Removed edition from collection', {
                   label: 'Edition Re-point',
                   title: row.title,
@@ -1257,22 +1327,29 @@ export class CollectionSyncService {
           continue;
         }
 
-        // All collections re-pointed — safe to clean up
-        const { cleanupPlaceholderForRealContent, rootOf, removeGhostEntries } =
-          await import('@server/lib/placeholders/services/PlaceholderCleanup');
-        const { resolveRecordPath } = await import(
-          '@server/lib/placeholders/placeholderManager'
-        );
         const root = rootOf(row.configId, 'tv');
         if (!root) continue;
-        const absPath = resolveRecordPath(root, row.placeholderPath);
-        if (this.cancelled) return;
+        ready.push({ row, absPath, root, oldRk, owningConfigs });
+      } catch (error) {
+        logger.error('Edition re-point failed', {
+          label: 'Edition Re-point',
+          title: row.title,
+          tmdbId: row.tmdbId,
+          error: extractErrorMessage(error),
+        });
+      }
+    }
+
+    for (const { row, absPath, root, oldRk, owningConfigs } of ready) {
+      if (this.cancelled) return;
+      try {
         const fileDeleted = await cleanupPlaceholderForRealContent(
           row.tmdbId,
           absPath,
           row.mediaType,
           plexClient,
-          oldRk
+          oldRk ?? undefined,
+          { scopeToPath: true }
         );
 
         if (!fileDeleted) {
@@ -1321,7 +1398,7 @@ export class CollectionSyncService {
       const meta = await plexClient.getMetadata(realRk, {
         includeChildren: true,
       });
-      if (!meta || meta.type !== 'show' || meta.editionTitle) return false;
+      if (!meta || meta.type !== 'show') return false;
       const { PlaceholderContextService } = await import(
         '@server/lib/placeholders/services/PlaceholderContextService'
       );

@@ -21,6 +21,7 @@ import {
   toServerCalendarDate,
 } from '@server/utils/dateHelpers';
 import { detectAudioProfile } from '@server/utils/mediaCapabilities';
+import { pick } from 'lodash';
 import { getAdaptiveTtl, getNullRatingTtl } from './adaptiveTtl';
 import { hasStreamingProviderIcon } from './DefaultMappingsService';
 import type { SeasonFallback } from './maintainerrCountdown';
@@ -35,14 +36,21 @@ import {
   movieReleaseInfoFromTmdb,
   seriesPremiereAirDate,
 } from './releaseDateContext';
+import type { SeerrRequestIndex } from './seerrRequests';
+import { seerrFieldsForItem } from './seerrRequests';
 import {
   mergeSonarrEpisodes,
   summariseSonarrEpisodeLists,
   type NextEpisodeTargets,
   type SonarrEpisodeRow,
+  type SonarrEpisodeScope,
   type SonarrEpisodeSummary,
 } from './sonarrEpisodeSummary';
-import { toTmdbRatingContext, usesTmdbRatingFields } from './tmdbRatingPolicy';
+import {
+  extractTmdbId,
+  toTmdbRatingContext,
+  usesTmdbRatingFields,
+} from './tmdbRatingPolicy';
 
 // Captured defensively: the app replaces the global Intl with the andyearnshaw
 // `intl` SSR polyfill (src/pages/_app.tsx), which does NOT provide DisplayNames.
@@ -361,7 +369,8 @@ export async function buildRenderContext(
   maintainerrCollections?: MaintainerrCollection[],
   preloadedImdbRatings?: Map<string, number | null>,
   requiredContextFields?: Set<string>,
-  seasonFallback: SeasonFallback = NO_SEASON_FALLBACK
+  seasonFallback: SeasonFallback = NO_SEASON_FALLBACK,
+  seerrIndex?: SeerrRequestIndex
 ): Promise<BuildRenderContextResult> {
   // Track if critical APIs failed (IMDb rating is critical for rating overlays)
   let criticalApiFailed = false;
@@ -1213,7 +1222,9 @@ export async function buildRenderContext(
         {
           mediaType,
           tmdbId,
-          seasonFallback,
+          // Only a show may take its seasons' date
+          seasonFallback:
+            item.type === 'show' ? seasonFallback : NO_SEASON_FALLBACK,
           // Plex counts Specials in childCount, which is what 'all' needs: the
           // show only leaves once every season including season 0 does. Read
           // from the item itself so it cannot disagree with seasonsAvailable.
@@ -1247,6 +1258,14 @@ export async function buildRenderContext(
     }
   }
 
+  // Season and episode artwork gets its fields from the caller, keyed by the show's TMDB id
+  if (seerrIndex && (item.type === 'movie' || item.type === 'show')) {
+    const seerr = seerrFieldsForItem(seerrIndex, tmdbId, {
+      mediaType: item.type === 'movie' ? 'movie' : 'tv',
+    });
+    if (seerr) Object.assign(context, seerr);
+  }
+
   return { context, criticalApiFailed };
 }
 
@@ -1273,6 +1292,8 @@ export interface ReleaseDateInfo {
   seasonNumber?: number;
   episodeNumber?: number;
   tvdbId?: number;
+  // Premiere day by season number: Sonarr's local day where it has one, else TMDB's (live TV fetch only).
+  seasonAirDates?: Record<number, string | null>;
 }
 
 type SonarrNextEpisode = {
@@ -1324,13 +1345,15 @@ function hasUpcomingNextEpisode(info: ReleaseDateInfo | undefined): boolean {
  *   successful "no upcoming date exists" result which also returns undefined.
  *   Callers use this to skip overlay application instead of stripping a
  *   date-driven overlay with incomplete data (fork#35 Mechanism 2).
+ *   sonarrFailed is set whenever Sonarr's next-episode lookup failed, even if
+ *   TMDB filled in.
  */
 export async function fetchReleaseDateInfo(
   tmdbId: number,
   mediaType: 'movie' | 'show',
   sonarrCache?: Map<string, SonarrSeries[]>,
   preloadedTmdbReleaseDates?: Map<string, ReleaseDateInfo | null>,
-  fetchStatus?: { failed: boolean },
+  fetchStatus?: { failed: boolean; sonarrFailed?: boolean },
   useSonarrPremiere = false,
   useSonarrNextEpisode = true
 ): Promise<ReleaseDateInfo | undefined> {
@@ -1364,6 +1387,7 @@ export async function fetchReleaseDateInfo(
           sonarrCache,
           useSonarrNextEpisode
         );
+        if (fetchStatus) fetchStatus.sonarrFailed = sonarrFailed;
         if (sonarrFailed && fetchStatus && !hasUpcomingNextEpisode(info)) {
           // Sonarr blipped and no source has an upcoming date: skip rather than
           // let read-time clearing strip the overlay on a transient outage.
@@ -1463,6 +1487,7 @@ export async function fetchReleaseDateInfo(
         sonarrCache,
         useSonarrNextEpisode
       );
+      if (fetchStatus) fetchStatus.sonarrFailed = sonarrFailed;
 
       let result: ReleaseDateInfo | undefined;
       if (info.nextEpisodeAirDate) {
@@ -1503,6 +1528,9 @@ export async function fetchReleaseDateInfo(
 
       if (result) {
         result.lastSeasonAirDate = latestAiredSeasonDate(showDetails.seasons);
+        result.seasonAirDates = Object.fromEntries(
+          (showDetails.seasons ?? []).map((s) => [s.season_number, s.air_date])
+        );
         if (useSonarrPremiere) {
           result = await applySonarrLastPremiere(
             result,
@@ -1762,8 +1790,8 @@ async function applySonarrFirstNextEpisode(
 }
 
 /**
- * When Sonarr tracks the show, its latest aired premiere instant replaces TMDB's
- * season air_date (the network's calendar day, a day early east of the US).
+ * When Sonarr tracks the show, its premieres replace TMDB's season air dates
+ * (the network's calendar day, a day early east of the US).
  * Untracked shows keep TMDB; a failed instance flags fetchStatus (fork#35).
  */
 async function applySonarrLastPremiere(
@@ -1806,8 +1834,20 @@ async function applySonarrLastPremiere(
   if (!tracked) return info;
   const episodes = mergeSonarrEpisodes(episodeLists);
   const premiere = seriesPremiereAirDate(episodes);
+  const seasonAirDates = { ...info.seasonAirDates };
+  for (const { seasonNumber, episodeNumber, airDateUtc } of episodes) {
+    if (episodeNumber !== 1 || !airDateUtc) continue;
+    // An aired premiere on another day is another season split; keep TMDB's
+    if (
+      isAirDateUpcoming(airDateUtc) ||
+      isSamePremiere(seasonAirDates[seasonNumber] ?? undefined, airDateUtc)
+    ) {
+      seasonAirDates[seasonNumber] = toServerCalendarDate(airDateUtc);
+    }
+  }
   return {
     ...info,
+    seasonAirDates,
     ...(premiere && isSamePremiere(info.releaseDate, premiere)
       ? { releaseDate: toServerCalendarDate(premiere) }
       : {}),
@@ -1816,12 +1856,17 @@ async function applySonarrLastPremiere(
   };
 }
 
-/** The episodes the next-episode and next-season countdowns resolved to, by season and episode number. */
+/**
+ * The episodes the next-episode and next-season countdowns resolved to, by season and episode number.
+ * None when listTvdbId, the series they will be looked up in, isn't the one they were numbered from.
+ */
 export function nextEpisodeTargets(
-  info: ReleaseDateInfo | undefined
+  info: ReleaseDateInfo | undefined,
+  listTvdbId?: number
 ): NextEpisodeTargets {
   if (
     !info ||
+    (listTvdbId !== undefined && listTvdbId !== info.tvdbId) ||
     info.seasonNumber === undefined ||
     info.episodeNumber === undefined
   ) {
@@ -1845,16 +1890,17 @@ export function nextEpisodeTargets(
  * Untracked shows get nothing; a failed instance flags fetchStatus (fork#35).
  */
 export async function fetchSonarrEpisodeContext(
-  tmdbId: number,
+  tmdbId: number | undefined,
   tvdbId: number | undefined,
   sonarrCache?: Map<string, SonarrSeries[]>,
   fetchStatus?: { failed: boolean },
-  targets?: NextEpisodeTargets
+  targets?: NextEpisodeTargets,
+  scope?: SonarrEpisodeScope
 ): Promise<SonarrEpisodeSummary> {
   const instances = (getSettings().sonarr ?? []).filter((s) => s.hostname);
   if (instances.length === 0) return {};
   let resolvedTvdbId = tvdbId;
-  if (!resolvedTvdbId) {
+  if (!resolvedTvdbId && tmdbId) {
     try {
       const show = await new TheMovieDb().getTvShow({ tvId: tmdbId });
       resolvedTvdbId = show.external_ids?.tvdb_id;
@@ -1894,7 +1940,7 @@ export async function fetchSonarrEpisodeContext(
       return {};
     }
   }
-  return tracked ? summariseSonarrEpisodeLists(lists, targets) : {};
+  return tracked ? summariseSonarrEpisodeLists(lists, targets, scope) : {};
 }
 
 // Sonarr episodeCount = (monitored AND aired) OR hasFile, so this survives unmonitored deletes
@@ -2147,6 +2193,33 @@ export async function checkMonitoringStatus(
     });
     return mediaType === 'show' ? { sonarrLookupFailed: true } : {};
   }
+}
+
+const SERIES_SONARR_FIELDS = ['inSonarr', 'isMonitored', 'sonarrTags'] as const;
+
+/** Whether templates read the Sonarr status seasons and episodes take from their show. */
+export function usesSeriesSonarrFields(fields: ReadonlySet<string>): boolean {
+  return SERIES_SONARR_FIELDS.some((field) => fields.has(field));
+}
+
+/** The show's series-level Sonarr status for its seasons and episodes; undefined if the lookup failed. */
+export async function inheritedSonarrContext(
+  showGuids: PlexLibraryItem['Guid'],
+  requiredFields: ReadonlySet<string>,
+  sonarrCache?: Map<string, SonarrSeries[]>
+): Promise<Partial<OverlayRenderContext> | undefined> {
+  const tmdbId = extractTmdbId(showGuids);
+  if (!tmdbId || !usesSeriesSonarrFields(requiredFields)) return {};
+  const status = await checkMonitoringStatus(
+    tmdbId,
+    'show',
+    undefined,
+    sonarrCache
+  );
+  // A series one instance found stands even if another instance failed
+  return status.sonarrLookupFailed && !status.inSonarr
+    ? undefined
+    : pick(status, SERIES_SONARR_FIELDS);
 }
 
 // Only a TVDB-id match is trusted to scope quality badges; a title match can

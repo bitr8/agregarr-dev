@@ -75,6 +75,15 @@ describe('PlexPosterManager.getCurrentPosterUrl', () => {
     await expect(posterManager.getCurrentPosterUrl('7')).resolves.toBeNull();
   });
 
+  it('throws a failed lookup when asked to', async () => {
+    const { posterManager, query } = manager([]);
+    query.mockRejectedValue(new Error('ETIMEDOUT'));
+
+    await expect(
+      posterManager.getCurrentPosterUrl('7', { throwOnError: true })
+    ).rejects.toThrow('ETIMEDOUT');
+  });
+
   it('returns null without querying the item when the fallback is disabled', async () => {
     const { posterManager, query } = manager([], {
       thumb: '/library/metadata/7/thumb/111',

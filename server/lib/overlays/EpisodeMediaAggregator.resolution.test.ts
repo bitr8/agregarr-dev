@@ -38,6 +38,26 @@ describe('EpisodeMediaAggregator resolution buckets', () => {
       )
       .get('show-1')!;
 
+  it('breaks an even 2k/1080 split toward 2k', () => {
+    expect(show(['1080', '2k']).resolution).toBe('2k');
+    expect(show(['2k', '1080']).resolution).toBe('2k');
+  });
+
+  it('breaks an even 576/480 split toward 576', () => {
+    expect(show(['480', '576']).resolution).toBe('576');
+    expect(show(['576', '480']).resolution).toBe('576');
+  });
+
+  it('breaks a 480/unknown split toward 480 in either episode order', () => {
+    expect(show(['480', 'unknown']).resolution).toBe('480');
+    expect(show(['unknown', '480']).resolution).toBe('480');
+  });
+
+  it('breaks an SD/480 split toward 480 whatever the casing', () => {
+    expect(show(['480', 'SD']).resolution).toBe('480');
+    expect(show(['SD', '480']).resolution).toBe('480');
+  });
+
   it('splits episodes into non-overlapping buckets that sum to the episode count', () => {
     const agg = show([
       '4k',

@@ -402,11 +402,11 @@ export const flareSolverrRequiredCheck: HealthCheck = {
     if (hoursAgo < 24) {
       return {
         status: 'error',
-        message: `The solver reached FlixPatrol, but Cloudflare still blocked it ${
+        message: `Cloudflare stopped your solvers loading FlixPatrol ${
           hoursAgo < 1
             ? `${Math.round(hoursAgo * 60)}m`
             : `${Math.round(hoursAgo)}h`
-        } ago. FlixPatrol may be challenging your server's IP address, even if the site opens fine in your browser. Route the solver through a VPN and run a sync. If that works, your IP is likely the cause, and you can keep the solver on the VPN. If it still fails, check the solver's logs. MDBList lists are an alternative to Networks Top 10.`,
+        } ago. This can come and go, so the next sync may work. Adding another solver in Settings > Sources can help: try Trawl at the top of the list, and keep the solver images up to date. If every sync fails, Cloudflare may be challenging your server's IP address, even if the site opens fine in your browser, so try the solvers through a VPN. MDBList lists are an alternative to Networks Top 10.`,
       };
     }
 

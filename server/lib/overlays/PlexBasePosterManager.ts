@@ -67,6 +67,18 @@ function withTried(message: string, tried: string[]): string {
     : message;
 }
 
+/** Adds the tried sources to a failed Plex call's error. */
+function throwWithTried(error: unknown, tried: string[]): never {
+  if (!tried.length) throw error;
+  throw new Error(
+    withTried(error instanceof Error ? error.message : String(error), tried),
+    { cause: error }
+  );
+}
+
+/** No source has a poster for the item, or a non-Plex reply (e.g. a proxy page) read as none. */
+export class NoBasePosterError extends Error {}
+
 function noBasePosterMessage(tried: string[]): string {
   return `No base poster available. Tried: ${tried.join(', ')}`;
 }
@@ -975,12 +987,12 @@ class PlexBasePosterManager {
 
     if (posterSource === 'plex') {
       // ===== PLEX SOURCE =====
-      const currentPlexPosterUrl = await plexApi.getCurrentPosterUrl(
-        item.ratingKey
-      );
+      const currentPlexPosterUrl = await plexApi
+        .getCurrentPosterUrl(item.ratingKey, { throwOnError: true })
+        .catch((error) => throwWithTried(error, tried));
 
       if (!currentPlexPosterUrl) {
-        throw new Error(
+        throw new NoBasePosterError(
           noBasePosterMessage([...tried, 'Plex (item has no poster in Plex)'])
         );
       }
@@ -1144,13 +1156,7 @@ class PlexBasePosterManager {
           item.ratingKey
         );
       } catch (error) {
-        if (!tried.length) throw error;
-        throw new Error(
-          withTried(
-            error instanceof Error ? error.message : String(error),
-            tried
-          )
-        );
+        throwWithTried(error, tried);
       }
 
       // Adopting the current poster as the new base is only safe when it really

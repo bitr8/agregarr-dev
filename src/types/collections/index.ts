@@ -112,6 +112,7 @@ export interface PreExistingCollectionConfig {
   sortTitleArticleNormalized?: boolean; // True while this collection's sortTitle is an article-normalized value Agregarr wrote
   collectionSuffixMode?: CollectionSuffixMode; // " Collection" suffix on the Plex title: absent or 'leave' never renames
   collectionSuffixRenameFailed?: boolean; // Set by the sync when the last rename was skipped or refused; the stored name is then what Plex has
+  excludeFromOrdering?: boolean; // True if collection has the ordering-exclusion label
   randomizeHomeOrder?: boolean; // If true, randomize position amongst other randomized items on home screen
   visibilityConfig: {
     usersHome: boolean;
@@ -444,6 +445,7 @@ export interface CollectionFormConfig {
   readonly comingSoonRadarrRootFolder?: string; // Radarr root folder path to filter by
   readonly comingSoonSonarrRootFolder?: string; // Sonarr root folder path to filter by
   readonly comingSoonIncludeMidSeason?: boolean; // TV monitored: also include shows whose next episode is mid-season
+  readonly imdbSkipNewsLists?: boolean;
   // Generic ordering options (applicable to all collection types)
   readonly sortOrder?: CollectionSortOrder; // Sort order for collection items (default: 'default')
   // Plex Library label subtype: build a collection from items carrying this Plex label
@@ -673,6 +675,7 @@ export interface CollectionConfigCreateRequest {
   readonly comingSoonRadarrRootFolder?: string;
   readonly comingSoonSonarrRootFolder?: string;
   readonly comingSoonIncludeMidSeason?: boolean;
+  readonly imdbSkipNewsLists?: boolean;
   readonly sortOrder?: CollectionSortOrder;
   // Plex Library label subtype: build a collection from items carrying this Plex label
   readonly plexLabel?: string;
@@ -839,6 +842,7 @@ export const toCollectionCreateRequest = (
     comingSoonRadarrRootFolder: config.comingSoonRadarrRootFolder,
     comingSoonSonarrRootFolder: config.comingSoonSonarrRootFolder,
     comingSoonIncludeMidSeason: config.comingSoonIncludeMidSeason,
+    imdbSkipNewsLists: config.imdbSkipNewsLists,
     sortOrder: config.sortOrder,
     personMinimumItems: config.personMinimumItems,
     franchiseMinimumItems: config.franchiseMinimumItems,

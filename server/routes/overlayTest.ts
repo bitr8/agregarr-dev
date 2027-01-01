@@ -6,12 +6,14 @@ import { OverlayLibraryConfig } from '@server/entity/OverlayLibraryConfig';
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
 import { rankContextFromOrderedKeys } from '@server/lib/overlays/collectionRank';
 import { buildEpisodeAggregationContext } from '@server/lib/overlays/episodeAggregationContext';
+import { layerDrawsOn } from '@server/lib/overlays/layerOverrides';
 import { seasonFallbackFor } from '@server/lib/overlays/maintainerrCountdown';
 import {
   buildRenderContext,
   checkMonitoringStatus,
   fetchReleaseDateInfo,
   fetchSonarrEpisodeContext,
+  inheritedSonarrContext,
   nextEpisodeTargets,
   type ReleaseDateInfo,
 } from '@server/lib/overlays/OverlayContextBuilder';
@@ -21,26 +23,40 @@ import {
   overlayOutputFormat,
 } from '@server/lib/overlays/overlayOutputQuality';
 import { buildSpecificOverlayItem } from '@server/lib/overlays/overlaySyncItems';
-import {
-  targetsArtwork,
-  type OverlayArtworkTarget,
-} from '@server/lib/overlays/overlayTargets';
+import type { OverlayArtworkTarget } from '@server/lib/overlays/overlayTargets';
 import type { OverlayRenderContext } from '@server/lib/overlays/OverlayTemplateRenderer';
 import {
   evaluateConditionDetailed,
   overlayTemplateRenderer,
 } from '@server/lib/overlays/OverlayTemplateRenderer';
 import {
+  isPlaceholderSpecialsSeason,
+  showPosterPlaceholderResolver,
+} from '@server/lib/overlays/placeholderSeasons';
+import {
   deriveReleaseDateContext,
+  itemReleaseDateContext,
   preferRadarrReleaseDate,
   type RadarrReleaseDates,
 } from '@server/lib/overlays/releaseDateContext';
 import {
   needsSonarrEpisodeList,
+  ownSeasonDateFields,
   usesSonarrNextEpisode,
   usesSonarrPremiere,
 } from '@server/lib/overlays/releaseDateFetchPolicy';
-import { usesTmdbRatingFields } from '@server/lib/overlays/tmdbRatingPolicy';
+import {
+  getSeerrRequests,
+  overlaySeerrIndex,
+  readsSeerrFields,
+  seerrFieldsForItem,
+  type SeerrRequestIndex,
+} from '@server/lib/overlays/seerrRequests';
+import { sonarrChildScope } from '@server/lib/overlays/sonarrEpisodeSummary';
+import {
+  extractTmdbId,
+  usesTmdbRatingFields,
+} from '@server/lib/overlays/tmdbRatingPolicy';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAirDateUpcoming } from '@server/utils/dateHelpers';
@@ -146,7 +162,9 @@ overlayTestRouter.post('/', async (req, res) => {
 
     const templates = (
       await templateRepository.findByIds(enabledTemplateIds)
-    ).filter((template) => targetsArtwork(template.getTags(), target));
+    ).filter((template) =>
+      layerDrawsOn(template, target, config.layerOverrides)
+    );
 
     if (templates.length === 0) {
       return res.status(400).json({
@@ -196,8 +214,7 @@ overlayTestRouter.post('/', async (req, res) => {
           : item.Guid,
     } as unknown as PlexLibraryItem;
 
-    // Check if this is a placeholder. Child artwork is always real Plex media;
-    // the placeholder heuristic is only meaningful for root movie/show items.
+    // Of child artwork, only a placeholder show's Specials season is a placeholder
     const { placeholderContextService } = await import(
       '@server/lib/placeholders/services/PlaceholderContextService'
     );
@@ -226,7 +243,10 @@ overlayTestRouter.post('/', async (req, res) => {
               }>;
             }
           )
-        : false;
+        : await isPlaceholderSpecialsSeason(
+            renderItem,
+            showPosterPlaceholderResolver(plexApi)
+          );
 
     logger.debug('Placeholder detection result', {
       label: 'OverlayTest',
@@ -262,12 +282,17 @@ overlayTestRouter.post('/', async (req, res) => {
       sortedTemplates.map((template) => template.getApplicationCondition())
     );
 
+    const sonarrCache = new Map<string, SonarrSeries[]>();
     let fallbackContext: Partial<OverlayRenderContext> = {};
+    let parentShowGuids: { id?: string }[] | undefined;
+    let showTmdbId: number | undefined;
     if (specificItem.contextFallbackRatingKey) {
       try {
         const fallbackMetadata = await plexApi.getMetadata(
           specificItem.contextFallbackRatingKey
         );
+        parentShowGuids = fallbackMetadata.Guid ?? [];
+        showTmdbId = extractTmdbId(fallbackMetadata.Guid);
         const fallbackResult = await buildRenderContext(
           fallbackMetadata as unknown as PlexLibraryItem,
           'show',
@@ -277,7 +302,19 @@ overlayTestRouter.post('/', async (req, res) => {
           requiredContextFields,
           seasonFallbackFor(config)
         );
-        fallbackContext = fallbackResult.context;
+        const sonarrContext = await inheritedSonarrContext(
+          fallbackMetadata.Guid,
+          requiredContextFields,
+          sonarrCache
+        );
+        if (!sonarrContext) {
+          // A real sync would skip this item and keep its poster.
+          logger.warn(
+            'Sonarr lookup for the parent show failed during overlay test - proceeding anyway',
+            { label: 'OverlayTest', ratingKey }
+          );
+        }
+        fallbackContext = { ...fallbackResult.context, ...sonarrContext };
       } catch (error) {
         logger.warn('Failed to build parent-show context for overlay test', {
           label: 'OverlayTest',
@@ -321,6 +358,31 @@ overlayTestRouter.post('/', async (req, res) => {
       };
     }
 
+    let seerrIndex: SeerrRequestIndex | undefined;
+    if (readsSeerrFields(requiredContextFields)) {
+      const listed = overlaySeerrIndex(await getSeerrRequests());
+      if (listed.status === 'ok') {
+        seerrIndex = listed.index;
+      } else if (listed.status === 'unreachable') {
+        logger.warn(
+          'Seerr unreachable during overlay test - proceeding anyway',
+          {
+            label: 'OverlayTest',
+            hint: listed.hint,
+          }
+        );
+      }
+    }
+    if (seerrIndex && (target === 'season' || target === 'episode')) {
+      contextOverrides = {
+        ...contextOverrides,
+        ...seerrFieldsForItem(seerrIndex, showTmdbId, {
+          mediaType: 'tv',
+          seasonNumber: contextOverrides.seasonNumber,
+        }),
+      };
+    }
+
     // Build the selected item's context using the same target-aware metadata
     // and parent fallback policy as a real sync.
     const contextResult = await buildRenderContext(
@@ -332,7 +394,8 @@ overlayTestRouter.post('/', async (req, res) => {
       requiredContextFields,
       // Same derivation as a real library run, so a test never shows a
       // season-derived countdown the library itself would withhold.
-      seasonFallbackFor(config)
+      seasonFallbackFor(config),
+      seerrIndex
     );
 
     // For test endpoint, log warning but continue even if APIs failed
@@ -365,28 +428,84 @@ overlayTestRouter.post('/', async (req, res) => {
     // Fetch release date information if TMDB ID available
     let releaseDateContext: Partial<OverlayRenderContext> = {};
     let releaseDateInfo: ReleaseDateInfo | undefined;
-    const sonarrCache = new Map<string, SonarrSeries[]>();
-    if (tmdbId) {
+    // A whole-show placeholder's Specials season stands in for the show
+    const standsInForShow = target === 'season' && isPlaceholder;
+    const childScope = sonarrChildScope(
+      item,
+      parentShowGuids ?? [],
+      contextOverrides
+    );
+    // A real season reads its own dates from the show's, only when its templates use them
+    const ownSeasonFields =
+      target === 'season' && childScope && !standsInForShow
+        ? ownSeasonDateFields(requiredContextFields)
+        : undefined;
+    const releaseTmdbId =
+      standsInForShow || ownSeasonFields ? showTmdbId : tmdbId;
+    if (releaseTmdbId) {
+      const releaseDateFetch = { failed: false, sonarrFailed: false };
       releaseDateInfo = await fetchReleaseDateInfo(
-        tmdbId,
+        releaseTmdbId,
         actualMediaType,
         sonarrCache,
         undefined,
-        undefined,
+        releaseDateFetch,
         usesSonarrPremiere(requiredContextFields),
         usesSonarrNextEpisode(requiredContextFields)
       );
+      if (releaseDateFetch.failed || releaseDateFetch.sonarrFailed) {
+        logger.warn(
+          'Release date lookup failed during overlay test - proceeding anyway',
+          {
+            label: 'OverlayTest',
+            itemTitle: item.title,
+            ratingKey: item.ratingKey,
+            sonarrFailed: releaseDateFetch.sonarrFailed,
+          }
+        );
+      }
 
       if (releaseDateInfo) {
         // Same shared read-time derivation as the overlay sync path, so the
         // test route and the real render can never diverge on a passed
         // next-episode date (fork#35).
-        releaseDateContext = deriveReleaseDateContext(releaseDateInfo);
+        releaseDateContext = itemReleaseDateContext(
+          releaseDateInfo,
+          standsInForShow,
+          ownSeasonFields && childScope?.scope.seasonNumber
+        );
       }
     }
 
     const episodeFetch = { failed: false };
-    const sonarrEpisodeContext: Partial<OverlayRenderContext> =
+    let sonarrEpisodeContext: Partial<OverlayRenderContext> = {};
+    if (childScope) {
+      if (
+        needsSonarrEpisodeList(
+          requiredContextFields,
+          !!releaseDateContext.nextEpisodeAirDate
+        )
+      ) {
+        if (!parentShowGuids) {
+          logger.warn(
+            'Parent show metadata unavailable during overlay test - proceeding anyway',
+            {
+              label: 'OverlayTest',
+              itemTitle: item.title,
+              ratingKey: item.ratingKey,
+            }
+          );
+        }
+        sonarrEpisodeContext = await fetchSonarrEpisodeContext(
+          childScope.tmdbId,
+          childScope.tvdbId,
+          sonarrCache,
+          episodeFetch,
+          nextEpisodeTargets(releaseDateInfo, childScope.tvdbId),
+          childScope.scope
+        );
+      }
+    } else if (
       tmdbId &&
       actualMediaType === 'show' &&
       needsSonarrEpisodeList(
@@ -394,14 +513,15 @@ overlayTestRouter.post('/', async (req, res) => {
         !!releaseDateInfo?.nextEpisodeAirDate &&
           isAirDateUpcoming(releaseDateInfo.nextEpisodeAirDate)
       )
-        ? await fetchSonarrEpisodeContext(
-            tmdbId,
-            releaseDateInfo?.tvdbId,
-            sonarrCache,
-            episodeFetch,
-            nextEpisodeTargets(releaseDateInfo)
-          )
-        : {};
+    ) {
+      sonarrEpisodeContext = await fetchSonarrEpisodeContext(
+        tmdbId,
+        releaseDateInfo?.tvdbId,
+        sonarrCache,
+        episodeFetch,
+        nextEpisodeTargets(releaseDateInfo)
+      );
+    }
     if (episodeFetch.failed) {
       // A real sync would skip this item and keep its poster.
       logger.warn(

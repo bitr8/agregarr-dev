@@ -185,7 +185,8 @@ export async function cleanupPlaceholderForRealContent(
   placeholderPath: string,
   mediaType: 'movie' | 'tv',
   plexClient?: PlexAPI,
-  plexRatingKey?: string
+  plexRatingKey?: string,
+  options?: { scopeToPath?: boolean }
 ): Promise<boolean> {
   const { removePlaceholder, resolveRecordPath } = await import(
     '@server/lib/placeholders/placeholderManager'
@@ -196,6 +197,21 @@ export async function cleanupPlaceholderForRealContent(
   // reached); false on an EOWNERSHIP-skip (file kept). Callers enqueue ghost
   // cleanup only on true, so a refused real file is never touched by Sink 2.
   let fileDeleted = false;
+
+  const norm = (p: string) => path.resolve(p).replace(/\\/g, '/');
+  const target = norm(placeholderPath);
+  const recordAbsPath = (r: ComingSoonItem): string | undefined => {
+    const root = rootOf(r.configId, r.mediaType);
+    if (!root) return undefined;
+    try {
+      const abs = resolveRecordPath(root, r.placeholderPath);
+      return norm(abs) === target ? abs : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const inScope = (r: ComingSoonItem) =>
+    !options?.scopeToPath || recordAbsPath(r) !== undefined;
 
   try {
     if (plexClient && plexRatingKey) {
@@ -233,6 +249,7 @@ export async function cleanupPlaceholderForRealContent(
         dbRecords = [];
       }
       for (const record of dbRecords) {
+        if (!inScope(record)) continue;
         if (record.plexRatingKey && record.plexRatingKey !== plexRatingKey) {
           try {
             await plexClient.removeLabelFromItem(
@@ -278,22 +295,12 @@ export async function cleanupPlaceholderForRealContent(
     // C2: bind a record ONLY if its own-config-root-resolved absolute path
     // equals the requested absolute path. A record under a different root can
     // no longer authorise deleting a same-relative-path file scanned elsewhere.
-    const norm = (p: string) => path.resolve(p).replace(/\\/g, '/');
-    const target = norm(placeholderPath);
     let boundAbs: string | undefined;
     const boundRecord = records.find((r) => {
-      const root = rootOf(r.configId, r.mediaType);
-      if (!root) return false;
-      try {
-        const abs = resolveRecordPath(root, r.placeholderPath);
-        if (norm(abs) === target) {
-          boundAbs = abs;
-          return true;
-        }
-      } catch {
-        return false;
-      }
-      return false;
+      const abs = recordAbsPath(r);
+      if (!abs) return false;
+      boundAbs = abs;
+      return true;
     });
 
     try {
@@ -361,10 +368,16 @@ export async function cleanupPlaceholderForRealContent(
     }
 
     // tmdbId-wide DB delete, scoped by mediaType (C5). Unreachable on EOWNERSHIP.
-    const allRecords = await repository.find({ where: { tmdbId, mediaType } });
+    const allRecords = (
+      await repository.find({ where: { tmdbId, mediaType } })
+    ).filter(inScope);
 
     if (allRecords.length > 0) {
-      await repository.delete({ tmdbId, mediaType });
+      if (options?.scopeToPath) {
+        await repository.delete(allRecords.map((r) => r.id));
+      } else {
+        await repository.delete({ tmdbId, mediaType });
+      }
 
       logger.info(
         'Deleted placeholder database records across all collections',

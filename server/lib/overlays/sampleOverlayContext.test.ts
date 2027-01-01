@@ -75,3 +75,16 @@ describe('createSampleOverlayContext covers AVAILABLE_VARIABLES', () => {
     expect(show.daysSinceAdded).toBe(movie.daysSinceAdded);
   });
 });
+
+describe('Seerr sample values', () => {
+  it.each(['movie', 'show'] as const)(
+    'carry a media status for both variants when either was requested (%s)',
+    (mediaType) => {
+      const context = createSampleOverlayContext(mediaType);
+      const requested = !!(context.seerrRequested || context.seerr4kRequested);
+      expect(requested).toBe(true);
+      expect(context.seerrMediaStatus).toBeDefined();
+      expect(context.seerr4kMediaStatus).toBeDefined();
+    }
+  );
+});

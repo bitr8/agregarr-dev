@@ -101,6 +101,7 @@ const portableFields = [
   'comingSoonFilterByTags',
   'comingSoonTagMode',
   'comingSoonIncludeMidSeason',
+  'imdbSkipNewsLists',
   'downloadMode',
   'searchMissingMovies',
   'searchMissingTV',

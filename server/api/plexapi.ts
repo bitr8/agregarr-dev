@@ -50,6 +50,7 @@ export interface PlexLibraryItem {
   Label?: { tag: string; id?: number }[]; // Item-level labels/tags in Plex
   type: 'movie' | 'show' | 'season' | 'episode';
   childCount?: number; // Number of seasons for show-type items
+  leafCount?: number; // Number of episodes for show- and season-type items
   Media: Media[];
 }
 
@@ -518,7 +519,10 @@ class PlexAPI {
   public async getLibraryItemsByType(
     libraryId: string,
     type: number,
-    { pageSize = 1000 }: { pageSize?: number } = {}
+    {
+      pageSize = 1000,
+      onTruncated,
+    }: { pageSize?: number; onTruncated?: () => void } = {}
   ): Promise<PlexLibraryItem[]> {
     const allItems: PlexLibraryItem[] = [];
     let offset = 0;
@@ -535,8 +539,16 @@ class PlexAPI {
         },
       });
 
-      totalSize = response.MediaContainer.totalSize;
+      const pageTotal = response.MediaContainer.totalSize;
       const items = response.MediaContainer.Metadata ?? [];
+      // A shifting total means offsets moved mid-listing; a missing one can't prove completeness.
+      if (
+        (callCount > 0 && pageTotal !== totalSize) ||
+        (typeof pageTotal !== 'number' && items.length >= pageSize)
+      ) {
+        onTruncated?.();
+      }
+      totalSize = pageTotal;
       allItems.push(...items);
       callCount++;
       if (items.length === 0) {
@@ -547,6 +559,7 @@ class PlexAPI {
           offset,
           totalSize,
         });
+        if (offset < totalSize) onTruncated?.();
         break;
       }
       offset += items.length;
@@ -3296,7 +3309,7 @@ class PlexAPI {
    */
   public async getCurrentPosterUrl(
     ratingKey: string,
-    options?: { allowThumbFallback?: boolean }
+    options?: { allowThumbFallback?: boolean; throwOnError?: boolean }
   ): Promise<string | null> {
     return this.posterManager.getCurrentPosterUrl(ratingKey, options);
   }

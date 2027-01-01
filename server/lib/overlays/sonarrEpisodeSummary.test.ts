@@ -341,26 +341,36 @@ describe('SONARR_EPISODE_SUMMARY_FIELDS', () => {
   it('lists every field the summary can produce', () => {
     vi.useFakeTimers();
     at('2026-11-28T09:00:00Z');
-    const produced = Object.keys(
-      summariseSonarrEpisodeLists(
-        [
-          [
-            ...outlanderBomS2,
-            ...yellowjackets,
-            {
-              seasonNumber: 5,
-              episodeNumber: 1,
-              airDateUtc: '2026-11-28T10:00:00Z',
-              monitored: true,
-            },
-          ],
-        ],
+    const lists = [
+      [
+        ...outlanderBomS2,
+        ...yellowjackets,
         {
+          seasonNumber: 5,
+          episodeNumber: 1,
+          airDateUtc: '2026-11-28T10:00:00Z',
+          monitored: true,
+        },
+      ],
+    ];
+    const produced = new Set([
+      ...Object.keys(
+        summariseSonarrEpisodeLists(lists, {
           nextEpisode: { seasonNumber: 5, episodeNumber: 1 },
           nextSeason: { seasonNumber: 5, episodeNumber: 1 },
-        }
-      )
-    );
+        })
+      ),
+      ...Object.keys(
+        summariseSonarrEpisodeLists(lists, {}, { seasonNumber: 2 })
+      ),
+      ...Object.keys(
+        summariseSonarrEpisodeLists(
+          lists,
+          {},
+          { seasonNumber: 2, episodeNumber: 10 }
+        )
+      ),
+    ]);
     vi.useRealTimers();
     expect([...produced].sort()).toEqual(
       [...SONARR_EPISODE_SUMMARY_FIELDS].sort()

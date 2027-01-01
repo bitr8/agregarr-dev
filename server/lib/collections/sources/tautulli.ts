@@ -339,18 +339,26 @@ export class TautulliCollectionSync extends BaseCollectionSync<'tautulli'> {
       })
       .filter((item) => item.ratingKey && item.title !== 'Unknown');
 
-    // If we have a Plex client, fetch TMDB/TVDB IDs for items that don't have them
+    // Tautulli stats span every library, so check each key against this one
     const mappedItems: TautulliCollectionItem[] = [];
+    const outsideLibrary: string[] = [];
     for (const item of basicMappedItems) {
       let tmdbId = item.tmdbId;
       let tvdbId: number | undefined;
+      let lookupGuid: string | undefined;
+      let wrongLibrary = false;
 
-      // If no TMDB ID and we have Plex client, try to get it from Plex metadata
-      if (!tmdbId && plexClient && item.ratingKey) {
+      if (plexClient) {
         try {
           const plexMetadata = await plexClient.getMetadata(item.ratingKey);
+          wrongLibrary =
+            plexMetadata.librarySectionID !== undefined &&
+            String(plexMetadata.librarySectionID) !== String(config.libraryId);
+          if (wrongLibrary) {
+            lookupGuid = plexMetadata.guid;
+          }
           if (plexMetadata.Guid && plexMetadata.Guid.length > 0) {
-            tmdbId = extractTmdbIdFromGuids(plexMetadata.Guid);
+            tmdbId = tmdbId ?? extractTmdbIdFromGuids(plexMetadata.Guid);
             tvdbId = extractTvdbIdFromGuids(plexMetadata.Guid);
             logger.debug(`Extracted TMDB ID from Plex for ${item.title}`, {
               ratingKey: item.ratingKey,
@@ -364,39 +372,49 @@ export class TautulliCollectionSync extends BaseCollectionSync<'tautulli'> {
             ratingKey: item.ratingKey,
             error: message,
           });
-          if (
-            isPlexNotFoundError(message) &&
-            item.type === 'movie' &&
-            item.guid
-          ) {
-            try {
-              const current = await plexClient.findItemByGuid(
-                config.libraryId,
-                item.guid
-              );
-              if (current) {
-                logger.info(
-                  `Resolved stale Tautulli rating key for ${item.title}`,
-                  {
-                    label: 'Tautulli Collections',
-                    staleRatingKey: item.ratingKey,
-                    ratingKey: current.ratingKey,
-                  }
-                );
-                item.ratingKey = current.ratingKey;
-                tmdbId = extractTmdbIdFromGuids(current.Guid);
-                tvdbId = extractTvdbIdFromGuids(current.Guid);
-              }
-            } catch (lookupError) {
-              logger.debug(`Guid lookup failed for ${item.title}`, {
-                label: 'Tautulli Collections',
-                error:
-                  lookupError instanceof Error
-                    ? lookupError.message
-                    : String(lookupError),
-              });
-            }
+          if (isPlexNotFoundError(message) && item.type === 'movie') {
+            lookupGuid = item.guid;
           }
+        }
+
+        let notInLibrary = wrongLibrary && !lookupGuid;
+        if (lookupGuid) {
+          try {
+            const current = await plexClient.findItemByGuid(
+              config.libraryId,
+              lookupGuid
+            );
+            if (current) {
+              logger.info(
+                wrongLibrary
+                  ? `Matched ${item.title} to its copy in this library`
+                  : `Resolved stale Tautulli rating key for ${item.title}`,
+                {
+                  label: 'Tautulli Collections',
+                  staleRatingKey: item.ratingKey,
+                  ratingKey: current.ratingKey,
+                }
+              );
+              item.ratingKey = current.ratingKey;
+              tmdbId = extractTmdbIdFromGuids(current.Guid) ?? tmdbId;
+              tvdbId = extractTvdbIdFromGuids(current.Guid) ?? tvdbId;
+            } else {
+              notInLibrary = wrongLibrary;
+            }
+          } catch (lookupError) {
+            logger.debug(`Guid lookup failed for ${item.title}`, {
+              label: 'Tautulli Collections',
+              error:
+                lookupError instanceof Error
+                  ? lookupError.message
+                  : String(lookupError),
+            });
+          }
+        }
+
+        if (notInLibrary) {
+          outsideLibrary.push(item.title);
+          continue;
         }
       }
 
@@ -407,12 +425,22 @@ export class TautulliCollectionSync extends BaseCollectionSync<'tautulli'> {
       });
     }
 
+    if (outsideLibrary.length > 0) {
+      logger.info('Items skipped because they are not in this library', {
+        label: 'Tautulli Collections',
+        configName: config.name,
+        count: outsideLibrary.length,
+        titles: outsideLibrary.slice(0, 10),
+      });
+    }
+
     const stats = this.createFilteringStats(
       sourceData.length,
       mappedItems.length,
       {
         'insufficient plays': sourceData.length - filteredItems.length,
-        'missing rating key': filteredItems.length - mappedItems.length,
+        'missing rating key': filteredItems.length - basicMappedItems.length,
+        'not in this library': outsideLibrary.length,
       }
     );
 

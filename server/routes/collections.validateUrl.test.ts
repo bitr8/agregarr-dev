@@ -11,6 +11,13 @@ describe('validateExternalUrl', () => {
     ['mdblist', 'https://mdblist.com/lists/123456', true],
     ['mdblist', 'https://mdblist.com/lists/someone/my-list', true],
     ['mdblist', 'https://mdblist.com/lists/', false],
+    [
+      'mdblist',
+      'https://mdblist.com/lists/official/movies/justwatch-streaming-charts?locale=en_US&rank=1&provider=nfx',
+      true,
+    ],
+    ['mdblist', 'https://mdblist.com/lists/official/shows/trending', true],
+    ['mdblist', 'https://mdblist.com/lists/someone/movies/my-list', false],
     ['anilist', 'https://anilist.co/user/bob/animelist/Favs', true],
     ['anilist', 'https://anilist.co/search/anime/this-season', true],
     ['anilist', 'https://anilist.co/animelist/Favs', false],

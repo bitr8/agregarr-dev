@@ -6,17 +6,18 @@ import {
   isPlexNotFoundError,
 } from '@server/api/plexMetadataClassify';
 import { getRepository } from '@server/datasource';
-import { CollectionMetadata } from '@server/entity/CollectionMetadata';
 import { PosterTemplate } from '@server/entity/PosterTemplate';
 import cacheManager from '@server/lib/cache';
 import { clearRemovedCustomArtwork } from '@server/lib/collections/plex/customArtworkCleanup';
 import type { ServiceUserManager } from '@server/lib/collections/services/ServiceUserManager';
 import { serviceUserManager } from '@server/lib/collections/services/ServiceUserManager';
+import { applyCustomPoster } from '@server/lib/collections/utils/customPoster';
 import type { TemplateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { templateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
 import type { CollectionItemWithPoster } from '@server/lib/posterGeneration';
 import { generatePoster } from '@server/lib/posterStorage';
+import { resolveActiveTemplateId } from '@server/lib/posterTemplates';
 import type { CollectionConfig } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -393,7 +394,8 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
                 // Apply overlays only to collection items
                 await overlayLibraryService.applyOverlaysToCollectionItems(
                   itemRatingKeys,
-                  effectiveConfig.libraryId
+                  effectiveConfig.libraryId,
+                  { fetchMaintainerr: options?.fetchMaintainerr }
                 );
               }
             } catch (overlayError) {
@@ -2546,12 +2548,14 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
           updateConfig.everLibraryPromoted = false;
         }
 
-        await plexClient.updateCollectionSortTitle(
+        const written = await plexClient.updateCollectionSortTitle(
           collectionRatingKey,
           sortTitle,
           // Plex omits titleSort when it equals the title.
           options.existingTitleSort ?? options.existingTitle
         );
+        // A failed write keeps the reset armed for the next sync.
+        if (!written) delete updateConfig.everLibraryPromoted;
 
         // Groups never latch everLibraryPromoted (one config, many members) and only ever set the normalized flag.
         if (matchingConfig && isMultiCollectionPattern(matchingConfig)) {
@@ -2578,123 +2582,13 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
     }
 
     // Update poster if provided
-    if (customPoster) {
-      let posterFilename: string | undefined;
-
-      if (typeof customPoster === 'string') {
-        // Legacy single poster
-        posterFilename = customPoster;
-      } else {
-        // Per-library poster mapping - get poster for current library
-        posterFilename = customPoster[options.libraryKey];
-      }
-
-      if (posterFilename) {
-        try {
-          // Get full path to poster file
-          const { getPosterPath } = await import('@server/lib/posterStorage');
-          const posterPath = getPosterPath(posterFilename);
-
-          // Check if poster needs reapplication using metadata tracking
-          const metadataService = (
-            await import('@server/lib/metadata/MetadataTrackingService')
-          ).default;
-
-          let shouldUploadPoster = true;
-
-          try {
-            const currentPosterUrl = await plexClient.getCurrentPosterUrl(
-              collectionRatingKey
-            );
-
-            // Check if same poster file and URL matches (using filename as "input hash" for custom posters)
-            const repo = getRepository(CollectionMetadata);
-            const metadata = await repo.findOne({
-              where: { plexCollectionRatingKey: collectionRatingKey },
-            });
-
-            if (
-              metadata?.lastPosterInputHash === posterFilename &&
-              metadata?.lastPosterUploadUrl === currentPosterUrl
-            ) {
-              logger.debug('Custom poster unchanged, skipping reupload', {
-                label: `${this.source} Collections`,
-                collectionName,
-                posterFilename,
-              });
-              shouldUploadPoster = false;
-            }
-          } catch (metaError) {
-            logger.warn('Metadata check failed, proceeding with upload', {
-              label: 'MetadataTracking',
-              error:
-                metaError instanceof Error
-                  ? metaError.message
-                  : String(metaError),
-            });
-            // Fall through to upload
-          }
-
-          if (shouldUploadPoster) {
-            await plexClient.updateCollectionPoster(
-              collectionRatingKey,
-              posterPath
-            );
-
-            // Get new Plex URL after upload and record metadata
-            try {
-              const newPlexPosterUrl = await plexClient.getCurrentPosterUrl(
-                collectionRatingKey
-              );
-
-              if (newPlexPosterUrl) {
-                await metadataService.recordPosterApplication(
-                  collectionRatingKey,
-                  posterFilename, // Use filename as "input hash" for custom posters
-                  newPlexPosterUrl,
-                  {
-                    configId: options.config?.id,
-                    libraryKey: options.libraryKey,
-                    posterLocalPath: posterFilename, // Track the local file path
-                  }
-                );
-              }
-            } catch (metaError) {
-              logger.error(
-                'Failed to record poster metadata, upload succeeded',
-                {
-                  label: 'MetadataTracking',
-                  error:
-                    metaError instanceof Error
-                      ? metaError.message
-                      : String(metaError),
-                }
-              );
-            }
-          }
-
-          logger.debug(
-            `Successfully uploaded poster for collection ${collectionName}`,
-            {
-              label: `${this.source} Collections`,
-              collectionRatingKey,
-              posterFilename,
-            }
-          );
-        } catch (error) {
-          logger.warn(
-            `Failed to upload poster for collection ${collectionName}`,
-            {
-              label: `${this.source} Collections`,
-              collectionRatingKey,
-              posterFilename,
-              error: extractErrorMessage(error),
-            }
-          );
-          // Don't fail the entire collection sync if poster upload fails
-        }
-      }
-    }
+    await applyCustomPoster(plexClient, collectionRatingKey, {
+      customPoster,
+      libraryKey: options.libraryKey,
+      configId: options.config?.id,
+      collectionName,
+      logLabel: `${this.source} Collections`,
+    });
 
     // Update wallpaper/art if enabled and provided
     const customWallpaper = options.config?.customWallpaper;
@@ -3162,6 +3056,8 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
     if (config.networksCountry) parts.push(config.networksCountry);
     if (config.subtype === 'advanced_custom_tmdb' && config.tmdbAdvancedFilters)
       parts.push(JSON.stringify(config.tmdbAdvancedFilters));
+    if (config.subtype === 'random' && config.imdbSkipNewsLists)
+      parts.push('skip-news');
 
     return parts.join(':');
   }
@@ -4065,13 +3961,16 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
         mediaType,
       });
 
-      const defaultTemplate = config.autoPosterTemplate
+      const autoPosterTemplate = await resolveActiveTemplateId(
+        config.autoPosterTemplate
+      );
+      const defaultTemplate = autoPosterTemplate
         ? null
         : await (
             await import('@server/lib/posterGeneration')
           ).getDefaultPosterTemplate();
       const effectiveTemplateId =
-        config.autoPosterTemplate ?? defaultTemplate?.id ?? null;
+        autoPosterTemplate ?? defaultTemplate?.id ?? null;
 
       // Convert items to poster format if available
       let posterItems: CollectionItemWithPoster[] | undefined;
@@ -4079,10 +3978,10 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
         // Determine how many items we need based on the template's content grid
         let maxItems = 4; // Default fallback for old templates
 
-        if (config.autoPosterTemplate || defaultTemplate) {
+        if (autoPosterTemplate || defaultTemplate) {
           try {
             const templateRepository = getRepository(PosterTemplate);
-            const explicitId = config.autoPosterTemplate;
+            const explicitId = autoPosterTemplate;
 
             const template =
               defaultTemplate ??
@@ -4116,7 +4015,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
               logger.debug(
                 `Template grid size calculated for collection poster: ${maxItems} items needed`,
                 {
-                  templateId: config.autoPosterTemplate,
+                  templateId: autoPosterTemplate,
                   hasElements: !!templateData.elements,
                 }
               );
@@ -4125,7 +4024,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
             logger.warn(
               'Failed to get template grid size, using default limit',
               {
-                templateId: config.autoPosterTemplate,
+                templateId: autoPosterTemplate,
                 error: extractErrorMessage(error),
               }
             );
@@ -4157,10 +4056,10 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
       let templateData: unknown = null;
       if (defaultTemplate) {
         templateData = defaultTemplate.templateData;
-      } else if (config.autoPosterTemplate) {
+      } else if (autoPosterTemplate) {
         const templateRepo = getRepository(PosterTemplate);
         const template = await templateRepo.findOne({
-          where: { id: config.autoPosterTemplate },
+          where: { id: autoPosterTemplate },
         });
         templateData = template?.templateData;
       }
@@ -4252,7 +4151,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
           collectionSubtype: config.subtype,
           mediaType,
           items: posterItems,
-          autoPosterTemplate: config.autoPosterTemplate,
+          autoPosterTemplate,
           libraryId: config.libraryId,
           itemCount: fullItemCount,
           conditionCollectionType: config.type,

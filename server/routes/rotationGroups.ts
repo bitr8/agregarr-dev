@@ -6,13 +6,12 @@ import type {
   Visibility,
 } from '@server/interfaces/api/rotationInterfaces';
 import { getAdminUser } from '@server/lib/collections/core/CollectionUtilities';
-import collectionsSync from '@server/lib/collectionsSync';
-import { rotationApply } from '@server/lib/rotation/rotationApply';
 import {
   rotationGroupService as service,
   RotationNotFoundError,
   RotationValidationError,
 } from '@server/lib/rotation/RotationGroupService';
+import { syncBusy } from '@server/lib/rotation/syncBusy';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import axios from 'axios';
@@ -32,11 +31,6 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 const isVisibility = (v: unknown): boolean =>
   isObject(v) && VISIBILITY_KEYS.every((k) => typeof v[k] === 'boolean');
-
-function syncBusy(): boolean {
-  const s = collectionsSync.status;
-  return s.running || s.pending || rotationApply.status.running;
-}
 
 function rejectIfBusy(res: Response): boolean {
   if (!syncBusy()) return false;

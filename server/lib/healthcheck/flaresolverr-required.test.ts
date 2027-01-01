@@ -260,7 +260,7 @@ describe('flareSolverrRequiredCheck FlixPatrol block', () => {
     expect((await flareSolverrRequiredCheck.run()).status).toBe('ok');
   });
 
-  it('errors with IP guidance when the solver reached the site and was refused', async () => {
+  it('suggests another solver before a VPN when Cloudflare refused the page', async () => {
     useFreshSolver();
     mockPost.mockResolvedValueOnce({
       data: { status: 'ok', solution: { status: 403, response: '<html/>' } },
@@ -268,7 +268,7 @@ describe('flareSolverrRequiredCheck FlixPatrol block', () => {
     await fetchFp('blocked');
     const result = await flareSolverrRequiredCheck.run();
     expect(result.status).toBe('error');
-    expect(result.message).toContain('VPN');
+    expect(result.message).toMatch(/Trawl.*every sync fails.*VPN/);
     expect(result.message).toContain('MDBList');
   });
 });

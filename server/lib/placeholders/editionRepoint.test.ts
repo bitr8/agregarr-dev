@@ -40,7 +40,7 @@ describe('resolveEditionRepoint', () => {
         MARKER,
         292741,
         { ratingKey: '225535', editionTitle: 'Trailer' },
-        items
+        items.filter((i) => i.ratingKey !== '300001')
       )
     ).toBeNull();
   });
@@ -69,5 +69,50 @@ describe('resolveEditionRepoint', () => {
         { ...items[0], ratingKey: '225999' },
       ])?.editionRatingKey
     ).toBeUndefined();
+  });
+
+  it('re-points to a real show kept in a non-placeholder edition', () => {
+    expect(
+      resolveEditionRepoint(
+        LIB,
+        MARKER,
+        292741,
+        { ratingKey: '400001', editionTitle: 'Extended' },
+        items
+      )
+    ).toEqual({
+      relativePath: DB_ROW,
+      pendingRealRatingKey: '400001',
+      editionRatingKey: '225535',
+    });
+  });
+
+  it('finds an Extended real show when the matched item is our edition', () => {
+    const extended = {
+      ratingKey: '400001',
+      editionTitle: 'Extended',
+      Guid: [{ id: 'tmdb://292741' }],
+    };
+    expect(
+      resolveEditionRepoint(
+        LIB,
+        MARKER,
+        292741,
+        { ratingKey: '225535', editionTitle: 'Trailer' },
+        [extended, ...items.filter((i) => i.ratingKey !== '300001')]
+      )?.pendingRealRatingKey
+    ).toBe('400001');
+  });
+
+  it('returns null when our edition matches and the library holds two real candidates', () => {
+    expect(
+      resolveEditionRepoint(
+        LIB,
+        MARKER,
+        292741,
+        { ratingKey: '225535', editionTitle: 'Trailer' },
+        items.concat({ ...items[1], ratingKey: '300002' })
+      )
+    ).toBeNull();
   });
 });

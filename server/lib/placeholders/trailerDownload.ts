@@ -13,6 +13,8 @@ const SEARCH_OUTPUT_LIMIT = 256 * 1024;
 const LOG_CAPTURE_LIMIT = 64 * 1024;
 const MAX_SEARCH_RESULTS = 50;
 const MAX_QUERY_LENGTH = 200;
+const DOWNLOAD_DEADLINE_MS = 15 * 60 * 1000;
+const MAX_FILESIZE = '500M';
 
 const capture = (current: string, chunk: Buffer): string =>
   current.length >= LOG_CAPTURE_LIMIT
@@ -180,13 +182,41 @@ async function copyPlaceholderVideo(outputPath: string): Promise<void> {
   }
 }
 
+export function partialFilePattern(stem: string): RegExp {
+  const escaped = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    `^${escaped}\\.(?:mp4|temp\\.mp4|f\\d+(?:-[a-z0-9]+)?\\.(?:mp4|m4a|webm))(?:\\.part(?:-Frag\\d+(?:\\.part)?)?|\\.ytdl)?$`
+  );
+}
+
+export async function removePartialFiles(outputPath: string): Promise<void> {
+  const dir = path.dirname(outputPath);
+  const outputName = path.basename(outputPath);
+  const pattern = partialFilePattern(outputName.replace(/\.mp4$/, ''));
+  try {
+    const entries = await fsPromises.readdir(dir);
+    await Promise.all(
+      entries
+        .filter((name) => name !== outputName && pattern.test(name))
+        .map((name) => fsPromises.rm(path.join(dir, name), { force: true }))
+    );
+  } catch (error) {
+    logger.debug('Failed to clean partial yt-dlp files', {
+      label: 'PlaceholderService',
+      outputPath,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 /**
  * Download YouTube video using yt-dlp with duration filtering
  */
 export async function downloadWithYtDlp(
   videoUrl: string,
   outputPath: string,
-  maxDuration = 210
+  maxDuration = 210,
+  deadlineMs = DOWNLOAD_DEADLINE_MS
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     logger.debug('Downloading with yt-dlp', {
@@ -200,6 +230,10 @@ export async function downloadWithYtDlp(
       '--break-on-reject',
       '--match-filter',
       `duration < ${maxDuration}`,
+      '--max-filesize',
+      MAX_FILESIZE,
+      // partial data must never land on the output path, which cleanup keeps
+      '--part',
       '-f',
       'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080]',
       '--merge-output-format',
@@ -211,10 +245,49 @@ export async function downloadWithYtDlp(
 
     args.push(...youtubeCookieArgs(), videoUrl);
 
-    const ytdlp = spawn(ytDlpBinary(), args);
+    const ytdlp = spawn(ytDlpBinary(), args, { detached: true });
 
     let stdoutOutput = '';
     let stderrOutput = '';
+    let timedOut = false;
+
+    let exited = false;
+    const exitPromise = new Promise<void>((res) => {
+      ytdlp.on('exit', () => {
+        exited = true;
+        res();
+      });
+    });
+
+    const timer = setTimeout(async () => {
+      timedOut = true;
+      try {
+        if (ytdlp.pid === undefined) throw new Error('no pid');
+        process.kill(-ytdlp.pid, 'SIGKILL');
+      } catch {
+        ytdlp.kill('SIGKILL');
+      }
+      ytdlp.stdout.destroy();
+      ytdlp.stderr.destroy();
+      if (!exited) {
+        await Promise.race([
+          exitPromise,
+          new Promise((res) => setTimeout(res, 2000)),
+        ]);
+      }
+      const deadlineSeconds = Math.round(deadlineMs / 1000);
+      logger.error('yt-dlp download timed out', {
+        label: 'PlaceholderService',
+        outputPath,
+        deadlineSeconds,
+        stderr: stderrOutput,
+      });
+      await Promise.race([
+        removePartialFiles(outputPath),
+        new Promise((res) => setTimeout(res, 5000)),
+      ]);
+      reject(new Error(`yt-dlp timed out after ${deadlineSeconds}s`));
+    }, deadlineMs);
 
     ytdlp.stdout.on('data', (data) => {
       stdoutOutput = capture(stdoutOutput, data);
@@ -224,8 +297,25 @@ export async function downloadWithYtDlp(
       stderrOutput = capture(stderrOutput, data);
     });
 
-    ytdlp.on('close', (code) => {
+    ytdlp.on('close', async (code) => {
+      clearTimeout(timer);
+      if (timedOut) return;
       if (code === 0) {
+        try {
+          await fsPromises.access(outputPath);
+        } catch {
+          logger.warn('yt-dlp exited without writing a file', {
+            label: 'PlaceholderService',
+            outputPath,
+            stdout: stdoutOutput,
+          });
+          reject(
+            new Error(
+              `yt-dlp exited with code 0 but wrote no file: ${stdoutOutput}`
+            )
+          );
+          return;
+        }
         logger.info('Successfully downloaded trailer with yt-dlp', {
           label: 'PlaceholderService',
           outputPath,
@@ -266,6 +356,7 @@ export async function downloadWithYtDlp(
     });
 
     ytdlp.on('error', (error) => {
+      clearTimeout(timer);
       logger.error('yt-dlp spawn error', {
         label: 'PlaceholderService',
         error: error.message,

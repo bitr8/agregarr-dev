@@ -398,3 +398,303 @@ describe('mapped icon bounds', () => {
     ).toEqual([]);
   });
 });
+
+const AWAITING_DOWNLOAD: ApplicationCondition = {
+  sections: [
+    {
+      rules: [
+        { field: 'mediaType', operator: 'neq', value: 'show' },
+        {
+          ruleOperator: 'and',
+          field: 'daysAgo',
+          operator: 'gte',
+          value: 0,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'downloaded',
+          operator: 'eq',
+          value: false,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'isMonitored',
+          operator: 'eq',
+          value: true,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'inRadarr',
+          operator: 'eq',
+          value: true,
+        },
+      ],
+    },
+    {
+      sectionOperator: 'or',
+      rules: [
+        { field: 'mediaType', operator: 'eq', value: 'show' },
+        {
+          ruleOperator: 'and',
+          field: 'daysAgoNextSeason',
+          operator: 'gte',
+          value: 0,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'downloaded',
+          operator: 'eq',
+          value: false,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'isMonitored',
+          operator: 'eq',
+          value: true,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'inSonarr',
+          operator: 'eq',
+          value: true,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'missingEpisodeCount',
+          operator: 'gt',
+          value: 0,
+        },
+      ],
+    },
+    {
+      sectionOperator: 'or',
+      rules: [
+        { field: 'mediaType', operator: 'eq', value: 'show' },
+        {
+          ruleOperator: 'and',
+          field: 'daysAgo',
+          operator: 'gte',
+          value: 0,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'downloaded',
+          operator: 'eq',
+          value: false,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'isMonitored',
+          operator: 'eq',
+          value: true,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'inSonarr',
+          operator: 'eq',
+          value: true,
+        },
+        {
+          ruleOperator: 'and',
+          field: 'missingEpisodeCount',
+          operator: 'gt',
+          value: 0,
+        },
+      ],
+    },
+  ],
+};
+
+const rule = (
+  field: string,
+  operator: 'eq' | 'neq' | 'in',
+  value: string | number | boolean,
+  ruleOperator?: 'and' | 'or'
+) => ({ field, operator, value, ...(ruleOperator ? { ruleOperator } : {}) });
+
+const single = (...rules: ReturnType<typeof rule>[]): ApplicationCondition => ({
+  sections: [{ rules }],
+});
+
+const requestedB: ApplicationCondition = {
+  sections: [
+    {
+      rules: [
+        rule('mediaType', 'neq', 'show'),
+        rule('inRadarr', 'eq', false, 'and'),
+      ],
+    },
+    {
+      sectionOperator: 'or',
+      rules: [
+        rule('mediaType', 'eq', 'show'),
+        rule('inSonarr', 'eq', false, 'and'),
+      ],
+    },
+  ],
+};
+
+const overlapsFor = (a: ApplicationCondition, b: ApplicationCondition) =>
+  computeLayoutWarnings({
+    ...base,
+    elements: [
+      textEl('a', [100, 100, 400, 80], 'READY TO BE REQUESTED', {
+        condition: a,
+      }),
+      textEl('b', [100, 100, 400, 80], 'AWAITING DOWNLOAD', { condition: b }),
+    ],
+  }).filter((x) => x.kind === 'text-overlap');
+
+describe('conditionsMutuallyExclusive', () => {
+  it('Awaiting Download vs isMonitored eq false is exclusive', () => {
+    const requested = single(rule('isMonitored', 'eq', false));
+    expect(conditionsMutuallyExclusive(requested, AWAITING_DOWNLOAD)).toBe(
+      true
+    );
+    expect(overlapsFor(requested, AWAITING_DOWNLOAD)).toEqual([]);
+  });
+
+  it('Awaiting Download vs per-media-type unrequested branches is exclusive', () => {
+    expect(conditionsMutuallyExclusive(requestedB, AWAITING_DOWNLOAD)).toBe(
+      true
+    );
+    expect(overlapsFor(requestedB, AWAITING_DOWNLOAD)).toEqual([]);
+  });
+
+  it('is not exclusive when an extra OR branch can still match', () => {
+    const withLabel: ApplicationCondition = {
+      sections: [
+        ...requestedB.sections,
+        {
+          sectionOperator: 'or',
+          rules: [rule('plexLabels', 'eq', 'watchlist')],
+        },
+      ],
+    };
+    expect(conditionsMutuallyExclusive(withLabel, AWAITING_DOWNLOAD)).toBe(
+      false
+    );
+    expect(overlapsFor(withLabel, AWAITING_DOWNLOAD)).toHaveLength(1);
+  });
+
+  it('handles boolean eq and neq with strict equality', () => {
+    const t = single(rule('x', 'eq', true));
+    expect(conditionsMutuallyExclusive(t, single(rule('x', 'eq', false)))).toBe(
+      true
+    );
+    expect(
+      conditionsMutuallyExclusive(t, single(rule('x', 'neq', false)))
+    ).toBe(false);
+    expect(conditionsMutuallyExclusive(t, single(rule('x', 'neq', true)))).toBe(
+      true
+    );
+    expect(
+      conditionsMutuallyExclusive(t, single(rule('x', 'neq', 'true')))
+    ).toBe(false);
+  });
+
+  it('does not treat a number and its text as contradicting eq and neq', () => {
+    const pairs: [ApplicationCondition, ApplicationCondition][] = [
+      [single(rule('year', 'eq', 2024)), single(rule('year', 'neq', '2024'))],
+      [single(rule('year', 'in', '2024')), single(rule('year', 'neq', '2024'))],
+      [single(rule('x', 'in', '3')), single(rule('x', 'neq', 3))],
+      [
+        single(rule('radarrTags', 'in', '42')),
+        single(rule('radarrTags', 'neq', 42)),
+      ],
+      [
+        {
+          sections: [
+            {
+              rules: [
+                rule('year', 'in', '2024'),
+                rule('downloaded', 'eq', true, 'or'),
+              ],
+            },
+          ],
+        },
+        {
+          sections: [
+            {
+              rules: [
+                rule('year', 'neq', '2024'),
+                rule('downloaded', 'eq', false),
+              ],
+            },
+          ],
+        },
+      ],
+      [single(rule('x', 'in', 'NaN')), single(rule('x', 'neq', 'nan'))],
+      [
+        single(rule('x', 'in', 'infinity')),
+        single(rule('x', 'neq', 'Infinity')),
+      ],
+      [
+        {
+          sections: [{ rules: [{ field: 'x', operator: 'eq', value: [42] }] }],
+        },
+        single(rule('x', 'neq', 42)),
+      ],
+      [
+        { sections: [{ rules: [{ field: 'x', operator: 'eq', value: [] }] }] },
+        single(rule('x', 'neq', 'foo')),
+      ],
+    ];
+    for (const [a, b] of pairs) {
+      expect(conditionsMutuallyExclusive(a, b)).toBe(false);
+    }
+    expect(
+      conditionsMutuallyExclusive(
+        single(rule('year', 'eq', 2024)),
+        single(rule('year', 'neq', 2024))
+      )
+    ).toBe(true);
+    expect(
+      conditionsMutuallyExclusive(
+        single(rule('resolution', 'in', '4k, 1080p')),
+        single(rule('resolution', 'neq', '4K'))
+      )
+    ).toBe(false);
+    expect(
+      conditionsMutuallyExclusive(
+        single(rule('resolution', 'in', '4k')),
+        single(rule('resolution', 'neq', '4K'))
+      )
+    ).toBe(true);
+  });
+
+  it('does not treat booleans on different fields as exclusive', () => {
+    expect(
+      conditionsMutuallyExclusive(
+        single(rule('x', 'eq', true)),
+        single(rule('y', 'eq', false))
+      )
+    ).toBe(false);
+  });
+
+  it('folds rules left to right without precedence', () => {
+    const folded = single(
+      rule('x', 'eq', true),
+      rule('y', 'eq', true, 'or'),
+      rule('z', 'eq', true, 'and')
+    );
+    expect(
+      conditionsMutuallyExclusive(folded, single(rule('z', 'eq', false)))
+    ).toBe(true);
+    expect(
+      conditionsMutuallyExclusive(folded, single(rule('x', 'eq', false)))
+    ).toBe(false);
+  });
+
+  it('is not exclusive when only some OR branches contradict', () => {
+    const either: ApplicationCondition = {
+      sections: [
+        { rules: [rule('x', 'eq', true)] },
+        { sectionOperator: 'or', rules: [rule('y', 'eq', true)] },
+      ],
+    };
+    expect(
+      conditionsMutuallyExclusive(either, single(rule('x', 'eq', false)))
+    ).toBe(false);
+  });
+});

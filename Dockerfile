@@ -29,12 +29,13 @@ RUN rm -rf src server .next/cache
 # node-gyp and its fetch/proxy chain (ip, socks, @tootallnate/once) are only needed to compile native modules
 RUN find node_modules -type d \( -name node-gyp -o -name make-fetch-happen \) -prune -exec rm -rf {} + \
   && rm -rf node_modules/.bin/node-gyp \
+  node_modules/tar node_modules/cacache node_modules/sqlite3/node_modules/cacache \
   node_modules/ip node_modules/socks node_modules/socks-proxy-agent node_modules/smart-buffer \
   node_modules/http-proxy-agent node_modules/@tootallnate \
   node_modules/sqlite3/node_modules/socks-proxy-agent node_modules/sqlite3/node_modules/http-proxy-agent \
   node_modules/sqlite3/node_modules/@tootallnate
 
-RUN node -e "require('jsdom'); require('sqlite3'); require('canvas')"
+RUN node -e "require('jsdom'); require('sqlite3'); require('canvas'); require('bcrypt'); require('typeorm'); require('archiver')"
 
 RUN mkdir -p config && touch config/DOCKER
 
@@ -100,8 +101,8 @@ RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/rep
   apk add --no-cache deno@edge
 
 # Install yt-dlp pinned release
-RUN wget -q https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp -O /usr/local/bin/yt-dlp && \
-  echo "e51e69e89489f199530f13d32a4342da3ddb2cf34842f364603a066db05afbf3  /usr/local/bin/yt-dlp" | sha256sum -c - && \
+RUN wget -q https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp -O /usr/local/bin/yt-dlp && \
+  echo "64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf  /usr/local/bin/yt-dlp" | sha256sum -c - && \
   chmod a+rx /usr/local/bin/yt-dlp
 ENV YT_DLP_PATH=/usr/local/bin/yt-dlp
 

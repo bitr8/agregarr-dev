@@ -244,13 +244,13 @@ const SettingsLogs = () => {
         </Modal>
       </Transition>
       <div className="mb-2">
-        <div className="mb-4 flex items-start justify-between">
-          <div className="flex-1">
+        <div className="mb-4 flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
+          <div className="min-w-0 flex-1">
             <h3 className="heading">{intl.formatMessage(messages.logs)}</h3>
             <p className="description">
               {intl.formatMessage(messages.logsDescription, {
                 code: (msg: React.ReactNode) => (
-                  <code className="bg-opacity-50">{msg}</code>
+                  <code className="break-words bg-opacity-50">{msg}</code>
                 ),
                 appDataPath: appData ? appData.appDataPath : '/app/config',
               })}
@@ -259,9 +259,9 @@ const SettingsLogs = () => {
           <Button
             buttonType="primary"
             onClick={() => setShowExportModal(true)}
-            className="ml-4"
+            className="max-w-full [&>span]:whitespace-normal"
           >
-            <ArrowDownTrayIcon className="mr-2 h-5 w-5" />
+            <ArrowDownTrayIcon className="mr-2 h-5 w-5 flex-shrink-0" />
             {intl.formatMessage(messages.exportDebugInfo)}
           </Button>
         </div>

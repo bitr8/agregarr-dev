@@ -327,12 +327,31 @@ class PlexHubManager {
           )
       );
 
+      desiredOrder = desiredOrder.filter((id) => !excludedIdentifiers.has(id));
+
       // Get current hub order from Plex
       const hubManagement = await this.getHubManagement(sectionId);
       const currentHubs = hubManagement.MediaContainer.Hub;
-      const currentOrder = currentHubs
-        .map((h: { identifier: string }) => h.identifier)
-        .filter((id: string) => !excludedIdentifiers.has(id));
+      const liveOrder = currentHubs.map(
+        (h: { identifier: string }) => h.identifier
+      );
+      const currentOrder = liveOrder.filter(
+        (id: string) => !excludedIdentifiers.has(id)
+      );
+
+      // Excluded hubs at the top of the visible shelf stay above the managed ones
+      let lastTopExcluded: string | undefined;
+      for (const hub of currentHubs) {
+        if (excludedIdentifiers.has(hub.identifier)) {
+          lastTopExcluded = hub.identifier;
+        } else if (
+          hub.promotedToRecommended ||
+          hub.promotedToOwnHome ||
+          hub.promotedToSharedHome
+        ) {
+          break;
+        }
+      }
 
       // Create complete desired order: our managed items first, then all unmanaged items at bottom
       const managedItemsSet = new Set(desiredOrder);
@@ -376,11 +395,19 @@ class PlexHubManager {
 
       let moveCount = 0;
 
+      // A hidden managed hub can sit first in our order yet above the excluded rows
+      const firstIsAboveExcluded =
+        lastTopExcluded !== undefined &&
+        liveOrder.indexOf(completeDesiredOrder[0]) <
+          liveOrder.indexOf(lastTopExcluded);
+
       // Check if first item needs to be moved (use anchor positioning)
-      if (currentOrder[0] !== completeDesiredOrder[0]) {
+      if (currentOrder[0] !== completeDesiredOrder[0] || firstIsAboveExcluded) {
         // Determine anchor for positioning first item
         let requiredAnchor: string | null = null;
-        if (libraryType === 'show') {
+        if (lastTopExcluded) {
+          requiredAnchor = lastTopExcluded;
+        } else if (libraryType === 'show') {
           requiredAnchor = 'tv.ondeck';
         } else if (libraryType === 'movie') {
           requiredAnchor = 'movie.inprogress';
@@ -403,6 +430,16 @@ class PlexHubManager {
               requiredAnchor
             );
             moveCount++;
+            if (lastTopExcluded) {
+              // Read back: Plex can accept a move without making it
+              const afterMove = await this.getHubManagement(sectionId);
+              currentOrder.length = 0;
+              currentOrder.push(
+                ...afterMove.MediaContainer.Hub.map(
+                  (h: { identifier: string }) => h.identifier
+                ).filter((id: string) => !excludedIdentifiers.has(id))
+              );
+            }
           } catch (error) {
             logger.error(
               `Failed to move first item ${completeDesiredOrder[0]} after anchor`,

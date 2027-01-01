@@ -248,11 +248,12 @@ const CollectionSettings = ({
   );
 
   // Combined revalidation function for all collection-related data
-  const revalidateAll = () => {
-    revalidateCollections();
-    revalidateDefaultHubs();
-    revalidatePreExisting();
-  };
+  const revalidateAll = () =>
+    Promise.all([
+      revalidateCollections(),
+      revalidateDefaultHubs(),
+      revalidatePreExisting(),
+    ]);
 
   // Form state for collections
   const [showConfigForm, setShowConfigForm] = useState(false);
@@ -643,6 +644,7 @@ const CollectionSettings = ({
           comingSoonRadarrRootFolder: config.comingSoonRadarrRootFolder,
           comingSoonSonarrRootFolder: config.comingSoonSonarrRootFolder,
           comingSoonIncludeMidSeason: config.comingSoonIncludeMidSeason,
+          imdbSkipNewsLists: config.imdbSkipNewsLists,
           sortOrder: config.sortOrder,
           timeRestriction: config.timeRestriction,
           customPoster: config.customPoster,

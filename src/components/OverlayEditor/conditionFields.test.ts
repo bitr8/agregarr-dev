@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BOOLEAN_FIELDS, LIST_FIELDS, NUMERIC_FIELDS } from './conditionFields';
-import { CONDITION_FIELD_CATEGORIES } from './types';
+import { AVAILABLE_VARIABLES, CONDITION_FIELD_CATEGORIES } from './types';
 
 const offered = Object.values(CONDITION_FIELD_CATEGORIES)
   .flat()
@@ -43,5 +43,32 @@ describe('list fields', () => {
   it('includes the country arrays', () => {
     expect(LIST_FIELDS.has('originCountries')).toBe(true);
     expect(LIST_FIELDS.has('productionCountries')).toBe(true);
+  });
+});
+
+describe('Seerr fields', () => {
+  const fields = ['seerr', 'seerr4k'].flatMap((p) => [
+    `${p}Requested`,
+    `${p}RequestStatus`,
+    `${p}RequestedSeasons`,
+    `${p}PendingSeasonCount`,
+    `${p}ApprovedSeasonCount`,
+    `${p}MediaStatus`,
+  ]);
+
+  it('are offered as conditions and as variables', () => {
+    const variables = AVAILABLE_VARIABLES.seerr.map((v) => v.field);
+    for (const f of fields) {
+      expect(offered, f).toContain(f);
+      expect(variables, f).toContain(f);
+    }
+  });
+
+  it('are classed by kind for the condition editor', () => {
+    expect(BOOLEAN_FIELDS.has('seerr4kRequested')).toBe(true);
+    expect(NUMERIC_FIELDS.has('seerrPendingSeasonCount')).toBe(true);
+    expect(NUMERIC_FIELDS.has('seerr4kApprovedSeasonCount')).toBe(true);
+    expect(LIST_FIELDS.has('seerrRequestedSeasons')).toBe(true);
+    expect(NUMERIC_FIELDS.has('seerrRequestStatus')).toBe(false);
   });
 });

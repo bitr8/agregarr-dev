@@ -49,6 +49,24 @@ describe('deleteOverlayTemplate', () => {
     expect((await readConfig('2'))!.enabledOverlays).toHaveLength(1);
   });
 
+  it('clears its overrides from a library that never enabled it', async () => {
+    const gone = await makeTemplate('gone');
+    const kept = await makeTemplate('kept');
+    await makeConfig('2', {
+      layerOverrides: [gone, kept].map(({ id }) => ({
+        templateId: id,
+        targets: { season: 'off' },
+      })),
+    });
+
+    const result = await deleteOverlayTemplate(gone.id);
+
+    expect(result).toMatchObject({ cleanedLibraryConfigs: 1 });
+    expect((await readConfig('2'))?.layerOverrides).toEqual([
+      { templateId: kept.id, targets: { season: 'off' } },
+    ]);
+  });
+
   it('refuses system defaults and leaves them in place', async () => {
     const preset = await makeTemplate('preset', [], true);
     expect(await deleteOverlayTemplate(preset.id)).toEqual({

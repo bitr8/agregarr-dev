@@ -77,7 +77,7 @@ The [docs](https://bitr8.github.io/agregarr-guide/) have a page for each feature
 - **[Export and import](https://bitr8.github.io/agregarr-guide/Collection-Export-Import/)**: collection configs can move between instances as JSON.
 - **[Overlays](https://bitr8.github.io/agregarr-guide/Overlays/)**: [conditions](https://bitr8.github.io/agregarr-guide/Overlay-Conditions/), [extra template variables](https://bitr8.github.io/agregarr-guide/Overlay-Variables/), [colour scales](https://bitr8.github.io/agregarr-guide/Color-Scale/), layout checks, and a live sync dashboard.
 - **[Episode scanning](https://bitr8.github.io/agregarr-guide/Episode-Scanning/)**: shows and seasons get resolution, HDR, Dolby Vision, and audio badges from their episode files.
-- **[Maintainerr countdown](https://bitr8.github.io/agregarr-guide/Maintainerr-Countdown/)**: deletion countdowns appear on movie, show, and season posters using your own template.
+- **[Maintainerr countdown](https://bitr8.github.io/agregarr-guide/Maintainerr-Countdown/)**: deletion countdowns appear on movie, show, and season posters and episode thumbnails using your own template.
 - **[Coming Soon placeholders](https://bitr8.github.io/agregarr-guide/Placeholders/)**: trailers from TMDB or YouTube, download-status checks, folder naming options, and TV edition folders.
 - **[Health checks](https://bitr8.github.io/agregarr-guide/Health-Checks/)**: eighteen checks under **Settings > About**, plus muting and job history.
 - **[Integrations](https://bitr8.github.io/agregarr-guide/Integrations/)**: Cloudflare solvers, Tracearr, Seerr ignore patterns, and Sonarr-first episode dates.

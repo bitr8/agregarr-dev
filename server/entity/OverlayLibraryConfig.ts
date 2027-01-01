@@ -1,3 +1,4 @@
+import type { LayerOverride } from '@server/lib/overlays/layerOverrides';
 import type { OverlayArtworkTarget } from '@server/lib/overlays/overlayTargets';
 import {
   Column,
@@ -39,6 +40,10 @@ export class OverlayLibraryConfig {
 
   @Column({ type: 'simple-json' })
   public enabledOverlays: EnabledOverlay[];
+
+  // Kept apart from enabledOverlays, which every save replaces whole.
+  @Column({ type: 'simple-json', default: '[]' })
+  public layerOverrides: LayerOverride[];
 
   @Column({ type: 'simple-json', default: '["main"]' })
   public fullSyncTargets: OverlayArtworkTarget[];

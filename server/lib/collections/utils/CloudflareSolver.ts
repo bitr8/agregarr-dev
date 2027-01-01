@@ -9,11 +9,24 @@ import { chromium, type BrowserContext } from 'playwright';
  * Cloudflare Challenge Solver
  *
  * When cloudflareSolvers are configured, delegates to FlareSolverr-protocol
- * sidecars (FlareSolverr/Byparr), trying entries in priority order. Otherwise
+ * sidecars (FlareSolverr/Byparr/Trawl), trying entries in priority order. Otherwise
  * falls back to built-in Playwright headless browser.
  */
 interface FlareSolverrErrorResponse {
-  response?: { status?: number; data?: { message?: string } };
+  response?: {
+    status?: number;
+    // Byparr puts the reason in detail
+    data?: { message?: unknown; detail?: unknown };
+  };
+}
+
+function solverLabel(solver: CloudflareSolverInstance): string {
+  if (solver.name) return solver.name;
+  try {
+    return new URL(solver.url).host || 'solver';
+  } catch {
+    return 'solver';
+  }
 }
 
 function isChallengeTitle(title: string): boolean {
@@ -146,15 +159,19 @@ export class CloudflareSolver {
     let blocked = false;
     for (const solver of solvers) {
       try {
-        const html = await this.attemptFetch(url, domain, solver.url, () =>
-          this.fetchWithFlareSolverr(url, solver.url)
+        const html = await this.attemptFetch(
+          url,
+          domain,
+          solver.url,
+          () => this.fetchWithFlareSolverr(url, solver),
+          solverLabel(solver)
         );
         this.lastBlocked.delete(domain);
         return html;
       } catch (error) {
         blocked ||= error instanceof SolverBlockedError;
         failures.push(
-          `${solver.name || solver.url}: ${
+          `${solverLabel(solver)}: ${
             error instanceof Error ? error.message : String(error)
           }`
         );
@@ -176,7 +193,8 @@ export class CloudflareSolver {
     url: string,
     domain: string,
     instance: string,
-    fetch: () => Promise<string>
+    fetch: () => Promise<string>,
+    label = instance
   ): Promise<string> {
     const failureKey = this.backoffKey(domain, instance);
     const failure = this.solveFailures.get(failureKey);
@@ -209,11 +227,11 @@ export class CloudflareSolver {
         backoffUntil: Date.now() + backoffMs,
       });
       logger.warn(
-        `Cloudflare solve failed for ${domain} via ${instance} (${count} consecutive), ${
+        `Cloudflare solve failed for ${domain} via ${label} (${count} consecutive), ${
           backoffMs
             ? `backoff ${Math.round(backoffMs / 1000)}s`
             : 'retrying on next request'
-        }`,
+        }: ${error instanceof Error ? error.message : String(error)}`,
         { label: 'Cloudflare Solver' }
       );
       throw error;
@@ -365,21 +383,22 @@ export class CloudflareSolver {
   }
 
   /**
-   * Fetch page via FlareSolverr sidecar (same API as Prowlarr/Jackett).
+   * Fetch page via a FlareSolverr-protocol sidecar (same API as Prowlarr/Jackett).
    */
   private static async fetchWithFlareSolverr(
     url: string,
-    solverrUrl: string
+    solver: CloudflareSolverInstance
   ): Promise<string> {
     const domain = new URL(url).hostname;
+    const label = solverLabel(solver);
 
-    logger.info('Fetching page via FlareSolverr', {
+    logger.info(`Fetching page via ${label}`, {
       label: 'Cloudflare Solver',
       domain,
       url,
     });
 
-    const endpoint = solverrUrl.replace(/\/+$/, '') + '/v1';
+    const endpoint = solver.url.replace(/\/+$/, '') + '/v1';
     let response;
     try {
       response = await axios.post(
@@ -389,20 +408,21 @@ export class CloudflareSolver {
       );
     } catch (error) {
       const fsResponse = (error as FlareSolverrErrorResponse).response;
-      const fsMessage = fsResponse?.data?.message;
+      const fsMessage = [
+        fsResponse?.data?.message,
+        fsResponse?.data?.detail,
+      ].find((m): m is string => typeof m === 'string' && m.trim() !== '');
       const fallback = error instanceof Error ? error.message : String(error);
       if (!fsMessage) throw new Error(fallback);
       const ErrorType = /cloudflare|challenge|captcha|blocked/i.test(fsMessage)
         ? SolverBlockedError
         : Error;
-      throw new ErrorType(`FlareSolverr ${fsResponse?.status}: ${fsMessage}`);
+      throw new ErrorType(`HTTP ${fsResponse?.status}: ${fsMessage}`);
     }
 
     if (response.data?.status !== 'ok' || !response.data?.solution?.response) {
       throw new Error(
-        `FlareSolverr returned status: ${
-          response.data?.status ?? 'unknown'
-        } for ${domain}`
+        `returned status ${response.data?.status ?? 'unknown'} for ${domain}`
       );
     }
 
@@ -420,7 +440,7 @@ export class CloudflareSolver {
 
     if (isChallengeHtml(html)) {
       throw new SolverBlockedError(
-        `FlareSolverr could not solve Cloudflare challenge for ${domain}`
+        `could not solve Cloudflare challenge for ${domain}`
       );
     }
 
@@ -436,7 +456,7 @@ export class CloudflareSolver {
       });
     }
 
-    logger.info('Successfully fetched page via FlareSolverr', {
+    logger.info(`Successfully fetched page via ${label}`, {
       label: 'Cloudflare Solver',
       domain,
       contentLength: html.length,

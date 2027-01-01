@@ -142,3 +142,40 @@ describe('hasEffectiveCondition', () => {
     );
   });
 });
+
+describe('lists of numbers, such as requested seasons', () => {
+  const ctx = { seerrRequestedSeasons: [1, 2] };
+
+  it('eq and neq match a season typed into the condition editor as text', () => {
+    expect(
+      evaluateCondition(rule('seerrRequestedSeasons', 'eq', '2'), ctx)
+    ).toBe(true);
+    expect(
+      evaluateCondition(rule('seerrRequestedSeasons', 'eq', '3'), ctx)
+    ).toBe(false);
+    expect(
+      evaluateCondition(rule('seerrRequestedSeasons', 'neq', '3'), ctx)
+    ).toBe(true);
+    expect(
+      evaluateCondition(rule('seerrRequestedSeasons', 'neq', '1'), ctx)
+    ).toBe(false);
+  });
+
+  it('contains, notContains, regex, begins and ends read the numbers as text', () => {
+    const check = (operator: string, value: string) =>
+      evaluateCondition(rule('seerrRequestedSeasons', operator, value), ctx);
+    expect(check('contains', '2')).toBe(true);
+    expect(check('notContains', '2')).toBe(false);
+    expect(check('notContains', '3')).toBe(true);
+    expect(check('regex', '^2$')).toBe(true);
+    expect(check('begins', '1')).toBe(true);
+    expect(check('ends', '2')).toBe(true);
+    expect(check('ends', '3')).toBe(false);
+  });
+
+  it('in matches any listed season', () => {
+    expect(
+      evaluateCondition(rule('seerrRequestedSeasons', 'in', '3, 2'), ctx)
+    ).toBe(true);
+  });
+});

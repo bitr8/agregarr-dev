@@ -234,7 +234,7 @@ describe('runEpisodeScan refreshes cached resolution from the list scan', () => 
 });
 
 describe('runEpisodeScan trailer placeholder rows', () => {
-  it('deletes exactly the reported trailer rows and stops counting them', async () => {
+  it('deletes the reported trailer rows and rows absent from the listing', async () => {
     state.fresh = [row('a', { resolution: '1080' })];
     state.trailers = ['t'];
     state.cached = [
@@ -243,14 +243,19 @@ describe('runEpisodeScan trailer placeholder rows', () => {
       row('gone', { resolution: '1080' }),
     ];
 
-    await svc.runEpisodeScan({}, 'lib', new Set(), new Set());
+    await svc.runEpisodeScan(
+      { getMetadataSafe: () => Promise.resolve({ status: 'not_found' }) },
+      'lib',
+      new Set(),
+      new Set()
+    );
 
-    expect(state.deleted).toEqual(['t']);
-    expect(state.cached.map((c) => c.ratingKey)).toEqual(['a', 'gone']);
+    expect(state.deleted).toEqual(['t', 'gone']);
+    expect(state.cached.map((c) => c.ratingKey)).toEqual(['a']);
     const fromCache = await overlayLibraryService.getAggregatedMediaFromCache(
       'lib2'
     );
-    expect(fromCache?.get('show-1')?.episodeCount).toBe(2);
+    expect(fromCache?.get('show-1')?.episodeCount).toBe(1);
   });
 
   it('leaves the trailer row alone when the scan throws part-way', async () => {

@@ -1,5 +1,6 @@
 import type PlexAPI from '@server/api/plexapi';
 import type { PlexLibraryItem } from '@server/api/plexapi';
+import PlexPosterManager from '@server/lib/collections/plex/PlexPosterManager';
 import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,6 +29,7 @@ vi.mock('@server/api/themoviedb', () => ({
 }));
 
 import {
+  NoBasePosterError,
   plexBasePosterManager,
   resolveBasePosterSource,
   resolveBasePosterSourceWithTrail,
@@ -58,6 +60,16 @@ function plexApiStub(currentPosterUrl: string | null): PlexAPI {
   return {
     getCurrentPosterUrl: vi.fn().mockResolvedValue(currentPosterUrl),
     plexToken: 'test-token',
+  } as unknown as PlexAPI;
+}
+
+// The real poster lookup over a stubbed Plex client
+function plexApiWithQuery(query: (path: string) => Promise<unknown>): PlexAPI {
+  const posterManager = new PlexPosterManager({
+    plexClient: { query },
+  } as unknown as PlexAPI);
+  return {
+    getCurrentPosterUrl: posterManager.getCurrentPosterUrl.bind(posterManager),
   } as unknown as PlexAPI;
 }
 
@@ -358,19 +370,20 @@ describe('getBasePosterForOverlay driven by resolveBasePosterSource (fork#110)',
       'getTmdbPosterUrl'
     ).mockResolvedValue(undefined);
 
-    await expect(
-      plexBasePosterManager.getBasePosterForOverlay(
-        plexApiStub(null),
-        testItem,
-        'lib-1',
-        'Shows',
-        'show',
-        'tmdb',
-        {}
-      )
-    ).rejects.toThrow(
+    const result = plexBasePosterManager.getBasePosterForOverlay(
+      plexApiStub(null),
+      testItem,
+      'lib-1',
+      'Shows',
+      'show',
+      'tmdb',
+      {}
+    );
+
+    await expect(result).rejects.toThrow(
       'No base poster available. Tried: TMDB (no poster on TMDB), Plex (item has no poster in Plex)'
     );
+    await expect(result).rejects.toBeInstanceOf(NoBasePosterError);
   });
 
   it('names the missing TMDB id and Plex when neither source has a poster', async () => {
@@ -401,6 +414,55 @@ describe('getBasePosterForOverlay driven by resolveBasePosterSource (fork#110)',
         {}
       )
     ).rejects.toThrow('Tried: Plex (item has no poster in Plex)');
+  });
+
+  it('reports a failed Plex poster lookup as a failure, not as no poster', async () => {
+    await expect(
+      plexBasePosterManager.getBasePosterForOverlay(
+        plexApiWithQuery(vi.fn().mockRejectedValue(new Error('ETIMEDOUT'))),
+        item(),
+        'lib-1',
+        'Shows',
+        'show',
+        'plex',
+        {}
+      )
+    ).rejects.toThrow('ETIMEDOUT');
+  });
+
+  it('keeps the tried sources on a failed Plex poster lookup', async () => {
+    const result = plexBasePosterManager.getBasePosterForOverlay(
+      plexApiWithQuery(vi.fn().mockRejectedValue(new Error('ETIMEDOUT'))),
+      item({ Guid: [{ id: 'imdb://tt0000001' }] }),
+      'lib-1',
+      'Shows',
+      'show',
+      'tmdb',
+      {}
+    );
+
+    await expect(result).rejects.toThrow(
+      'ETIMEDOUT (Sources tried: TMDB (item has no TMDB id))'
+    );
+    await expect(result).rejects.not.toBeInstanceOf(NoBasePosterError);
+  });
+
+  it('still reports no poster when Plex answers with none', async () => {
+    const query = vi.fn(async (path: string) => ({
+      MediaContainer: { Metadata: path.endsWith('/posters') ? [] : [{}] },
+    }));
+
+    await expect(
+      plexBasePosterManager.getBasePosterForOverlay(
+        plexApiWithQuery(query),
+        item(),
+        'lib-1',
+        'Shows',
+        'show',
+        'plex',
+        {}
+      )
+    ).rejects.toBeInstanceOf(NoBasePosterError);
   });
 
   it('carries the resolver fallback reason into the error when TMDB is configured but the item has no TMDB guid', async () => {

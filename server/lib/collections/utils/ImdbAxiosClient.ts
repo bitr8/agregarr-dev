@@ -97,7 +97,7 @@ export class ImdbAxiosClient {
             if (this.cookieJar) {
               for (const cookie of cookies) {
                 await this.cookieJar.setCookie(
-                  `${cookie.name}=${cookie.value}`,
+                  `${cookie.name}=${cookie.value}; Path=/`,
                   response.config.url
                 );
               }

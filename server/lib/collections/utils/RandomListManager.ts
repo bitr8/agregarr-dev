@@ -1,5 +1,6 @@
 import type { TraktListResponse } from '@server/api/trakt';
 import type { LibraryItemsCache } from '@server/lib/collections/core/CollectionUtilities';
+import { extractImdbListTitle } from '@server/lib/collections/utils/imdbListTitle';
 import logger from '@server/logger';
 import {
   buildTraktRedirectUri,
@@ -25,6 +26,9 @@ export function normalizeListUrl(url: string): string {
     bare.match(/^trakt\.tv\/users\/[^/]+\/lists\/[^/]+/);
   return canonical ? canonical[0] : bare;
 }
+
+export const NEWS_LIST_TITLE =
+  /^(?:what['’]s|everything) new on\b|\bcoming to (?:(?:netflix|(?:amazon )?prime video|hulu|hbo(?: max)?|max|peacock|paramount|apple tv)\b|disney(?:\+| plus))|\b(?:tv|streaming)(?: premiere)? calendar\b|\b(?:tv|streaming) guide$|^new (?:and|&) upcoming\b|\bfestival\b.*\bguide\b|\bcoming to streaming\b|\banime lineup\b|^tv tracker\b|\bmost anticipated\b|\bweekly watchlist\b/i;
 
 /**
  * RandomListManager - Manages random list configuration files with built-in defaults
@@ -56,7 +60,11 @@ export class RandomListManager {
     }
   > = new Map();
   private static readonly DISCOVERY_CACHE_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days
+  private static readonly MAX_IMDB_CHECKS = 25;
+  private static readonly MIN_IMDB_LIST_ITEMS = 10;
   private static readonly NEGATIVE_CACHE_TTL = 4 * 60 * 60 * 1000; // 4 hours for failed discovery
+
+  private static imdbListNames = new Map<string, string>();
 
   // URLs already claimed by another config in the current sync run
   private static syncRunSelectedUrls = new Set<string>();
@@ -72,13 +80,10 @@ export class RandomListManager {
   // Built-in fallback lists — stable editorial lists, used when discovery fails
   private static readonly FALLBACK_LISTS: Record<string, string[]> = {
     imdb: [
-      'https://www.imdb.com/list/ls004285815/', // IMDb Top 250 Movies
-      'https://www.imdb.com/list/ls058982944/', // Oscar Winning Movies
-      'https://www.imdb.com/list/ls055592025/', // AFI's 100 Years...100 Movies
-      'https://www.imdb.com/list/ls091520106/', // Sci-Fi Movies
-      'https://www.imdb.com/list/ls056092300/', // Best Horror Movies
-      'https://www.imdb.com/list/ls009668711/', // Best 80s Movies
-      'https://www.imdb.com/list/ls068082370/', // Must See Crime Movies
+      'https://www.imdb.com/list/ls055592025/', // Top 100 Greatest Movies of All Time
+      'https://www.imdb.com/list/ls091520106/', // Top 100 Movies Bucket List
+      'https://www.imdb.com/list/ls056092300/', // 100 Best Indian Films Till Date
+      'https://www.imdb.com/list/ls068082370/', // Top 250 Movies
     ],
     letterboxd: [
       'https://letterboxd.com/official/list/top-250-films-with-the-most-fans/',
@@ -191,8 +196,6 @@ enabled=false
 
 # Example URLs (set enabled=true to activate):
 
-https://www.imdb.com/list/ls004285815/
-https://www.imdb.com/list/ls058982944/
 https://www.imdb.com/list/ls055592025/
 https://www.imdb.com/list/ls091520106/
 https://www.imdb.com/list/ls056092300/
@@ -327,6 +330,37 @@ https://letterboxd.com/dave/list/imdb-top-250/
     return kept;
   }
 
+  private static dropNewsLists(
+    urls: string[],
+    targetMediaType?: 'movie' | 'tv'
+  ): string[] {
+    if (!urls.some((url) => this.imdbListNames.has(url))) {
+      logger.warn(
+        'IMDb list titles are unknown, so news-style lists cannot be skipped',
+        { label: 'RandomListManager' }
+      );
+      return urls;
+    }
+
+    const kept = urls.filter(
+      (url) => !NEWS_LIST_TITLE.test(this.imdbListNames.get(url) ?? '')
+    );
+    if (kept.length > 0) return kept;
+
+    // TV has no built-in lists
+    const builtIn =
+      targetMediaType === 'movie'
+        ? this.applyExclusions('imdb', this.FALLBACK_LISTS.imdb)
+        : [];
+    logger.warn(
+      builtIn.length > 0
+        ? 'Every discovered IMDb list is news-style, using the built-in lists'
+        : 'Every discovered IMDb list is news-style, so there is none to pick',
+      { label: 'RandomListManager', targetMediaType }
+    );
+    return builtIn;
+  }
+
   /**
    * Get a random URL with title for a given source type with optional media type validation
    */
@@ -335,14 +369,16 @@ https://letterboxd.com/dave/list/imdb-top-250/
     maxItems: number,
     targetMediaType?: 'movie' | 'tv',
     libraryCache?: LibraryItemsCache,
-    configId?: string
+    configId?: string,
+    skipNewsLists?: boolean
   ): Promise<{ url: string; title: string } | null> {
     const result = await this.getRandomUrl(
       sourceType,
       maxItems,
       targetMediaType,
       libraryCache,
-      configId
+      configId,
+      skipNewsLists
     );
     if (!result) {
       return null;
@@ -438,30 +474,7 @@ https://letterboxd.com/dave/list/imdb-top-250/
           const axiosInstance = await ImdbAxiosClient.getInstance();
           const response = await axiosInstance.get(url, { timeout: 15000 });
 
-          // Extract title from HTML using the same logic as fetch-title endpoint
-          const titleMatch = response.data.match(/<title>([^<]+)<\/title>/i);
-          if (titleMatch) {
-            let title = titleMatch[1].replace(' - IMDb', '').trim();
-
-            // Decode HTML entities (same as Letterboxd)
-            title = title
-              .replace(/&lrm;/g, '') // Remove left-to-right mark
-              .replace(/&rlm;/g, '') // Remove right-to-left mark
-              .replace(/&bull;/g, '•') // Replace bullet entity with actual bullet
-              .replace(/&ndash;/g, '–') // Replace en-dash
-              .replace(/&mdash;/g, '—') // Replace em-dash
-              .replace(/&hellip;/g, '…') // Replace ellipsis
-              .replace(/&quot;/g, '"') // Replace quotes
-              .replace(/&#0?39;/g, "'") // Replace apostrophe (with or without leading zero)
-              .replace(/&#x27;/g, "'") // Replace hex-encoded apostrophe
-              .replace(/&amp;/g, '&') // Replace ampersand (do this last)
-              .replace(/&lt;/g, '<')
-              .replace(/&gt;/g, '>');
-
-            return title;
-          }
-
-          return 'IMDb List';
+          return extractImdbListTitle(response.data) ?? 'IMDb List';
         }
 
         case 'letterboxd': {
@@ -624,14 +637,23 @@ https://letterboxd.com/dave/list/imdb-top-250/
     maxItems: number,
     targetMediaType?: 'movie' | 'tv',
     libraryCache?: LibraryItemsCache,
-    configId?: string
+    configId?: string,
+    skipNewsLists?: boolean
   ): Promise<string | null> {
-    const urls = await this.getRandomUrls(sourceType, targetMediaType);
+    let urls = await this.getRandomUrls(sourceType, targetMediaType);
     const userConfig = this.readConfig(sourceType);
     const hasUserUrls =
       userConfig.enabled &&
       this.applyExclusions(sourceType, userConfig.urls, userConfig.excludes)
         .length > 0;
+    if (
+      skipNewsLists &&
+      sourceType === 'imdb' &&
+      !hasUserUrls &&
+      urls.length > 0
+    ) {
+      urls = this.dropNewsLists(urls, targetMediaType);
+    }
     const usesLibraryPool =
       sourceType === 'tmdb' &&
       !!libraryCache &&
@@ -732,6 +754,27 @@ https://letterboxd.com/dave/list/imdb-top-250/
       return null;
     }
 
+    // Each IMDb check fetches a whole page, so sample the pool but always include the built-in and last-used lists
+    let allUrls = urls;
+    if (sourceType === 'imdb' && !hasUserUrls) {
+      const builtIn =
+        targetMediaType === 'movie'
+          ? this.applyExclusions('imdb', this.FALLBACK_LISTS.imdb)
+          : [];
+      allUrls = [...new Set([...urls, ...builtIn])];
+      const unclaimed = allUrls.filter((u) => !this.syncRunSelectedUrls.has(u));
+      const reserved = unclaimed.filter(
+        (u) => builtIn.includes(u) || u === lastUsedUrl
+      );
+      const sampled = unclaimed
+        .filter((u) => !reserved.includes(u))
+        .map((url) => ({ url, rank: Math.random() }))
+        .sort((x, y) => x.rank - y.rank)
+        .slice(0, this.MAX_IMDB_CHECKS - reserved.length)
+        .map(({ url }) => url);
+      urls = [...sampled, ...reserved];
+    }
+
     // Try up to 500 random URLs to find one suitable for target media type
     // Prioritise URLs that aren't the last-used one to guarantee rotation
     const maxAttempts = Math.min(500, urls.length);
@@ -824,7 +867,7 @@ https://letterboxd.com/dave/list/imdb-top-250/
     }
 
     // All unclaimed URLs exhausted — reuse one already claimed by this run
-    const reusable = urls.filter((u) => this.syncRunSelectedUrls.has(u));
+    const reusable = allUrls.filter((u) => this.syncRunSelectedUrls.has(u));
     if (reusable.length > 0) {
       const fallback = reusable[Math.floor(Math.random() * reusable.length)];
       if (configId) {
@@ -1429,6 +1472,7 @@ https://letterboxd.com/dave/list/imdb-top-250/
       );
       const axiosInstance = await ImdbAxiosClient.getInstance();
       const discoveredUrls = new Set<string>();
+      const seenListIds = new Set<string>();
 
       let page = 1;
       const maxPages = 10;
@@ -1452,7 +1496,8 @@ https://letterboxd.com/dave/list/imdb-top-250/
             /<script id="__NEXT_DATA__"[^>]*>(.*?)<\/script>/s
           );
 
-          let foundOnPage = 0;
+          const countBeforePage = seenListIds.size;
+          let hasStructuredData = false;
 
           if (nextDataMatch) {
             try {
@@ -1463,16 +1508,22 @@ https://letterboxd.com/dave/list/imdb-top-250/
                 nextData?.props?.pageProps?.mainColumnData?.userListSearch;
 
               if (listSearch?.edges) {
+                hasStructuredData = true;
                 for (const edge of listSearch.edges) {
                   const node = edge.node ?? edge.listItem;
                   if (!node) continue;
                   const listId = node?.id ?? node?.listId;
                   if (!listId || !listId.startsWith('ls')) continue;
+                  seenListIds.add(listId);
+                  const listType = node.listType?.id;
+                  if (listType && listType !== 'TITLES') continue;
+                  if (node.items?.total < this.MIN_IMDB_LIST_ITEMS) continue;
 
                   const rawName =
                     node?.name?.originalText ?? node?.listName ?? '';
                   const name = typeof rawName === 'string' ? rawName : '';
                   const url = `https://www.imdb.com/list/${listId}/`;
+                  if (name) this.imdbListNames.set(url, name);
 
                   if (targetMediaType === 'tv') {
                     if (name.length === 0) continue;
@@ -1487,7 +1538,6 @@ https://letterboxd.com/dave/list/imdb-top-250/
                   }
 
                   discoveredUrls.add(url);
-                  foundOnPage++;
                 }
               }
             } catch (parseError) {
@@ -1506,19 +1556,19 @@ https://letterboxd.com/dave/list/imdb-top-250/
           }
 
           // Strategy 2: Regex fallback — scan raw HTML for list links
-          if (foundOnPage === 0) {
-            const listRegex = /href="\/list\/(ls\d+)\/?"/g;
+          if (!hasStructuredData) {
+            const listRegex = /href="\/list\/(ls\d+)\/?(?:\?[^"]*)?"/g;
             let match;
             while ((match = listRegex.exec(html)) !== null) {
+              seenListIds.add(match[1]);
               const url = `https://www.imdb.com/list/${match[1]}/`;
               discoveredUrls.add(url);
-              foundOnPage++;
             }
           }
 
-          if (foundOnPage === 0) {
+          if (seenListIds.size === countBeforePage) {
             logger.debug(
-              `No lists found on IMDb page ${page}, stopping pagination`,
+              `No new lists found on IMDb page ${page}, stopping pagination`,
               { label: 'RandomListManager' }
             );
             break;

@@ -7,8 +7,8 @@ import {
 import { OverlaySet } from '@server/entity/OverlaySet';
 import { OverlaySetMember } from '@server/entity/OverlaySetMember';
 import { OverlayTemplate } from '@server/entity/OverlayTemplate';
+import { layerDrawsOn } from '@server/lib/overlays/layerOverrides';
 import {
-  getOverlayTargets,
   isOverlayCompatibleWithLibrary,
   normalizeOverlaySyncTargets,
   type OverlayArtworkTarget,
@@ -84,7 +84,10 @@ export function denseRank(values: number[]): Map<number, number> {
 }
 
 export function planApply(
-  config: Pick<OverlayLibraryConfig, 'enabledOverlays' | 'fullSyncTargets'>,
+  config: Pick<
+    OverlayLibraryConfig,
+    'enabledOverlays' | 'layerOverrides' | 'fullSyncTargets'
+  >,
   members: OverlaySetMember[],
   templates: OverlayTemplate[],
   library: ApplyLibrary,
@@ -156,6 +159,15 @@ export function planApply(
     entry: afterById.get(e.member.templateId as number) as EnabledOverlay,
   }));
 
+  const drawsOn = (
+    { member, tags }: (typeof eligible)[number],
+    target: OverlayArtworkTarget
+  ) =>
+    layerDrawsOn(
+      { id: member.templateId as number, getTags: () => tags },
+      target,
+      config.layerOverrides
+    );
   const fullSyncTargetsBefore = [...config.fullSyncTargets];
   const needsTargets =
     library.type === 'show'
@@ -163,9 +175,7 @@ export function planApply(
           (target) =>
             !fullSyncTargetsBefore.includes(target) &&
             memberAfter.some(
-              (m) =>
-                m.member.defaultEnabled &&
-                getOverlayTargets(m.tags).includes(target)
+              (m) => m.member.defaultEnabled && drawsOn(m, target)
             )
         )
       : [];
@@ -189,8 +199,8 @@ export function planApply(
   if (changed) {
     for (const m of memberAfter) {
       if (!m.entry.enabled) continue;
-      for (const target of getOverlayTargets(m.tags)) {
-        if (!effectiveTargets.includes(target)) continue;
+      for (const target of effectiveTargets) {
+        if (!drawsOn(m, target)) continue;
         itemTypes.add(target === 'main' ? library.type : target);
       }
     }
@@ -268,6 +278,7 @@ async function load(
       libraryName: library.name,
       mediaType: library.type,
       enabledOverlays: [],
+      layerOverrides: [],
       fullSyncTargets: ['main'],
       quickSyncTargets: ['main'],
       enableEpisodeScanning: false,

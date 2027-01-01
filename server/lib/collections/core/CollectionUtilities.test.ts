@@ -35,6 +35,7 @@ import {
   compactPromotedRanks,
   computeReposition,
   extractErrorMessage,
+  findPlexItemsByTmdbIds,
   hasAgregarrLabel,
   isMultiCollectionPattern,
   isSortTitleOverrideEdit,
@@ -1330,5 +1331,36 @@ describe('previewPlaceholderMode', () => {
     expect(
       previewPlaceholderMode('comingsoon', true, undefined)
     ).toBeUndefined();
+  });
+});
+
+describe('findPlexItemsByTmdbIds TV edition ranking', () => {
+  const item = (ratingKey: string, editionTitle?: string) => ({
+    ratingKey,
+    title: 'Show',
+    editionTitle,
+    Guid: [{ id: 'tmdb://1' }],
+  });
+  const find = async (items: ReturnType<typeof item>[]) => {
+    const res = await findPlexItemsByTmdbIds(
+      {} as never,
+      [{ tmdbId: 1, mediaType: 'tv', title: 'Show' }],
+      undefined,
+      { '1': items } as never
+    );
+    return res.get('1-tv')?.ratingKey;
+  };
+
+  it('prefers a real edition over our Trailer edition regardless of order', async () => {
+    expect(await find([item('T', 'Trailer'), item('E', 'Extended')])).toBe('E');
+    expect(await find([item('E', 'Extended'), item('T', ' trailer ')])).toBe(
+      'E'
+    );
+  });
+
+  it('prefers no edition over any edition', async () => {
+    expect(
+      await find([item('T', 'Trailer'), item('E', 'Extended'), item('R')])
+    ).toBe('R');
   });
 });

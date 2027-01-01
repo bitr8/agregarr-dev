@@ -50,6 +50,7 @@ interface LibraryQueue {
   queue: QueuedCollectionSync[];
   currentCollection?: string;
   currentCollectionId?: string;
+  rerun?: Set<string>;
 }
 
 interface ApiWaitingItem {
@@ -79,6 +80,8 @@ export class IndividualCollectionScheduler {
   private static libraryQueues: Map<string, LibraryQueue> = new Map();
   private static fullSyncRunning = false;
   private static apiQueues: Map<string, ApiQueue> = new Map();
+  // Syncs started from a collection's sync button run outside the library queues
+  private static manualSyncs: Set<Promise<unknown>> = new Set();
 
   private static desired(
     sched: CustomSyncSchedule | undefined
@@ -311,7 +314,7 @@ export class IndividualCollectionScheduler {
    * The only immediate-sync entry point: used by routes after a save
    */
   public static syncNowOnce(collectionId: string): Promise<void> {
-    return this.queueCollectionSync(collectionId);
+    return this.queueCollectionSync(collectionId, true);
   }
 
   /**
@@ -330,6 +333,32 @@ export class IndividualCollectionScheduler {
         collectionId,
       });
     }
+  }
+
+  /**
+   * Track a sync started from a collection's sync button until it settles,
+   * so a full sync waits for it like a queued one
+   */
+  public static trackManualSync(sync: Promise<unknown>): void {
+    this.manualSyncs.add(sync);
+    const settle = () => this.manualSyncs.delete(sync);
+    sync.then(settle, settle);
+  }
+
+  public static get manualSyncCount(): number {
+    return this.manualSyncs.size;
+  }
+
+  /**
+   * True while a queued, scheduled or button-started individual sync is pending or running
+   */
+  public static anyIndividualSyncRunning(): boolean {
+    return (
+      this.manualSyncs.size > 0 ||
+      Array.from(this.libraryQueues.values()).some(
+        (queue) => queue.running || queue.queue.length > 0
+      )
+    );
   }
 
   /**
@@ -482,7 +511,8 @@ export class IndividualCollectionScheduler {
    * Queue a collection for sync with collision detection and library-based queuing
    */
   private static async queueCollectionSync(
-    collectionId: string
+    collectionId: string,
+    rerunIfRunning = false
   ): Promise<void> {
     try {
       // Get collection configuration
@@ -530,6 +560,12 @@ export class IndividualCollectionScheduler {
         libraryQueue.queue.some((item) => item.collectionId === collectionId);
 
       if (alreadyQueued) {
+        if (
+          rerunIfRunning &&
+          libraryQueue.currentCollectionId === collectionId
+        ) {
+          (libraryQueue.rerun ??= new Set()).add(collectionId);
+        }
         logger.debug(
           `Collection already queued for sync: ${collectionConfig.name}`,
           {
@@ -632,11 +668,13 @@ export class IndividualCollectionScheduler {
               collectionId: nextSync.collectionId,
             }
           );
+          libraryQueue.rerun?.delete(nextSync.collectionId);
           libraryQueue.currentCollectionId = undefined;
           continue;
         }
 
         if (!collectionConfig.customSyncSchedule?.enabled) {
+          libraryQueue.rerun?.delete(nextSync.collectionId);
           libraryQueue.currentCollectionId = undefined;
           continue;
         }
@@ -654,6 +692,7 @@ export class IndividualCollectionScheduler {
         )?.customSyncSchedule?.enabled;
         if (!stillEnabled) {
           this.releaseApiAccess(apiType);
+          libraryQueue.rerun?.delete(nextSync.collectionId);
           libraryQueue.currentCollectionId = undefined;
           continue;
         }
@@ -670,6 +709,10 @@ export class IndividualCollectionScheduler {
 
         await this.executeCollectionSync(nextSync.collectionId, apiType);
         libraryQueue.currentCollectionId = undefined;
+
+        if (libraryQueue.rerun?.delete(nextSync.collectionId)) {
+          libraryQueue.queue.push({ ...nextSync, priority: Date.now() });
+        }
 
         // Brief pause between collections in the same library to prevent overwhelming Plex
         if (libraryQueue.queue.length > 0) {
@@ -712,7 +755,7 @@ export class IndividualCollectionScheduler {
   ): Promise<void> {
     try {
       const settings = getSettings();
-      const collectionConfig = settings.plex.collectionConfigs?.find(
+      let collectionConfig = settings.plex.collectionConfigs?.find(
         (config) => config.id === collectionId
       );
 
@@ -756,6 +799,32 @@ export class IndividualCollectionScheduler {
         plexSettings: settings.plex,
       });
 
+      const allCollections = await plexClient.getAllCollections();
+
+      // Use shared library cache for better matching
+      const { libraryCacheService } = await import('./LibraryCacheService');
+      const libraryCache = await libraryCacheService.getCache(plexClient);
+
+      const freshConfig = getSettings().plex.collectionConfigs?.find(
+        (config) => config.id === collectionId
+      );
+      if (!freshConfig?.customSyncSchedule?.enabled) {
+        logger.info(
+          `Skipping scheduled sync, collection removed or disabled during prep: ${collectionId}`,
+          { label: 'Individual Collection Scheduler', collectionId }
+        );
+        return;
+      }
+      if (freshConfig.type !== lockedApiType) {
+        logger.info(
+          `Collection source changed during prep, re-queuing under its new source: ${collectionId}`,
+          { label: 'Individual Collection Scheduler', collectionId }
+        );
+        await this.queueCollectionSync(collectionId, true);
+        return;
+      }
+      collectionConfig = freshConfig;
+
       // Determine if this is multi-source
       const extendedConfig = collectionConfig as typeof collectionConfig & {
         isMultiSource?: boolean;
@@ -781,11 +850,6 @@ export class IndividualCollectionScheduler {
       const isMultiSource =
         extendedConfig.isMultiSource &&
         (extendedConfig.sources?.length ?? 0) > 0;
-      const allCollections = await plexClient.getAllCollections();
-
-      // Use shared library cache for better matching
-      const { libraryCacheService } = await import('./LibraryCacheService');
-      const libraryCache = await libraryCacheService.getCache(plexClient);
 
       let result;
       if (isMultiSource) {
@@ -978,6 +1042,7 @@ export class IndividualCollectionScheduler {
       }
 
       queue.queue = [];
+      queue.rerun = undefined;
       queue.running = false;
       queue.currentCollection = undefined;
       queue.currentCollectionId = undefined;
@@ -1032,9 +1097,7 @@ export class IndividualCollectionScheduler {
     let anyRunning = true;
     while (anyRunning) {
       if (shouldStop() || Date.now() >= deadline) return false;
-      anyRunning = Array.from(this.libraryQueues.values()).some(
-        (queue) => queue.running || queue.queue.length > 0
-      );
+      anyRunning = this.anyIndividualSyncRunning();
 
       if (!anyRunning) {
         logger.debug('All individual collection syncs have completed', {
@@ -1048,6 +1111,7 @@ export class IndividualCollectionScheduler {
       if (now - lastLogTime >= logIntervalMs) {
         logger.debug('Waiting for individual collection syncs to complete...', {
           label: 'Individual Collection Scheduler',
+          manualSyncs: this.manualSyncs.size,
           runningQueues: Array.from(this.libraryQueues.values())
             .filter((q) => q.running || q.queue.length > 0)
             .map((q) => ({
