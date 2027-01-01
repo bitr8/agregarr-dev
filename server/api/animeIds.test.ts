@@ -130,6 +130,33 @@ describe('AniBridge mapping cache', () => {
     expect(lookupByAniList(99, 'tv', 1)).toBeUndefined();
   });
 
+  it('keeps conflicting TV targets and movie IDs out of paired lookups', async () => {
+    const episodes = { '1': '1' };
+    const release = mappingRelease({
+      $meta: { schema_version: '3.0.3' },
+      'anilist:1': { 'tmdb_show:10:s1': episodes },
+      'mal:1': {
+        'anilist:1': episodes,
+        'tmdb_show:20:s1': episodes,
+        'tvdb_show:21:s1': episodes,
+      },
+      'anilist:2': { 'tmdb_show:30:s1': episodes, 'tmdb_show:31:s2': episodes },
+      'mal:2': { 'anilist:2': episodes, 'tvdb_show:32:s1': episodes },
+      'anilist:3': { 'tvdb_movie:11': episodes },
+      'mal:3': {
+        'anilist:3': episodes,
+        'tmdb_show:20:s1': episodes,
+        'tmdb_movie:22': episodes,
+      },
+    });
+    vi.stubGlobal('fetch', async () => response(release));
+    await loadAnimeIds();
+    expect(lookupByAniList(1, 'tv', 1)).toEqual({ tmdb: '10' });
+    expect(lookupByAniList(2, 'tv', 2)).toBeNull();
+    expect(lookupByAniList(3, 'movie', 3)).toEqual({ tvdb: '11' });
+    expect(lookupByMal(3, 'movie')).toEqual({ tmdb: '22' });
+  });
+
   it.each([
     ['30 seconds idle', 3, 30_000],
     ['ten minutes total', 29, 20_000],

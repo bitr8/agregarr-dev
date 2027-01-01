@@ -364,6 +364,11 @@ describe('AniBridge collection matching', () => {
       { ratingKey: 'paired', tvdbId: 80009 },
     ]);
     expect(fallback.missingItems).toEqual([]);
+    const conflict = await sync.mapSourceDataToItems(rows, config, undefined, {
+      '1': [{ ...paired, guid: 'com.plexapp.agents.themoviedb://999?lang=en' }],
+    });
+    expect(conflict.items).toEqual([]);
+    expect(conflict.missingItems).toMatchObject([{ tmdbId: 43004 }]);
     const both = await sync.mapSourceDataToItems(rows, config, undefined, {
       '1': [paired, direct],
     });

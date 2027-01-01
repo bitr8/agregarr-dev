@@ -6,9 +6,15 @@ import type { CollectionConfig } from '@server/lib/settings';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MyAnimeListCollectionSync } from './myanimelist';
 
-const { excludedShows, getRankedAnime } = vi.hoisted(() => ({
+const { excludedShows, getRankedAnime, getByExternalId } = vi.hoisted(() => ({
   excludedShows: [] as { type: 'tvdb'; id: number }[],
   getRankedAnime: vi.fn(),
+  getByExternalId: vi.fn(),
+}));
+vi.mock('@server/api/themoviedb', () => ({
+  default: class {
+    getByExternalId = getByExternalId;
+  },
 }));
 vi.mock('@server/api/myanimelist', () => ({ getRankedAnime }));
 vi.mock('@server/lib/settings', () => ({
@@ -53,6 +59,14 @@ describe('MAL collection sync', () => {
     'anilist:212888': series,
     'mal:64340': series,
     'mal:2': series,
+    'mal:299': {
+      'anilist:299': { '1-4': '1-4' },
+      'tvdb_show:455547:s1': { '1-4': '1-4' },
+    },
+    'anilist:299': {
+      'tmdb_show:8864:s0': { '1-4': '1-4' },
+      'tvdb_show:455547:s1': { '1-4': '1-4' },
+    },
     'mal:18': {
       'anilist:18': { '1-24': '1-24' },
       'tvdb_show:70900:s4': { '1-24': '1-24' },
@@ -186,6 +200,58 @@ describe('MAL collection sync', () => {
       expect(autoRequestService.processAutoRequests).not.toHaveBeenCalled();
     }
   );
+
+  it('keeps MAL 299 missing when the paired TMDB ID belongs to another Plex series', async () => {
+    getRankedAnime.mockResolvedValue({
+      data: [
+        {
+          node: { id: 299, title: '.hack//Liminality', media_type: 'ova' },
+          ranking: { rank: 1 },
+        },
+        {
+          node: { id: 64340, title: 'Overgeared', media_type: 'tv' },
+          ranking: { rank: 2 },
+        },
+      ],
+    });
+    getByExternalId.mockResolvedValueOnce({ tv_results: [{ id: 123456 }] });
+    const sync = new Sync();
+    vi.spyOn(sync, 'generateCollectionNameWithCustom').mockResolvedValue('MAL');
+    await sync['processConfiguration'](config, client, [], undefined, {
+      '1': [
+        {
+          ratingKey: 'wrong',
+          title: '.hack',
+          Guid: [{ id: 'tmdb://8864' }, { id: 'tvdb://79099' }],
+        },
+        {
+          ratingKey: 'owned',
+          title: 'Overgeared',
+          Guid: [{ id: 'tmdb://324502' }],
+        },
+      ],
+    });
+    expect(plex.updateCollectionContents).toHaveBeenCalledWith(
+      'collection',
+      [{ ratingKey: 'owned', title: 'Overgeared' }],
+      'MAL'
+    );
+    expect(getByExternalId).toHaveBeenCalledWith({
+      externalId: 455547,
+      type: 'tvdb',
+    });
+    expect(autoRequestService.processAutoRequests).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          tmdbId: 123456,
+          tvdbId: 455547,
+          originalPosition: 1,
+        }),
+      ],
+      config,
+      'myanimelist'
+    );
+  });
 
   it('matches owned specials but never requests their parent series', async () => {
     const sync = new Sync();
