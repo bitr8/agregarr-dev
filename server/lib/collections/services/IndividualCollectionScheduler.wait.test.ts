@@ -40,3 +40,32 @@ it('gives up at the deadline', async () => {
   await vi.advanceTimersByTimeAsync(6_000);
   await expect(done).resolves.toBe(false);
 });
+
+it('waits for a sync started from a collection sync button', async () => {
+  vi.useFakeTimers();
+  let finish: () => void = () => undefined;
+  IndividualCollectionScheduler.trackManualSync(
+    new Promise<void>((resolve) => (finish = resolve))
+  );
+  expect(IndividualCollectionScheduler.anyIndividualSyncRunning()).toBe(true);
+
+  let cleared: boolean | undefined;
+  void IndividualCollectionScheduler.waitForIndividualSyncsToComplete().then(
+    (value) => (cleared = value)
+  );
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(cleared).toBeUndefined();
+
+  finish();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(cleared).toBe(true);
+  expect(IndividualCollectionScheduler.manualSyncCount).toBe(0);
+});
+
+it('stops counting a button sync that failed', async () => {
+  const failed = Promise.reject(new Error('Plex went away'));
+  IndividualCollectionScheduler.trackManualSync(failed);
+  await failed.catch(() => undefined);
+  await Promise.resolve();
+  expect(IndividualCollectionScheduler.anyIndividualSyncRunning()).toBe(false);
+});

@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   save: vi.fn(),
   individualRunning: false,
+  overlayRunning: false,
   onIndividualWait: undefined as undefined | (() => void),
 }));
 
@@ -64,12 +65,15 @@ vi.mock(
   '@server/lib/collections/services/IndividualCollectionScheduler',
   () => ({
     IndividualCollectionScheduler: {
+      anyIndividualSyncRunning: () => h.individualRunning,
+      manualSyncCount: 0,
       getLibraryQueuesStatus: () =>
         h.individualRunning
           ? [{ libraryId: '1', queueSize: 1, running: true }]
           : [],
       waitForIndividualSyncsToComplete: vi.fn(async () => {
         h.onIndividualWait?.();
+        return true;
       }),
       setFullSyncRunning: vi.fn(),
       processPendingQueues: vi.fn(async () => undefined),
@@ -84,7 +88,13 @@ vi.mock('@server/lib/collectionsQuickSync', () => ({
   default: { status: { running: false } },
 }));
 vi.mock('@server/lib/overlayApplication', () => ({
-  default: { status: { running: false } },
+  default: {
+    status: {
+      get running() {
+        return h.overlayRunning;
+      },
+    },
+  },
 }));
 vi.mock('@server/lib/placeholderSwapTrigger', () => ({
   default: { busy: false },
@@ -124,8 +134,10 @@ beforeEach(() => {
   h.order.length = 0;
   h.save.mockClear();
   h.individualRunning = false;
+  h.overlayRunning = false;
   h.onIndividualWait = undefined;
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('collectionsSync.run rotation hook', () => {
@@ -164,5 +176,25 @@ describe('collectionsSync.run rotation hook', () => {
 
     expect(h.order).toEqual([]);
     expect(collectionsSync.status.running).toBe(false);
+  });
+
+  it('waits for Overlay Application again when it starts during the individual sync wait', async () => {
+    vi.useFakeTimers();
+    h.individualRunning = true;
+    h.onIndividualWait = () => {
+      h.individualRunning = false;
+      // Overlays only check `running`, which a waiting full sync hasn't claimed
+      h.overlayRunning = true;
+      setTimeout(() => {
+        h.order.push('overlays done');
+        h.overlayRunning = false;
+      }, 2500);
+    };
+
+    const run = collectionsSync.run();
+    await vi.advanceTimersByTimeAsync(5000);
+    await run;
+
+    expect(h.order).toEqual(['overlays done', 'plex', 'configs']);
   });
 });
