@@ -3,8 +3,8 @@ import type Konva from 'konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { useEffect, useRef, useState } from 'react';
 import { Group, Rect } from 'react-konva';
+import { normaliseSingleLine } from './normaliseSingleLine';
 import { SingleLineText } from './SingleLineText';
-import { normaliseSingleLine } from './singleLineText';
 import type {
   OverlayElement,
   OverlayRenderContext,

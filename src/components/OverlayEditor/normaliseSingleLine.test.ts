@@ -3,7 +3,7 @@ import {
   normaliseSingleLine,
   singleLineAnchorX,
   singleLineFont,
-} from './singleLineText';
+} from './normaliseSingleLine';
 
 describe('single line text helpers', () => {
   it('anchors by alignment like the server SVG text', () => {

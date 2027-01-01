@@ -39,9 +39,7 @@
     "@heroicons/react": "2.2.0",
     "@sidekickicons/react": "^0.24.0",
     "@supercharge/request-ip": "1.2.0",
-    "@svgr/webpack": "6.5.1",
     "@tanem/react-nprogress": "5.0.63",
-    "@types/jsdom": "^21.1.7",
     "@types/ua-parser-js": "0.7.36",
     "ace-builds": "1.45.2",
     "archiver": "^7.0.1",
@@ -67,7 +65,7 @@
     "gravatar-url": "3.1.0",
     "helmet": "^8.3.1",
     "intl": "1.2.5",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.3.0",
     "konva": "^9.3.14",
     "lodash": "4.18.1",
     "multer": "^2.0.2",
@@ -118,6 +116,7 @@
     "@semantic-release/exec": "6.0.3",
     "@semantic-release/git": "10.0.1",
     "@semantic-release/github": "11.0.6",
+    "@svgr/webpack": "6.5.1",
     "@tailwindcss/aspect-ratio": "0.4.2",
     "@tailwindcss/forms": "0.5.11",
     "@tailwindcss/typography": "0.5.20",
@@ -128,6 +127,7 @@
     "@types/express": "4.17.17",
     "@types/express-session": "1.19.0",
     "@types/js-yaml": "^4.0.9",
+    "@types/jsdom": "^21.1.7",
     "@types/lodash": "4.17.28",
     "@types/multer": "^2.0.0",
     "@types/node": "17.0.45",
@@ -183,7 +183,10 @@
     "@types/react-dom": "18.0.11",
     "@types/express-session": "1.19.0",
     "postcss": "8.5.34",
-    "tar": "7.5.22"
+    "tar": "7.5.22",
+    "csurf/cookie": "0.7.2",
+    "**/typeorm/glob": "14.0.9",
+    "**/archiver-utils/glob": "14.0.9"
   },
   "config": {
     "commitizen": {

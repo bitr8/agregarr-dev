@@ -182,15 +182,21 @@ describe('scoped event fields', () => {
     expect(s4.lastAiredSeasonNumber).toBe(4);
   });
 
-  it('never sets the downloaded flags on seasons or episodes', () => {
+  it('sets the downloaded flags on the season holding those episodes, never on an episode', () => {
     const targets = {
       nextEpisode: { seasonNumber: 4, episodeNumber: 5 },
       nextSeason: { seasonNumber: 4, episodeNumber: 1 },
     };
     const whole = summariseSonarrEpisodeLists(lists, targets);
     expect(whole.nextEpisodeDownloaded).toBe(true);
+    expect(
+      summariseSonarrEpisodeLists(lists, targets, { seasonNumber: 4 })
+    ).toMatchObject({
+      nextEpisodeDownloaded: true,
+      nextSeasonDownloaded: true,
+    });
     for (const scope of [
-      { seasonNumber: 4 },
+      { seasonNumber: 2 },
       { seasonNumber: 4, episodeNumber: 5 },
     ]) {
       const s = summariseSonarrEpisodeLists(lists, targets, scope);

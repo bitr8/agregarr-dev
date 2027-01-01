@@ -21,6 +21,11 @@ vi.mock('axios', () => ({
   default: { post: vi.fn(), get: vi.fn() },
 }));
 
+vi.mock('@server/logger', () => ({
+  default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+import logger from '@server/logger';
 import { CloudflareSolver } from './CloudflareSolver';
 
 const mockPost = vi.mocked(axios.post);
@@ -175,6 +180,85 @@ describe('CloudflareSolver failover', () => {
     ).rejects.toThrow(
       /Error solving the challenge\. Timeout after 60\.0 seconds\./
     );
+  });
+
+  const httpError = (status: number, data: unknown) =>
+    Object.assign(new Error(`Request failed with status code ${status}`), {
+      isAxiosError: true,
+      response: { status, data },
+    });
+
+  it("reads Byparr's reason from detail and counts it as blocked", async () => {
+    state.settings = settingsWith([solverTwo]);
+    mockPost.mockRejectedValueOnce(
+      httpError(408, {
+        detail: 'Timed out while loading the page or solving the challenge',
+      })
+    );
+
+    await expect(
+      CloudflareSolver.fetchPage('https://d20.example/page')
+    ).rejects.toThrow(
+      /Byparr: HTTP 408: Timed out while loading the page or solving the challenge$/
+    );
+    expect(CloudflareSolver.getLastBlocked('d20.example')).toBeDefined();
+  });
+
+  it('does not count an unreachable site as blocked', async () => {
+    state.settings = settingsWith([solverTwo]);
+    mockPost.mockRejectedValueOnce(
+      httpError(502, { detail: 'Could not reach the target: net error' })
+    );
+
+    await expect(
+      CloudflareSolver.fetchPage('https://d21.example/page')
+    ).rejects.toThrow(/HTTP 502: Could not reach the target/);
+    expect(CloudflareSolver.getLastBlocked('d21.example')).toBeUndefined();
+  });
+
+  it('falls back to the HTTP error when detail is not text', async () => {
+    state.settings = settingsWith([solverTwo]);
+    mockPost.mockRejectedValueOnce(
+      httpError(422, { detail: [{ msg: 'field required' }] })
+    );
+
+    await expect(
+      CloudflareSolver.fetchPage('https://d22.example/page')
+    ).rejects.toThrow(/Byparr: Request failed with status code 422$/);
+  });
+
+  it('logs the name of the solver it is using, or its host when unnamed', async () => {
+    state.settings = settingsWith([solverOne, { ...solverTwo, name: '' }]);
+    mockPost
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+      .mockResolvedValueOnce(okResponse('from-b'));
+
+    await CloudflareSolver.fetchPage('https://d23.example/page');
+
+    expect(vi.mocked(logger.info).mock.calls.map(([m]) => m)).toEqual([
+      'Fetching page via FlareSolverr',
+      'Fetching page via solver-b:8191',
+      'Successfully fetched page via solver-b:8191',
+    ]);
+  });
+
+  it('logs why a solver failed even when the next one succeeds', async () => {
+    state.settings = settingsWith([
+      { ...solverTwo, name: 'My Byparr', url: 'http://user:hunter2@byparr:1' },
+      solverOne,
+    ]);
+    mockPost
+      .mockRejectedValueOnce(
+        httpError(408, { message: ' ', detail: 'Timed out while loading' })
+      )
+      .mockResolvedValueOnce(okResponse('from-a'));
+
+    await CloudflareSolver.fetchPage('https://d24.example/page');
+
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([m]) => m);
+    expect(warnings).toEqual([
+      'Cloudflare solve failed for d24.example via My Byparr (1 consecutive), retrying on next request: HTTP 408: Timed out while loading',
+    ]);
   });
 
   it('uses Playwright when no solvers are configured', async () => {

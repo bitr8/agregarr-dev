@@ -1,5 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { pendingCollectionName, plexTitleTemplate } from './sortTitle';
+import {
+  normalizeArticleForDisplay,
+  pendingCollectionName,
+  plexTitleTemplate,
+} from './sortTitle';
+
+describe('normalizeArticleForDisplay', () => {
+  it.each(['strip', 'moveToEnd'] as const)(
+    'leaves a name that opens with a placeholder as it is (%s)',
+    (mode) => {
+      expect(
+        normalizeArticleForDisplay('{franchiseName} Collection', mode)
+      ).toBe('{franchiseName} Collection');
+      expect(
+        normalizeArticleForDisplay('{appTitle} requests by {nickname}', mode)
+      ).toBe('{appTitle} requests by {nickname}');
+    }
+  );
+
+  it('still strips punctuation and articles from a plain name', () => {
+    expect(normalizeArticleForDisplay('...And Justice for All', 'strip')).toBe(
+      'And Justice for All'
+    );
+    expect(normalizeArticleForDisplay('The Crow', 'strip')).toBe('Crow');
+    expect(normalizeArticleForDisplay('The Crow', 'moveToEnd')).toBe(
+      'Crow, The'
+    );
+  });
+
+  it('handles a placeholder later in the name like any other name', () => {
+    expect(
+      normalizeArticleForDisplay('The {franchiseName} Collection', 'strip')
+    ).toBe('{franchiseName} Collection');
+  });
+});
 
 describe('plexTitleTemplate', () => {
   it("returns the media type's custom template", () => {

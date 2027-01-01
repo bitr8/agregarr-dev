@@ -28,7 +28,7 @@ export function normalizeListUrl(url: string): string {
 }
 
 export const NEWS_LIST_TITLE =
-  /^(?:what['’]s|everything) new on\b|\bcoming to (?:(?:netflix|(?:amazon )?prime video|hulu|hbo(?: max)?|max|peacock|paramount|apple tv)\b|disney(?:\+| plus))|\b(?:tv|streaming)(?: premiere)? calendar\b|\b(?:tv|streaming) guide$|^new (?:and|&) upcoming\b|\bfestival\b.*\bguide\b|\bcoming to streaming\b|\banime lineup\b|^tv tracker\b/i;
+  /^(?:what['’]s|everything) new on\b|\bcoming to (?:(?:netflix|(?:amazon )?prime video|hulu|hbo(?: max)?|max|peacock|paramount|apple tv)\b|disney(?:\+| plus))|\b(?:tv|streaming)(?: premiere)? calendar\b|\b(?:tv|streaming) guide$|^new (?:and|&) upcoming\b|\bfestival\b.*\bguide\b|\bcoming to streaming\b|\banime lineup\b|^tv tracker\b|\bmost anticipated\b|\bweekly watchlist\b/i;
 
 /**
  * RandomListManager - Manages random list configuration files with built-in defaults

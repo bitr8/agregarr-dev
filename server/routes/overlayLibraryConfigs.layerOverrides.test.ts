@@ -1,5 +1,6 @@
 import {
   closeDb,
+  db,
   makeConfig,
   makeTemplate,
   openDb,
@@ -109,6 +110,19 @@ describe('saving layer overrides', () => {
       expect((await save({ layerOverrides })).status).toBe(400);
     }
   );
+});
+
+it('a stored null still loads every library', async () => {
+  await makeConfig('1', {});
+  await makeConfig('2', {});
+  await db.ds.query(
+    `UPDATE "overlay_library_config" SET "layerOverrides" = 'null' WHERE "libraryId" = '2'`
+  );
+
+  const res = await fetch(base);
+  expect(res.status).toBe(200);
+  const { configs } = (await res.json()) as { configs: unknown[] };
+  expect(configs).toHaveLength(2);
 });
 
 describe('overrides of layers that are gone', () => {

@@ -19,6 +19,7 @@ import {
   fetchAllSeerrRequests,
   getSeerrRequests,
   indexSeerrRequests,
+  overlaySeerrIndex,
   readsSeerrFields,
   seerrFieldsFor,
 } from './seerrRequests';
@@ -471,6 +472,33 @@ describe('fetchAllSeerrRequests', () => {
     expect(await fetchAllSeerrRequests(client)).toEqual({
       status: 'unreachable',
       hint: 'the request list changed while it was read',
+    });
+  });
+});
+
+describe('overlaySeerrIndex', () => {
+  it.each([
+    ['no TMDB ID', { ...row(2), media: { status: 3 } }],
+    ['no media', { ...row(2), media: undefined }],
+  ])('is unreachable when one request has %s', (_name, bad) => {
+    expect(
+      overlaySeerrIndex({
+        status: 'ok',
+        requests: [row(1), bad as unknown as OverseerrMediaRequest],
+      })
+    ).toEqual({
+      status: 'unreachable',
+      hint: 'some requests came back without a TMDB ID',
+    });
+  });
+
+  it('indexes a complete list and passes a failed one through', () => {
+    const indexed = overlaySeerrIndex({ status: 'ok', requests: [row(1)] });
+    expect(indexed.status === 'ok' && [...indexed.index.keys()]).toEqual([
+      'movie:1001',
+    ]);
+    expect(overlaySeerrIndex({ status: 'unavailable' })).toEqual({
+      status: 'unavailable',
     });
   });
 });

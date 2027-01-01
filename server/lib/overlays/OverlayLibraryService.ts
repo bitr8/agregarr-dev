@@ -19,6 +19,7 @@ import logger from '@server/logger';
 import { isAirDateUpcoming } from '@server/utils/dateHelpers';
 import { scrubSecrets } from '@server/utils/logRedaction';
 import { mapWithConcurrency } from '@server/utils/mapWithConcurrency';
+import { extractUsedContextFields } from '@server/utils/metadataHashing';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -101,14 +102,16 @@ import {
 import { resolveBasePosterSourceWithTrail } from './PlexBasePosterManager';
 import {
   deriveReleaseDateContext,
+  itemReleaseDateContext,
   latestAiredSeasonDate,
   movieReleaseInfoFromTmdb,
   preferRadarrReleaseDate,
-  standInReleaseDateContext,
   type RadarrReleaseDates,
 } from './releaseDateContext';
 import {
   needsSonarrEpisodeList,
+  ownSeasonDateFields,
+  readsOnlySeasonPremiere,
   RELEASE_DATE_CONTEXT_FIELDS,
   shouldSkipOnReleaseDateFetchFailure,
   usesSonarrNextEpisode,
@@ -122,7 +125,7 @@ import { restoreSeasonBasePoster } from './seasonPosterRestore';
 import { calculateSeasonImdbRatings } from './seasonRatingPolicy';
 import {
   getSeerrRequests,
-  indexSeerrRequests,
+  overlaySeerrIndex,
   readsSeerrFields,
   seerrFieldsForItem,
   SEERR_OUTAGE_SKIP_MESSAGE,
@@ -290,6 +293,58 @@ function isOffForSeasons(
   { layerOverrides }: OverlayLibraryConfig
 ): boolean {
   return layerOverrideState(template.id, 'season', layerOverrides) === 'off';
+}
+
+function readsCountdown(template: OverlayTemplate): boolean {
+  return extractUsedContextFields(
+    [template.getTemplateData()],
+    [template.getApplicationCondition()]
+  ).has('daysUntilAction');
+}
+
+/** Whether a layer can draw on a season that isn't leaving, taking its other rules as met. */
+function drawsWithoutCountdown(template: OverlayTemplate): boolean {
+  const sections = template
+    .getApplicationCondition()
+    ?.sections?.map((section) => ({
+      ...section,
+      rules: section.rules?.map((rule) =>
+        rule.field === 'daysUntilAction'
+          ? rule
+          : { ...rule, operator: 'exists' as const, value: false }
+      ),
+    }));
+  return evaluateCondition(sections && { sections }, {});
+}
+
+/** Whether the season subpass draws a layer in this library, whatever the layer's targets. */
+function drawsSeasonCountdown(
+  template: OverlayTemplate,
+  config: OverlayLibraryConfig
+): boolean {
+  return (
+    !!config.enableMaintainerrSeasonOverlays &&
+    !isOffForSeasons(template, config) &&
+    readsCountdown(template)
+  );
+}
+
+/** Drops layers whose overrides leave them nowhere to draw, so they cost no lookups. */
+function drawableTemplates(
+  templates: OverlayTemplate[],
+  config: OverlayLibraryConfig
+): OverlayTemplate[] {
+  return templates.filter(
+    (template) =>
+      !config.layerOverrides?.some((o) => o.templateId === template.id) ||
+      normalizeOverlaySyncTargets(
+        ALL_OVERLAY_ARTWORK_TARGETS,
+        getOverlayLibraryType(config.libraryId, config.mediaType)
+      ).some((target) =>
+        layerDrawsOn(template, target, config.layerOverrides)
+      ) ||
+      drawsSeasonCountdown(template, config)
+  );
 }
 
 /** Whether a poster draws a countdown from Maintainerr's data (a season's through the subpass). */
@@ -817,12 +872,8 @@ class OverlayLibraryService {
     let result: Promise<SeerrJobResult> | undefined;
     let warned = false;
     const libraries = new Set<string>();
-    const load = async (): Promise<SeerrJobResult> => {
-      const listed = await getSeerrRequests();
-      return listed.status === 'ok'
-        ? { status: 'ok', index: indexSeerrRequests(listed.requests) }
-        : listed;
-    };
+    const load = async (): Promise<SeerrJobResult> =>
+      overlaySeerrIndex(await getSeerrRequests());
     return async (libraryId) => {
       const newLibrary = !libraries.has(libraryId);
       libraries.add(libraryId);
@@ -2136,32 +2187,10 @@ class OverlayLibraryService {
         return;
       }
 
-      const { extractUsedContextFields } = await import(
-        '@server/utils/metadataHashing'
-      );
-      const drawsSeasonCountdown = (template: OverlayTemplate) =>
-        !!config.enableMaintainerrSeasonOverlays &&
-        !isOffForSeasons(template, config) &&
-        extractUsedContextFields(
-          [template.getTemplateData()],
-          [template.getApplicationCondition()]
-        ).has('daysUntilAction');
-
-      // A layer whose overrides leave it nowhere to draw must not cost any lookups
-      const drawableTemplates = templates.filter(
-        (template) =>
-          !config.layerOverrides?.some((o) => o.templateId === template.id) ||
-          normalizeOverlaySyncTargets(
-            ALL_OVERLAY_ARTWORK_TARGETS,
-            mediaType
-          ).some((target) =>
-            layerDrawsOn(template, target, config.layerOverrides)
-          ) ||
-          drawsSeasonCountdown(template)
-      );
+      const drawable = drawableTemplates(templates, config);
 
       // Sort templates by layer order
-      const sortedTemplates = drawableTemplates.sort((a, b) => {
+      const sortedTemplates = drawable.sort((a, b) => {
         const orderA =
           config.enabledOverlays.find((o) => o.templateId === a.id)
             ?.layerOrder || 0;
@@ -2175,23 +2204,29 @@ class OverlayLibraryService {
             layerDrawsOn(template, 'main', config.layerOverrides)
           )
         : [];
+      const seasonTemplates = sortedTemplates.filter((template) =>
+        layerDrawsOn(template, 'season', config.layerOverrides)
+      );
       const syncSeasons =
         mediaType === 'show' &&
         fullSyncTargets.includes('season') &&
-        sortedTemplates.some((template) =>
-          layerDrawsOn(template, 'season', config.layerOverrides)
-        );
+        seasonTemplates.length > 0;
       const syncEpisodes =
         mediaType === 'show' &&
         fullSyncTargets.includes('episode') &&
         sortedTemplates.some((template) =>
           layerDrawsOn(template, 'episode', config.layerOverrides)
         );
-      // An Off that leaves no season countdown works like the toggle being off
-      const seasonCountdown = sortedTemplates.some(drawsSeasonCountdown);
+      const seasonCountdown = sortedTemplates.some((template) =>
+        drawsSeasonCountdown(template, config)
+      );
+      // Cleaning these up still needs Maintainerr's outage check
+      const seasonsOutsideFullSync = !syncSeasons && seasonTemplates.length > 0;
+      // An Off that leaves seasons no layer works like the toggle being off
       const seasonSubpass =
         !!config.enableMaintainerrSeasonOverlays &&
         (seasonCountdown ||
+          seasonsOutsideFullSync ||
           !templates.some((template) => isOffForSeasons(template, config)));
 
       // Pre-analyze all enabled templates to determine which context fields are needed
@@ -2207,9 +2242,6 @@ class OverlayLibraryService {
       const mainRequiredContextFields = extractUsedContextFields(
         mainTemplates.map((template) => template.getTemplateData()),
         mainTemplates.map((template) => template.getApplicationCondition())
-      );
-      const seasonTemplates = sortedTemplates.filter((template) =>
-        layerDrawsOn(template, 'season', config.layerOverrides)
       );
       const seasonRequiredContextFields = extractUsedContextFields(
         seasonTemplates.map((template) => template.getTemplateData()),
@@ -2490,7 +2522,11 @@ class OverlayLibraryService {
         const showPosterTemplates = sortedTemplates.filter(
           (template) =>
             layerDrawsOn(template, 'main', config.layerOverrides) ||
-            layerDrawsOn(template, 'season', config.layerOverrides)
+            layerDrawsOn(template, 'season', config.layerOverrides) ||
+            // Off for shows, its season countdown still needs the details
+            (layerOverrideState(template.id, 'main', config.layerOverrides) ===
+              'off' &&
+              drawsSeasonCountdown(template, config))
         );
         await this.runEpisodeScan(
           plexApi,
@@ -2749,7 +2785,27 @@ class OverlayLibraryService {
           return; // Cancellation state already recorded by the subpass
         }
 
-        if (
+        // Quick sync draws these without a countdown, so nothing here redraws them
+        const keepQuickSeasonPosters =
+          seasonsNeedPass &&
+          normalizeOverlaySyncTargets(
+            config.quickSyncTargets,
+            mediaType
+          ).includes('season') &&
+          seasonTemplates.some(drawsWithoutCountdown);
+        const countdownTurnedOff =
+          !seasonCountdown &&
+          templates.some(
+            (template) =>
+              isOffForSeasons(template, config) && readsCountdown(template)
+          );
+
+        if (keepQuickSeasonPosters) {
+          logger.info(
+            'Skipping departed season restore - only quick sync draws the season layers',
+            { label: 'MaintainerrSeasonOverlay', libraryId }
+          );
+        } else if (
           !shouldRestoreDepartedSeasonOverlays(syncSeasons, {
             enabled: true,
             resolutionComplete: seasonResult.resolutionComplete,
@@ -2779,7 +2835,8 @@ class OverlayLibraryService {
           await this.cleanupDepartedSeasonOverlays(
             getPlexApi,
             libraryId,
-            seasonResult.activeSeasonKeys,
+            // Leaving seasons still carry a countdown that was turned Off
+            countdownTurnedOff ? new Set() : seasonResult.activeSeasonKeys,
             checkCancelled
           );
         }
@@ -3047,8 +3104,10 @@ class OverlayLibraryService {
         return;
       }
 
+      const drawable = drawableTemplates(templates, config);
+
       // Sort templates by layer order
-      const sortedTemplates = templates.sort((a, b) => {
+      const sortedTemplates = drawable.sort((a, b) => {
         const orderA =
           config.enabledOverlays.find((o) => o.templateId === a.id)
             ?.layerOrder || 0;
@@ -3205,9 +3264,6 @@ class OverlayLibraryService {
 
       // Prefetch IMDb ratings and TMDB release dates for collection items
       // (mirrors the library-level prefetch in applyOverlaysToLibrary)
-      const { extractUsedContextFields } = await import(
-        '@server/utils/metadataHashing'
-      );
       const batchTargets = new Set<OverlayArtworkTarget>(
         normalizedItems.map((item) => item.target || 'main')
       );
@@ -3376,12 +3432,10 @@ class OverlayLibraryService {
             requiredContextFields,
             seasonFallbackFor(config)
           );
-          if (!fallbackResult.criticalApiFailed) {
-            fallbackContexts.set(fallbackRatingKey, {
-              ...fallbackResult.context,
-              ...sonarrContext,
-            });
-          }
+          fallbackContexts.set(fallbackRatingKey, {
+            ...(fallbackResult.criticalApiFailed ? {} : fallbackResult.context),
+            ...sonarrContext,
+          });
         }
 
         // Load episode-derived quality data (resolution/HDR/DV) for show
@@ -3786,9 +3840,6 @@ class OverlayLibraryService {
   ): Promise<Set<string>> {
     let fields = this.templateFieldCache.get(templates);
     if (!fields) {
-      const { extractUsedContextFields } = await import(
-        '@server/utils/metadataHashing'
-      );
       fields = extractUsedContextFields(
         templates.map((t) => t.getTemplateData()),
         templates.map((t) => t.getApplicationCondition())
@@ -3948,27 +3999,41 @@ class OverlayLibraryService {
       // A show poster only pays for what the templates applied to it read; season and
       // episode templates in the same library do not turn on the show's episode lists.
       const libraryFields = this.requiredContextFieldsByLibrary.get(libraryId);
+      const itemFields = await this.templateFields(templates);
+      const childScope = sonarrChildScope(
+        item,
+        parentShowGuids ?? [],
+        contextOverrides
+      );
+      // A whole-show placeholder's Specials season stands in for the show
+      const standsInForShow = item.type === 'season' && isPlaceholder;
+      // A real season reads its own dates from the show's, only when its templates use them
+      const ownSeasonFields =
+        item.type === 'season' && childScope && !standsInForShow
+          ? ownSeasonDateFields(itemFields)
+          : undefined;
       const gatingFields =
-        item.type === 'show' || item.type === 'movie'
-          ? await this.templateFields(templates)
-          : libraryFields;
+        ownSeasonFields ??
+        (item.type === 'show' || item.type === 'movie'
+          ? itemFields
+          : libraryFields);
 
       // Fetch release date information for ALL items with TMDB ID
       // Uses preloaded data from batch prefetch when available
       let releaseDateContext: Partial<OverlayRenderContext> = {};
       let releaseDateInfo: ReleaseDateInfo | undefined;
-      // A whole-show placeholder's Specials season stands in for the show
-      const standsInForShow = item.type === 'season' && isPlaceholder;
-      const releaseTmdbId = standsInForShow
-        ? extractTmdbId(parentShowGuids)
-        : tmdbId;
+      const releaseTmdbId =
+        standsInForShow || ownSeasonFields
+          ? extractTmdbId(parentShowGuids)
+          : tmdbId;
       if (releaseTmdbId) {
-        const releaseDateFetch = { failed: false };
+        const releaseDateFetch = { failed: false, sonarrFailed: false };
         releaseDateInfo = await fetchReleaseDateInfo(
           releaseTmdbId,
           actualMediaType,
           this.sonarrSeriesCache,
-          this.preloadedTmdbReleaseDates,
+          // The season air dates come from the live fetch only
+          ownSeasonFields ? undefined : this.preloadedTmdbReleaseDates,
           releaseDateFetch,
           usesSonarrPremiere(gatingFields),
           usesSonarrNextEpisode(gatingFields)
@@ -3981,8 +4046,18 @@ class OverlayLibraryService {
         // the criticalApiFailed IMDb guard above. Scoped to required fields so a
         // genuinely date-less show still clears and unrelated poster/quality
         // updates are not blocked by an unrelated date-API blip.
+        // TMDB can number the next episode into another season, so without Sonarr a
+        // season renders only its premiere, and only when TMDB dates that season.
+        const dateFetchFailed = ownSeasonFields
+          ? (releaseDateFetch.failed || releaseDateFetch.sonarrFailed) &&
+            !(
+              readsOnlySeasonPremiere(ownSeasonFields) &&
+              childScope &&
+              releaseDateInfo?.seasonAirDates?.[childScope.scope.seasonNumber]
+            )
+          : releaseDateFetch.failed;
         if (
-          releaseDateFetch.failed &&
+          dateFetchFailed &&
           shouldSkipOnReleaseDateFetchFailure(gatingFields)
         ) {
           logger.info(
@@ -4000,9 +4075,11 @@ class OverlayLibraryService {
           // Shared read-time derivation: clears a next-episode countdown whose
           // date has already passed (fork#35), used identically here and by the
           // overlay-test route so the two cannot diverge.
-          releaseDateContext = standsInForShow
-            ? standInReleaseDateContext(releaseDateInfo)
-            : deriveReleaseDateContext(releaseDateInfo);
+          releaseDateContext = itemReleaseDateContext(
+            releaseDateInfo,
+            standsInForShow,
+            ownSeasonFields && childScope?.scope.seasonNumber
+          );
           logger.debug('Release date calculation', {
             label: 'OverlayLibrary',
             itemTitle: item.title,
@@ -4020,11 +4097,6 @@ class OverlayLibraryService {
       }
 
       let sonarrEpisodeContext: Partial<OverlayRenderContext> = {};
-      const childScope = sonarrChildScope(
-        item,
-        parentShowGuids ?? [],
-        contextOverrides
-      );
       const isShowItem = actualMediaType === 'show' && !!tmdbId;
       const episodeListNeeded = isShowItem
         ? needsSonarrEpisodeList(
@@ -4033,13 +4105,16 @@ class OverlayLibraryService {
               isAirDateUpcoming(releaseDateInfo.nextEpisodeAirDate)
           )
         : !!childScope &&
-          needsSonarrEpisodeList(await this.templateFields(templates), false);
+          needsSonarrEpisodeList(
+            itemFields,
+            !!releaseDateContext.nextEpisodeAirDate
+          );
       const parentKey =
         item.type === 'season'
           ? item.parentRatingKey
           : (item as { grandparentRatingKey?: string }).grandparentRatingKey;
-      const itemFields = await this.templateFields(templates);
       const needsParentShow =
+        !!ownSeasonFields ||
         (standsInForShow &&
           RELEASE_DATE_CONTEXT_FIELDS.some((f) => itemFields.has(f))) ||
         (((episodeListNeeded && !isShowItem) ||
@@ -4064,7 +4139,7 @@ class OverlayLibraryService {
               childScope?.tvdbId,
               this.sonarrSeriesCache,
               episodeFetch,
-              undefined,
+              nextEpisodeTargets(releaseDateInfo, childScope?.tvdbId),
               childScope?.scope
             )
           : await fetchSonarrEpisodeContext(
@@ -4775,9 +4850,6 @@ class OverlayLibraryService {
     // its normal season templates so this final subpass composes the
     // rating/badges with the countdown rather than replacing the season overlay
     // produced immediately before it.
-    const { extractUsedContextFields } = await import(
-      '@server/utils/metadataHashing'
-    );
     const includeFullSeasonTemplates = normalizeOverlaySyncTargets(
       config.fullSyncTargets,
       getOverlayLibraryType(libraryId, config.mediaType)
@@ -4787,10 +4859,7 @@ class OverlayLibraryService {
         !isOffForSeasons(template, config) &&
         ((includeFullSeasonTemplates &&
           layerDrawsOn(template, 'season', config.layerOverrides)) ||
-          extractUsedContextFields(
-            [template.getTemplateData()],
-            [template.getApplicationCondition()]
-          ).has('daysUntilAction'))
+          readsCountdown(template))
     );
 
     logger.info('Maintainerr season subpass - resolved', {
@@ -4836,10 +4905,12 @@ class OverlayLibraryService {
       fetchSeerr && readsSeerrFields(seasonRequiredContextFields)
         ? await fetchSeerr(libraryId)
         : { status: 'unavailable' };
-    // A placeholder Specials season takes its show's release dates
-    const needsReleaseDates = RELEASE_DATE_CONTEXT_FIELDS.some((field) =>
-      seasonRequiredContextFields.has(field)
-    );
+    // Seasons read their dates from their show's
+    const needsReleaseDates =
+      !!ownSeasonDateFields(seasonRequiredContextFields) ||
+      RELEASE_DATE_CONTEXT_FIELDS.some((field) =>
+        seasonRequiredContextFields.has(field)
+      );
     const parentShows =
       needsSonarrEpisodeList(seasonRequiredContextFields, false) ||
       usesSeriesSonarrFields(seasonRequiredContextFields) ||
@@ -4967,8 +5038,8 @@ class OverlayLibraryService {
         // Guid is deliberately absent. A season's Plex Guid holds a TMDB id from
         // TMDB's season namespace, which resolves to an unrelated show on the
         // endpoints this code calls. Every TMDB and Sonarr branch downstream is
-        // gated on a tmdbId, so omitting it makes them all no-op, except that a
-        // placeholder Specials season fetches release dates by the show's id.
+        // gated on a tmdbId, so omitting it makes them all no-op, except that
+        // the season's dates are fetched by the show's id.
         const item: PlexLibraryItem = {
           ratingKey: meta.ratingKey,
           parentRatingKey: meta.parentRatingKey,
@@ -5006,7 +5077,7 @@ class OverlayLibraryService {
           // survives the merge. contextOverrides is the last writer for these two
           // fields only because the spreads after it never set them for a season:
           // monitoringContext is tmdbId-gated and a season has no tmdbId, and a
-          // placeholder season's release dates omit them.
+          // season's release dates omit them.
           {
             seasonNumber: meta.index,
             episodeNumber: undefined,

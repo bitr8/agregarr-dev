@@ -46,7 +46,8 @@ const GUID = 'plex://movie/aaaaaaaaaaaaaaaaaaaaaaaa';
 const run = async (
   row: Record<string, unknown>,
   getMetadata: ReturnType<typeof vi.fn>,
-  findItemByGuid: ReturnType<typeof vi.fn>
+  findItemByGuid: ReturnType<typeof vi.fn>,
+  overrides: Record<string, unknown> = {}
 ) => {
   const sync = new TautulliCollectionSync();
   const config = {
@@ -57,6 +58,7 @@ const run = async (
     libraryId: '4',
     mediaType: 'movie',
     minimumPlays: 1,
+    ...overrides,
   } as unknown as CollectionConfig;
   const plex = { getMetadata, findItemByGuid } as unknown as PlexAPI;
   const result = await sync.mapSourceDataToItems(
@@ -199,5 +201,94 @@ describe('Tautulli stale rating key', () => {
       name: 'Popular',
     });
     expect(filteredItems).toEqual([]);
+  });
+});
+
+describe('Tautulli rating key from another library', () => {
+  const elsewhere = {
+    ratingKey: '100',
+    librarySectionID: 8,
+    guid: GUID,
+    Guid: [{ id: 'tmdb://555' }],
+  };
+  const copy = { ratingKey: '200', Guid: [{ id: 'tmdb://555' }] };
+
+  it('uses the copy in this library', async () => {
+    const find = vi.fn().mockResolvedValue(copy);
+    const items = await run(
+      { rating_key: '100', guid: 'plex://movie/old' },
+      vi.fn().mockResolvedValue(elsewhere),
+      find
+    );
+    expect(find).toHaveBeenCalledWith('4', GUID);
+    expect(items.map((i) => [i.ratingKey, i.tmdbId])).toEqual([['200', 555]]);
+  });
+
+  it('checks the library even when the row carries a TMDB id', async () => {
+    const items = await run(
+      { rating_key: '100', tmdb_id: 555 },
+      vi.fn().mockResolvedValue(elsewhere),
+      vi.fn().mockResolvedValue(copy)
+    );
+    expect(items.map((i) => i.ratingKey)).toEqual(['200']);
+  });
+
+  it('skips a title with no copy in this library', async () => {
+    const items = await run(
+      { rating_key: '100' },
+      vi.fn().mockResolvedValue(elsewhere),
+      vi.fn().mockResolvedValue(undefined)
+    );
+    expect(items).toEqual([]);
+  });
+
+  it('keeps the row as it was when the copy cannot be looked up', async () => {
+    const items = await run(
+      { rating_key: '100' },
+      vi.fn().mockResolvedValue(elsewhere),
+      vi.fn().mockRejectedValue(new Error('response code: 500'))
+    );
+    expect(items.map((i) => [i.ratingKey, i.tmdbId])).toEqual([['100', 555]]);
+  });
+
+  it('keeps the ids Plex gave for the original when the copy has none', async () => {
+    const items = await run(
+      { rating_key: '100' },
+      vi.fn().mockResolvedValue({
+        ...elsewhere,
+        Guid: [{ id: 'tmdb://555' }, { id: 'tvdb://77' }],
+      }),
+      vi.fn().mockResolvedValue({ ratingKey: '200', Guid: [] })
+    );
+    expect(items.map((i) => [i.ratingKey, i.tmdbId, i.tvdbId])).toEqual([
+      ['200', 555, 77],
+    ]);
+  });
+
+  it('uses the copy of a show, matched on the show guid', async () => {
+    const find = vi.fn().mockResolvedValue({ ratingKey: '200', Guid: [] });
+    const items = await run(
+      {
+        rating_key: '100',
+        guid: 'plex://episode/bbbb',
+        media_type: 'episode',
+      },
+      vi.fn().mockResolvedValue({ ...elsewhere, guid: 'plex://show/cccc' }),
+      find,
+      { subtype: 'most_popular_shows', libraryId: '5', mediaType: 'tv' }
+    );
+    expect(find).toHaveBeenCalledWith('5', 'plex://show/cccc');
+    expect(items.map((i) => i.ratingKey)).toEqual(['200']);
+  });
+
+  it('keeps a key that is already in this library', async () => {
+    const find = vi.fn();
+    const items = await run(
+      { rating_key: '100' },
+      vi.fn().mockResolvedValue({ ...elsewhere, librarySectionID: 4 }),
+      find
+    );
+    expect(find).not.toHaveBeenCalled();
+    expect(items.map((i) => [i.ratingKey, i.tmdbId])).toEqual([['100', 555]]);
   });
 });

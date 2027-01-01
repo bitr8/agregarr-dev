@@ -1292,6 +1292,8 @@ export interface ReleaseDateInfo {
   seasonNumber?: number;
   episodeNumber?: number;
   tvdbId?: number;
+  // Premiere day by season number: Sonarr's local day where it has one, else TMDB's (live TV fetch only).
+  seasonAirDates?: Record<number, string | null>;
 }
 
 type SonarrNextEpisode = {
@@ -1343,13 +1345,15 @@ function hasUpcomingNextEpisode(info: ReleaseDateInfo | undefined): boolean {
  *   successful "no upcoming date exists" result which also returns undefined.
  *   Callers use this to skip overlay application instead of stripping a
  *   date-driven overlay with incomplete data (fork#35 Mechanism 2).
+ *   sonarrFailed is set whenever Sonarr's next-episode lookup failed, even if
+ *   TMDB filled in.
  */
 export async function fetchReleaseDateInfo(
   tmdbId: number,
   mediaType: 'movie' | 'show',
   sonarrCache?: Map<string, SonarrSeries[]>,
   preloadedTmdbReleaseDates?: Map<string, ReleaseDateInfo | null>,
-  fetchStatus?: { failed: boolean },
+  fetchStatus?: { failed: boolean; sonarrFailed?: boolean },
   useSonarrPremiere = false,
   useSonarrNextEpisode = true
 ): Promise<ReleaseDateInfo | undefined> {
@@ -1383,6 +1387,7 @@ export async function fetchReleaseDateInfo(
           sonarrCache,
           useSonarrNextEpisode
         );
+        if (fetchStatus) fetchStatus.sonarrFailed = sonarrFailed;
         if (sonarrFailed && fetchStatus && !hasUpcomingNextEpisode(info)) {
           // Sonarr blipped and no source has an upcoming date: skip rather than
           // let read-time clearing strip the overlay on a transient outage.
@@ -1482,6 +1487,7 @@ export async function fetchReleaseDateInfo(
         sonarrCache,
         useSonarrNextEpisode
       );
+      if (fetchStatus) fetchStatus.sonarrFailed = sonarrFailed;
 
       let result: ReleaseDateInfo | undefined;
       if (info.nextEpisodeAirDate) {
@@ -1522,6 +1528,9 @@ export async function fetchReleaseDateInfo(
 
       if (result) {
         result.lastSeasonAirDate = latestAiredSeasonDate(showDetails.seasons);
+        result.seasonAirDates = Object.fromEntries(
+          (showDetails.seasons ?? []).map((s) => [s.season_number, s.air_date])
+        );
         if (useSonarrPremiere) {
           result = await applySonarrLastPremiere(
             result,
@@ -1781,8 +1790,8 @@ async function applySonarrFirstNextEpisode(
 }
 
 /**
- * When Sonarr tracks the show, its latest aired premiere instant replaces TMDB's
- * season air_date (the network's calendar day, a day early east of the US).
+ * When Sonarr tracks the show, its premieres replace TMDB's season air dates
+ * (the network's calendar day, a day early east of the US).
  * Untracked shows keep TMDB; a failed instance flags fetchStatus (fork#35).
  */
 async function applySonarrLastPremiere(
@@ -1825,8 +1834,20 @@ async function applySonarrLastPremiere(
   if (!tracked) return info;
   const episodes = mergeSonarrEpisodes(episodeLists);
   const premiere = seriesPremiereAirDate(episodes);
+  const seasonAirDates = { ...info.seasonAirDates };
+  for (const { seasonNumber, episodeNumber, airDateUtc } of episodes) {
+    if (episodeNumber !== 1 || !airDateUtc) continue;
+    // An aired premiere on another day is another season split; keep TMDB's
+    if (
+      isAirDateUpcoming(airDateUtc) ||
+      isSamePremiere(seasonAirDates[seasonNumber] ?? undefined, airDateUtc)
+    ) {
+      seasonAirDates[seasonNumber] = toServerCalendarDate(airDateUtc);
+    }
+  }
   return {
     ...info,
+    seasonAirDates,
     ...(premiere && isSamePremiere(info.releaseDate, premiere)
       ? { releaseDate: toServerCalendarDate(premiere) }
       : {}),
@@ -1835,12 +1856,17 @@ async function applySonarrLastPremiere(
   };
 }
 
-/** The episodes the next-episode and next-season countdowns resolved to, by season and episode number. */
+/**
+ * The episodes the next-episode and next-season countdowns resolved to, by season and episode number.
+ * None when listTvdbId, the series they will be looked up in, isn't the one they were numbered from.
+ */
 export function nextEpisodeTargets(
-  info: ReleaseDateInfo | undefined
+  info: ReleaseDateInfo | undefined,
+  listTvdbId?: number
 ): NextEpisodeTargets {
   if (
     !info ||
+    (listTvdbId !== undefined && listTvdbId !== info.tvdbId) ||
     info.seasonNumber === undefined ||
     info.episodeNumber === undefined
   ) {
