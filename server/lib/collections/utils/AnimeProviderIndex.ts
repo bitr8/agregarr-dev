@@ -29,6 +29,7 @@ export interface ProviderIndexEntry {
   ratingKey: string;
   title: string;
   libraryKey: string;
+  tmdbId?: number;
   tvdbId?: number;
 }
 
@@ -40,6 +41,16 @@ export interface ProviderIndex {
   imdb: Map<string, ProviderIndexEntry>;
   tmdb: Map<string, ProviderIndexEntry>;
   tvdb: Map<string, ProviderIndexEntry>;
+}
+
+const TMDB_GUID = /(?:^|agents\.themoviedb:\/\/|tmdb:\/\/)(\d+)\b/i;
+const TVDB_GUID = /(?:^|agents\.thetvdb:\/\/|tvdb:\/\/)(\d+)\b/i;
+
+function firstProviderId(guids: string[], pattern: RegExp) {
+  for (const guid of guids) {
+    const match = guid.match(pattern);
+    if (match) return Number(match[1]);
+  }
 }
 
 /**
@@ -78,54 +89,23 @@ export function buildProviderIndex(
           : []),
       ];
 
-      // Extract tvdbId for this item to include in all index entries
-      let itemTvdbId: number | undefined;
-      for (const g of allGuidStrings) {
-        const mTvdbId = g.match(/(?:^|agents\.thetvdb:\/\/|tvdb:\/\/)(\d+)\b/i);
-        if (mTvdbId) {
-          itemTvdbId = parseInt(mTvdbId[1], 10);
-          break;
-        }
-      }
+      const item = {
+        ratingKey: it.ratingKey,
+        title: it.title,
+        libraryKey: libKey,
+        tmdbId: firstProviderId(allGuidStrings, TMDB_GUID),
+        tvdbId: firstProviderId(allGuidStrings, TVDB_GUID),
+      };
 
       for (const g of allGuidStrings) {
-        // Common forms:
-        //   tmdb://12345
-        //   com.plexapp.agents.themoviedb://12345?lang=en
-        //   tvdb://12345
-        //   com.plexapp.agents.thetvdb://12345?lang=en
-        //   imdb://tt1234567
-        //   com.plexapp.agents.imdb://tt1234567?lang=en
-        //   com.plexapp.agents.myanimelist://12345 (anime-specific)
-
-        const mTmdb = g.match(
-          /(?:^|agents\.themoviedb:\/\/|tmdb:\/\/)(\d+)\b/i
-        );
-        if (mTmdb)
-          tmdb.set(mTmdb[1], {
-            ratingKey: it.ratingKey,
-            title: it.title,
-            libraryKey: libKey,
-            tvdbId: itemTvdbId,
-          });
+        const mTmdb = g.match(TMDB_GUID);
+        if (mTmdb) tmdb.set(mTmdb[1], item);
 
         const mImdb = g.match(/(?:^|agents\.imdb:\/\/|imdb:\/\/)(tt\d{6,})\b/i);
-        if (mImdb)
-          imdb.set(mImdb[1].toLowerCase(), {
-            ratingKey: it.ratingKey,
-            title: it.title,
-            libraryKey: libKey,
-            tvdbId: itemTvdbId,
-          });
+        if (mImdb) imdb.set(mImdb[1].toLowerCase(), item);
 
-        const mTvdb = g.match(/(?:^|agents\.thetvdb:\/\/|tvdb:\/\/)(\d+)\b/i);
-        if (mTvdb)
-          tvdb.set(mTvdb[1], {
-            ratingKey: it.ratingKey,
-            title: it.title,
-            libraryKey: libKey,
-            tvdbId: itemTvdbId,
-          });
+        const mTvdb = g.match(TVDB_GUID);
+        if (mTvdb) tvdb.set(mTvdb[1], item);
 
         // MyAnimeList Agent: com.plexapp.agents.myanimelist://{mal_id}
         const mMalAgent = g.match(/myanimelist:\/\/(\d+)/i);
@@ -133,12 +113,11 @@ export function buildProviderIndex(
           const malId = parseInt(mMalAgent[1]);
           const ids = lookupByMal(malId, mediaType);
           const hit = {
-            ratingKey: it.ratingKey,
-            title: it.title,
-            libraryKey: libKey,
+            ...item,
+            tmdbId: item.tmdbId ?? (ids?.tmdb ? Number(ids.tmdb) : undefined),
             tvdbId:
               mediaType === 'tv'
-                ? itemTvdbId ?? (ids?.tvdb ? Number(ids.tvdb) : undefined)
+                ? item.tvdbId ?? (ids?.tvdb ? Number(ids.tvdb) : undefined)
                 : undefined,
           };
           const alias = aniListIdForMal(malId);
@@ -182,11 +161,17 @@ export function findMappedAnime(
   ids?: AnimeProviderIds | null
 ) {
   if (!ids) return undefined;
-  return (
+  const direct =
     (ids.tvdb ? index.tvdb.get(ids.tvdb) : undefined) ??
     (ids.tmdb ? index.tmdb.get(ids.tmdb) : undefined) ??
-    (ids.imdb ? index.imdb.get(ids.imdb) : undefined)
-  );
+    (ids.imdb ? index.imdb.get(ids.imdb) : undefined);
+  if (direct || !ids.plexFallback) return direct;
+
+  // A borrowed ID must never override the item's own ID from the direct provider.
+  const { provider, id } = ids.plexFallback;
+  const hit = index[provider].get(id);
+  const directId = provider === 'tmdb' ? hit?.tvdbId : hit?.tmdbId;
+  return directId === undefined ? hit : undefined;
 }
 
 export async function resolveAnimeTmdbId(
