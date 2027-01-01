@@ -1996,9 +1996,9 @@
     minipass "^7.0.4"
 
 "@isaacs/nonrecursive-glob-match@^1.1.8":
-  version "1.1.9"
-  resolved "https://registry.yarnpkg.com/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.9.tgz#6e63c958c88f35333f78206f7c8660e2ea374de3"
-  integrity sha512-uXuV6TxU6czn7KUFnzIMwFCv4WJjOQWFViuBHIagewb5IVG4wvziEE6PIecZ68onEFrvfIRFoI1CqsQrKnC3tA==
+  version "1.1.15"
+  resolved "https://registry.yarnpkg.com/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.15.tgz#3e7b69a0a80810c81f70c3323bbce4388eed9b1a"
+  integrity sha512-k5L4bTNYePBv0vodIwXOLYyhJRHKI+V0imNgqVNZSAPf7m7Lsrt+4LwmiPAUAkFeNl/d5/V9c59S/IPSreedNg==
 
 "@isaacs/string-locale-compare@^1.1.0":
   version "1.1.0"
@@ -5234,10 +5234,10 @@ cron-parser@^4.2.0:
   dependencies:
     luxon "^3.2.1"
 
-cron-parser@^5.10.7:
-  version "5.10.7"
-  resolved "https://registry.yarnpkg.com/cron-parser/-/cron-parser-5.10.7.tgz#e0260cc6dad40e3465329f2b21c09e8902e01781"
-  integrity sha512-ST6Y7vq40qyah/5sGTKpj2DpABiRL9khy8xC+amICUXbwAWXzzzWs11wxyV/hG+SVQHMLyUKRxBZpqElsJo8+Q==
+cron-parser@^5.11.0:
+  version "5.11.0"
+  resolved "https://registry.yarnpkg.com/cron-parser/-/cron-parser-5.11.0.tgz#4dfa54671a71aa3078c0c8c73d5750f2046c5761"
+  integrity sha512-xdyeE3iQWwgRPaS3DJfVD/ZJ5doAdR6xZ8nSXxwWhfupKAUJ32kJKSYGycYl7BWNWoZUXsXKnizs/GcR2DkHyA==
   dependencies:
     luxon "^3.7.2"
 
