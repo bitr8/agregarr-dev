@@ -49,6 +49,7 @@ import { TracearrStatsCollectionSync } from '@server/lib/collections/sources/tra
 import { TraktCollectionSync } from '@server/lib/collections/sources/trakt';
 import { TvdbCollectionSync } from '@server/lib/collections/sources/tvdb';
 import { requireAnimeLibraryItems } from '@server/lib/collections/utils/AnimeProviderIndex';
+import { applyCustomPoster } from '@server/lib/collections/utils/customPoster';
 import { extractImdbListTitle } from '@server/lib/collections/utils/imdbListTitle';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
 import type { MaintainerrFetch } from '@server/lib/overlays/OverlayLibraryService';
@@ -2326,8 +2327,16 @@ export class MultiSourceOrchestrator {
       );
     }
 
-    // Generate poster if autoPoster is enabled
-    if (options.config.autoPoster !== false) {
+    if (options.config.autoPoster === false) {
+      // Only without an auto poster, which would replace it and re-upload both each sync
+      await applyCustomPoster(plexClient, collectionRatingKey, {
+        customPoster: options.customPoster,
+        libraryKey: options.libraryKey,
+        configId: options.config.id,
+        collectionName: options.config.name,
+        logLabel: 'Multi-Source Orchestrator',
+      });
+    } else {
       await this.generateMultiSourcePoster(
         options.config,
         collectionRatingKey,

@@ -6,12 +6,12 @@ import {
   isPlexNotFoundError,
 } from '@server/api/plexMetadataClassify';
 import { getRepository } from '@server/datasource';
-import { CollectionMetadata } from '@server/entity/CollectionMetadata';
 import { PosterTemplate } from '@server/entity/PosterTemplate';
 import cacheManager from '@server/lib/cache';
 import { clearRemovedCustomArtwork } from '@server/lib/collections/plex/customArtworkCleanup';
 import type { ServiceUserManager } from '@server/lib/collections/services/ServiceUserManager';
 import { serviceUserManager } from '@server/lib/collections/services/ServiceUserManager';
+import { applyCustomPoster } from '@server/lib/collections/utils/customPoster';
 import type { TemplateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { templateEngine } from '@server/lib/collections/utils/TemplateEngine';
 import { TimeRestrictionUtils } from '@server/lib/collections/utils/TimeRestrictionUtils';
@@ -2582,123 +2582,13 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
     }
 
     // Update poster if provided
-    if (customPoster) {
-      let posterFilename: string | undefined;
-
-      if (typeof customPoster === 'string') {
-        // Legacy single poster
-        posterFilename = customPoster;
-      } else {
-        // Per-library poster mapping - get poster for current library
-        posterFilename = customPoster[options.libraryKey];
-      }
-
-      if (posterFilename) {
-        try {
-          // Get full path to poster file
-          const { getPosterPath } = await import('@server/lib/posterStorage');
-          const posterPath = getPosterPath(posterFilename);
-
-          // Check if poster needs reapplication using metadata tracking
-          const metadataService = (
-            await import('@server/lib/metadata/MetadataTrackingService')
-          ).default;
-
-          let shouldUploadPoster = true;
-
-          try {
-            const currentPosterUrl = await plexClient.getCurrentPosterUrl(
-              collectionRatingKey
-            );
-
-            // Check if same poster file and URL matches (using filename as "input hash" for custom posters)
-            const repo = getRepository(CollectionMetadata);
-            const metadata = await repo.findOne({
-              where: { plexCollectionRatingKey: collectionRatingKey },
-            });
-
-            if (
-              metadata?.lastPosterInputHash === posterFilename &&
-              metadata?.lastPosterUploadUrl === currentPosterUrl
-            ) {
-              logger.debug('Custom poster unchanged, skipping reupload', {
-                label: `${this.source} Collections`,
-                collectionName,
-                posterFilename,
-              });
-              shouldUploadPoster = false;
-            }
-          } catch (metaError) {
-            logger.warn('Metadata check failed, proceeding with upload', {
-              label: 'MetadataTracking',
-              error:
-                metaError instanceof Error
-                  ? metaError.message
-                  : String(metaError),
-            });
-            // Fall through to upload
-          }
-
-          if (shouldUploadPoster) {
-            await plexClient.updateCollectionPoster(
-              collectionRatingKey,
-              posterPath
-            );
-
-            // Get new Plex URL after upload and record metadata
-            try {
-              const newPlexPosterUrl = await plexClient.getCurrentPosterUrl(
-                collectionRatingKey
-              );
-
-              if (newPlexPosterUrl) {
-                await metadataService.recordPosterApplication(
-                  collectionRatingKey,
-                  posterFilename, // Use filename as "input hash" for custom posters
-                  newPlexPosterUrl,
-                  {
-                    configId: options.config?.id,
-                    libraryKey: options.libraryKey,
-                    posterLocalPath: posterFilename, // Track the local file path
-                  }
-                );
-              }
-            } catch (metaError) {
-              logger.error(
-                'Failed to record poster metadata, upload succeeded',
-                {
-                  label: 'MetadataTracking',
-                  error:
-                    metaError instanceof Error
-                      ? metaError.message
-                      : String(metaError),
-                }
-              );
-            }
-          }
-
-          logger.debug(
-            `Successfully uploaded poster for collection ${collectionName}`,
-            {
-              label: `${this.source} Collections`,
-              collectionRatingKey,
-              posterFilename,
-            }
-          );
-        } catch (error) {
-          logger.warn(
-            `Failed to upload poster for collection ${collectionName}`,
-            {
-              label: `${this.source} Collections`,
-              collectionRatingKey,
-              posterFilename,
-              error: extractErrorMessage(error),
-            }
-          );
-          // Don't fail the entire collection sync if poster upload fails
-        }
-      }
-    }
+    await applyCustomPoster(plexClient, collectionRatingKey, {
+      customPoster,
+      libraryKey: options.libraryKey,
+      configId: options.config?.id,
+      collectionName,
+      logLabel: `${this.source} Collections`,
+    });
 
     // Update wallpaper/art if enabled and provided
     const customWallpaper = options.config?.customWallpaper;
