@@ -4347,6 +4347,28 @@ components:
           description: 'Whether currently using system defaults (hasDefaults && !hasCustomMappings)'
           example: true
 
+    OverlayLayerOverride:
+      type: object
+      description: 'Per-library target choices for a layer. A target without an entry follows the template.'
+      properties:
+        templateId:
+          type: integer
+        targets:
+          type: object
+          properties:
+            main:
+              type: string
+              enum: ['on', 'off']
+            season:
+              type: string
+              enum: ['on', 'off']
+            episode:
+              type: string
+              enum: ['on', 'off']
+      required:
+        - templateId
+        - targets
+
     OverlayLibraryConfig:
       type: object
       description: 'Configuration for which overlay templates are applied to a specific library'
@@ -4403,6 +4425,10 @@ components:
                     type: number
                     description: 'For rating badges - minimum rating to display'
                     example: 7.0
+        layerOverrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/OverlayLayerOverride'
         fullSyncTargets:
           type: array
           description: 'Artwork types processed by manual and scheduled full overlay syncs'
@@ -16557,6 +16583,10 @@ paths:
                           minimumRating:
                             type: number
                             description: For rating badges - minimum rating to display
+                layerOverrides:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/OverlayLayerOverride'
                 fullSyncTargets:
                   type: array
                   description: Artwork types processed by full overlay syncs

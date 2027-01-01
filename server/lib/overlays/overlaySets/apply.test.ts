@@ -234,6 +234,42 @@ describe('overlay set apply', () => {
     ).toEqual([live.id]);
   });
 
+  it('follows the library’s layer overrides when adding targets', async () => {
+    const set = await makeSet();
+    const season = await makeTemplate('season', ['target:season']);
+    const main = await makeTemplate('main', ['target:main']);
+    await makeMember(set, season, 0);
+    await makeMember(set, main, 1);
+    await makeConfig(SHOW, {
+      layerOverrides: [
+        { templateId: season.id, targets: { season: 'off' } },
+        { templateId: main.id, targets: { episode: 'on' } },
+      ],
+    });
+
+    const plan = await previewApply('set-1', SHOW, {
+      disableOthers: false,
+      addTargets: true,
+    });
+
+    expect(plan.needsTargets).toEqual(['episode']);
+
+    await db.ds.getRepository(MediaItemMetadata).save(
+      ['season', 'episode', 'episode'].map(
+        (itemType, i) =>
+          new MediaItemMetadata({
+            plexItemRatingKey: `${i}`,
+            libraryKey: SHOW,
+            itemType,
+          })
+      )
+    );
+    await db.ds
+      .getRepository(OverlayLibraryConfig)
+      .update({ libraryId: SHOW }, { fullSyncTargets: ['season', 'episode'] });
+    expect((await previewApply('set-1', SHOW, both)).estimate).toBe(2);
+  });
+
   it('estimates only item types the enabled members draw on within the sync targets', async () => {
     const set = await makeSet();
     const main = await makeTemplate('main', ['target:main']);

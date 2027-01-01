@@ -19,6 +19,7 @@ import logger from '@server/logger';
 import { isAirDateUpcoming } from '@server/utils/dateHelpers';
 import { scrubSecrets } from '@server/utils/logRedaction';
 import { mapWithConcurrency } from '@server/utils/mapWithConcurrency';
+import { extractUsedContextFields } from '@server/utils/metadataHashing';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -46,6 +47,7 @@ import {
 } from './episodeRatingPolicy';
 import { UNKNOWN_RESOLUTION } from './episodeResolution';
 import { collectImdbPrefetchCandidates } from './imdbPrefetchCandidates';
+import { layerDrawsOn, layerOverrideState } from './layerOverrides';
 import {
   collectSeasonCandidateKeys,
   computeDaysUntilAction,
@@ -80,8 +82,8 @@ import {
   buildSpecificOverlayItem,
 } from './overlaySyncItems';
 import {
+  ALL_OVERLAY_ARTWORK_TARGETS,
   normalizeOverlaySyncTargets,
-  targetsArtwork,
   type OverlayArtworkTarget,
 } from './overlayTargets';
 import type { OverlayRenderContext } from './OverlayTemplateRenderer';
@@ -284,6 +286,66 @@ export type MaintainerrFetchResult =
 export type MaintainerrFetch = (
   libraryId: string
 ) => Promise<MaintainerrFetchResult>;
+
+/** Whether a library turned a layer Off for seasons, the only thing that stops the season subpass drawing it. */
+function isOffForSeasons(
+  template: OverlayTemplate,
+  { layerOverrides }: OverlayLibraryConfig
+): boolean {
+  return layerOverrideState(template.id, 'season', layerOverrides) === 'off';
+}
+
+function readsCountdown(template: OverlayTemplate): boolean {
+  return extractUsedContextFields(
+    [template.getTemplateData()],
+    [template.getApplicationCondition()]
+  ).has('daysUntilAction');
+}
+
+/** Whether a layer can draw on a season that isn't leaving, taking its other rules as met. */
+function drawsWithoutCountdown(template: OverlayTemplate): boolean {
+  const sections = template
+    .getApplicationCondition()
+    ?.sections?.map((section) => ({
+      ...section,
+      rules: section.rules?.map((rule) =>
+        rule.field === 'daysUntilAction'
+          ? rule
+          : { ...rule, operator: 'exists' as const, value: false }
+      ),
+    }));
+  return evaluateCondition(sections && { sections }, {});
+}
+
+/** Whether the season subpass draws a layer in this library, whatever the layer's targets. */
+function drawsSeasonCountdown(
+  template: OverlayTemplate,
+  config: OverlayLibraryConfig
+): boolean {
+  return (
+    !!config.enableMaintainerrSeasonOverlays &&
+    !isOffForSeasons(template, config) &&
+    readsCountdown(template)
+  );
+}
+
+/** Drops layers whose overrides leave them nowhere to draw, so they cost no lookups. */
+function drawableTemplates(
+  templates: OverlayTemplate[],
+  config: OverlayLibraryConfig
+): OverlayTemplate[] {
+  return templates.filter(
+    (template) =>
+      !config.layerOverrides?.some((o) => o.templateId === template.id) ||
+      normalizeOverlaySyncTargets(
+        ALL_OVERLAY_ARTWORK_TARGETS,
+        getOverlayLibraryType(config.libraryId, config.mediaType)
+      ).some((target) =>
+        layerDrawsOn(template, target, config.layerOverrides)
+      ) ||
+      drawsSeasonCountdown(template, config)
+  );
+}
 
 /** Whether a poster draws a countdown from Maintainerr's data (a season's through the subpass). */
 function drawsCountdown(
@@ -2125,8 +2187,10 @@ class OverlayLibraryService {
         return;
       }
 
+      const drawable = drawableTemplates(templates, config);
+
       // Sort templates by layer order
-      const sortedTemplates = templates.sort((a, b) => {
+      const sortedTemplates = drawable.sort((a, b) => {
         const orderA =
           config.enabledOverlays.find((o) => o.templateId === a.id)
             ?.layerOrder || 0;
@@ -2137,27 +2201,36 @@ class OverlayLibraryService {
       });
       const mainTemplates = fullSyncTargets.includes('main')
         ? sortedTemplates.filter((template) =>
-            targetsArtwork(template.getTags(), 'main')
+            layerDrawsOn(template, 'main', config.layerOverrides)
           )
         : [];
+      const seasonTemplates = sortedTemplates.filter((template) =>
+        layerDrawsOn(template, 'season', config.layerOverrides)
+      );
       const syncSeasons =
         mediaType === 'show' &&
         fullSyncTargets.includes('season') &&
-        sortedTemplates.some((template) =>
-          targetsArtwork(template.getTags(), 'season')
-        );
+        seasonTemplates.length > 0;
       const syncEpisodes =
         mediaType === 'show' &&
         fullSyncTargets.includes('episode') &&
         sortedTemplates.some((template) =>
-          targetsArtwork(template.getTags(), 'episode')
+          layerDrawsOn(template, 'episode', config.layerOverrides)
         );
+      const seasonCountdown = sortedTemplates.some((template) =>
+        drawsSeasonCountdown(template, config)
+      );
+      // Cleaning these up still needs Maintainerr's outage check
+      const seasonsOutsideFullSync = !syncSeasons && seasonTemplates.length > 0;
+      // An Off that leaves seasons no layer works like the toggle being off
+      const seasonSubpass =
+        !!config.enableMaintainerrSeasonOverlays &&
+        (seasonCountdown ||
+          seasonsOutsideFullSync ||
+          !templates.some((template) => isOffForSeasons(template, config)));
 
       // Pre-analyze all enabled templates to determine which context fields are needed
       // This allows skipping expensive API calls (e.g., RT ratings) if no template uses them
-      const { extractUsedContextFields } = await import(
-        '@server/utils/metadataHashing'
-      );
       const templateDataArray = sortedTemplates.map((t) => t.getTemplateData());
       const applicationConditions = sortedTemplates.map((t) =>
         t.getApplicationCondition()
@@ -2170,9 +2243,6 @@ class OverlayLibraryService {
         mainTemplates.map((template) => template.getTemplateData()),
         mainTemplates.map((template) => template.getApplicationCondition())
       );
-      const seasonTemplates = sortedTemplates.filter((template) =>
-        targetsArtwork(template.getTags(), 'season')
-      );
       const seasonRequiredContextFields = extractUsedContextFields(
         seasonTemplates.map((template) => template.getTemplateData()),
         seasonTemplates.map((template) => template.getApplicationCondition())
@@ -2180,7 +2250,7 @@ class OverlayLibraryService {
       const needsSeasonImdbRatings =
         syncSeasons && seasonRequiredContextFields.has('imdbRating');
       const episodeTemplates = sortedTemplates.filter((template) =>
-        targetsArtwork(template.getTags(), 'episode')
+        layerDrawsOn(template, 'episode', config.layerOverrides)
       );
       const episodeRequiredContextFields = extractUsedContextFields(
         episodeTemplates.map((template) => template.getTemplateData()),
@@ -2222,7 +2292,7 @@ class OverlayLibraryService {
       );
       // Skipped when nothing here draws a countdown
       const maintainerrResult: MaintainerrFetchResult =
-        mainDrawsCountdown || config.enableMaintainerrSeasonOverlays
+        mainDrawsCountdown || seasonSubpass
           ? await fetchMaintainerr(libraryId)
           : { status: 'unavailable' };
       const maintainerrCollections =
@@ -2352,8 +2422,20 @@ class OverlayLibraryService {
         totalItems: mainItems.length + childItems.length,
       });
 
+      const nothingToList =
+        mainTemplates.length === 0 && !syncSeasons && !syncEpisodes;
+      // With overrides, seasons can still need the subpass or cleanup below
+      const seasonsNeedPass =
+        nothingToList &&
+        !!config.layerOverrides?.length &&
+        (seasonCountdown || seasonTemplates.length === 0);
+
       // Handle empty library - mark completed immediately
-      if (mainItems.length === 0 && childItems.length === 0) {
+      if (
+        mainItems.length === 0 &&
+        childItems.length === 0 &&
+        !seasonsNeedPass
+      ) {
         logger.info('Library has no selected artwork to process', {
           label: 'OverlayLibrary',
           libraryId,
@@ -2439,8 +2521,12 @@ class OverlayLibraryService {
         // show posters from the cache this scan writes.
         const showPosterTemplates = sortedTemplates.filter(
           (template) =>
-            targetsArtwork(template.getTags(), 'main') ||
-            targetsArtwork(template.getTags(), 'season')
+            layerDrawsOn(template, 'main', config.layerOverrides) ||
+            layerDrawsOn(template, 'season', config.layerOverrides) ||
+            // Off for shows, its season countdown still needs the details
+            (layerOverrideState(template.id, 'main', config.layerOverrides) ===
+              'off' &&
+              drawsSeasonCountdown(template, config))
         );
         await this.runEpisodeScan(
           plexApi,
@@ -2678,7 +2764,7 @@ class OverlayLibraryService {
 
       // Seasons never appear in the library listing above; Maintainerr nominates
       // them by ratingKey. Opt-in, show libraries only.
-      if (mediaType === 'show' && config.enableMaintainerrSeasonOverlays) {
+      if (mediaType === 'show' && seasonSubpass) {
         const seasonResult = await this.applyMaintainerrSeasonOverlays(
           plexApi,
           libraryId,
@@ -2699,7 +2785,27 @@ class OverlayLibraryService {
           return; // Cancellation state already recorded by the subpass
         }
 
-        if (
+        // Quick sync draws these without a countdown, so nothing here redraws them
+        const keepQuickSeasonPosters =
+          seasonsNeedPass &&
+          normalizeOverlaySyncTargets(
+            config.quickSyncTargets,
+            mediaType
+          ).includes('season') &&
+          seasonTemplates.some(drawsWithoutCountdown);
+        const countdownTurnedOff =
+          !seasonCountdown &&
+          templates.some(
+            (template) =>
+              isOffForSeasons(template, config) && readsCountdown(template)
+          );
+
+        if (keepQuickSeasonPosters) {
+          logger.info(
+            'Skipping departed season restore - only quick sync draws the season layers',
+            { label: 'MaintainerrSeasonOverlay', libraryId }
+          );
+        } else if (
           !shouldRestoreDepartedSeasonOverlays(syncSeasons, {
             enabled: true,
             resolutionComplete: seasonResult.resolutionComplete,
@@ -2729,14 +2835,16 @@ class OverlayLibraryService {
           await this.cleanupDepartedSeasonOverlays(
             getPlexApi,
             libraryId,
-            seasonResult.activeSeasonKeys,
+            // Leaving seasons still carry a countdown that was turned Off
+            countdownTurnedOff ? new Set() : seasonResult.activeSeasonKeys,
             checkCancelled
           );
         }
       } else {
-        // The toggle is off (or this is not a show library), which is a
-        // deterministic statement of intent. Full season sync now owns these
-        // rows, so its result must be retained rather than restored to the base.
+        // The toggle is off (or this is not a show library, or an override left
+        // the subpass nothing to draw), which is a deterministic statement of
+        // intent. Full season sync now owns these rows, so its result must be
+        // retained rather than restored to the base.
         if (
           shouldRestoreDepartedSeasonOverlays(syncSeasons, { enabled: false })
         ) {
@@ -2996,8 +3104,10 @@ class OverlayLibraryService {
         return;
       }
 
+      const drawable = drawableTemplates(templates, config);
+
       // Sort templates by layer order
-      const sortedTemplates = templates.sort((a, b) => {
+      const sortedTemplates = drawable.sort((a, b) => {
         const orderA =
           config.enabledOverlays.find((o) => o.templateId === a.id)
             ?.layerOrder || 0;
@@ -3154,15 +3264,12 @@ class OverlayLibraryService {
 
       // Prefetch IMDb ratings and TMDB release dates for collection items
       // (mirrors the library-level prefetch in applyOverlaysToLibrary)
-      const { extractUsedContextFields } = await import(
-        '@server/utils/metadataHashing'
-      );
       const batchTargets = new Set<OverlayArtworkTarget>(
         normalizedItems.map((item) => item.target || 'main')
       );
       const batchTemplates = sortedTemplates.filter((template) =>
         Array.from(batchTargets).some((target) =>
-          targetsArtwork(template.getTags(), target)
+          layerDrawsOn(template, target, config.layerOverrides)
         )
       );
       const templateDataArray = batchTemplates.map((t) => t.getTemplateData());
@@ -3177,7 +3284,7 @@ class OverlayLibraryService {
         normalizedItems.some(
           (item) =>
             (item.target === 'season' || item.target === 'episode') &&
-            targetsArtwork(template.getTags(), item.target)
+            layerDrawsOn(template, item.target, config.layerOverrides)
         )
       );
       const childRequiredContextFields = extractUsedContextFields(
@@ -3188,7 +3295,7 @@ class OverlayLibraryService {
         batchTemplates
           .filter(
             (template) =>
-              targetsArtwork(template.getTags(), 'episode') &&
+              layerDrawsOn(template, 'episode', config.layerOverrides) &&
               extractUsedContextFields(
                 [template.getTemplateData()],
                 [template.getApplicationCondition()]
@@ -3199,7 +3306,11 @@ class OverlayLibraryService {
       // The season subpass draws countdowns over the season posters this batch renders
       const seasonSubpass =
         !!config.enableMaintainerrSeasonOverlays &&
-        readsMaintainerrFields(await this.templateFields(sortedTemplates));
+        readsMaintainerrFields(
+          await this.templateFields(
+            sortedTemplates.filter((t) => !isOffForSeasons(t, config))
+          )
+        );
       const fetchMaintainerr =
         options.fetchMaintainerr ?? this.sharedMaintainerrFetch();
       const fetchSeerr = options.fetchSeerr ?? this.sharedSeerrFetch();
@@ -3429,7 +3540,7 @@ class OverlayLibraryService {
               }
 
               const itemTemplates = sortedTemplates.filter((template) =>
-                targetsArtwork(template.getTags(), target)
+                layerDrawsOn(template, target, config.layerOverrides)
               );
               if (itemTemplates.length === 0) {
                 reportOutcome(
@@ -3729,9 +3840,6 @@ class OverlayLibraryService {
   ): Promise<Set<string>> {
     let fields = this.templateFieldCache.get(templates);
     if (!fields) {
-      const { extractUsedContextFields } = await import(
-        '@server/utils/metadataHashing'
-      );
       fields = extractUsedContextFields(
         templates.map((t) => t.getTemplateData()),
         templates.map((t) => t.getApplicationCondition())
@@ -4737,25 +4845,21 @@ class OverlayLibraryService {
       });
     }
 
-    // Countdown templates always participate. When the library's full-sync
-    // scope also includes season artwork, include its normal season templates
-    // so this final subpass composes the rating/badges with the countdown rather
-    // than replacing the season overlay produced immediately before it.
-    const { extractUsedContextFields } = await import(
-      '@server/utils/metadataHashing'
-    );
+    // Countdown templates participate unless this library turned them Off for
+    // seasons. When its full-sync scope also includes season artwork, include
+    // its normal season templates so this final subpass composes the
+    // rating/badges with the countdown rather than replacing the season overlay
+    // produced immediately before it.
     const includeFullSeasonTemplates = normalizeOverlaySyncTargets(
       config.fullSyncTargets,
       getOverlayLibraryType(libraryId, config.mediaType)
     ).includes('season');
     const seasonTemplates = sortedTemplates.filter(
       (template) =>
-        (includeFullSeasonTemplates &&
-          targetsArtwork(template.getTags(), 'season')) ||
-        extractUsedContextFields(
-          [template.getTemplateData()],
-          [template.getApplicationCondition()]
-        ).has('daysUntilAction')
+        !isOffForSeasons(template, config) &&
+        ((includeFullSeasonTemplates &&
+          layerDrawsOn(template, 'season', config.layerOverrides)) ||
+          readsCountdown(template))
     );
 
     logger.info('Maintainerr season subpass - resolved', {
