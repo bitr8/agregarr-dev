@@ -1072,6 +1072,30 @@ components:
           description: 'Auto franchise collections: only released TMDB entries count towards franchise size (default false)'
           example: false
           nullable: true
+        franchiseOverrides:
+          type: object
+          nullable: true
+          description: 'Auto franchise collections: movies added to or excluded from each franchise, its movie order, and whether to skip it, keyed by TMDB collection id. Exclude wins over include.'
+          additionalProperties:
+            type: object
+            properties:
+              include:
+                type: array
+                items:
+                  type: integer
+              exclude:
+                type: array
+                items:
+                  type: integer
+              order:
+                type: array
+                description: 'TMDB ids in the order the collection should show them; unlisted movies slot in by release date'
+                items:
+                  type: integer
+              skip:
+                type: boolean
+                description: 'Never build a collection for this franchise'
+          example: { '9888': { 'include': [1196012], 'exclude': [] } }
         useSeparator:
           type: boolean
           description: 'Create a separator collection for auto actor/director collections'
@@ -1858,6 +1882,30 @@ components:
           description: 'Auto franchise collections: only released TMDB entries count towards franchise size (default false)'
           example: false
           nullable: true
+        franchiseOverrides:
+          type: object
+          nullable: true
+          description: 'Auto franchise collections: movies added to or excluded from each franchise, its movie order, and whether to skip it, keyed by TMDB collection id. Exclude wins over include.'
+          additionalProperties:
+            type: object
+            properties:
+              include:
+                type: array
+                items:
+                  type: integer
+              exclude:
+                type: array
+                items:
+                  type: integer
+              order:
+                type: array
+                description: 'TMDB ids in the order the collection should show them; unlisted movies slot in by release date'
+                items:
+                  type: integer
+              skip:
+                type: boolean
+                description: 'Never build a collection for this franchise'
+          example: { '9888': { 'include': [1196012], 'exclude': [] } }
         useSeparator:
           type: boolean
           description: 'Create a separator collection for auto actor/director collections'
@@ -2793,6 +2841,30 @@ components:
           description: 'Auto franchise collections: only released TMDB entries count towards franchise size (default false)'
           example: false
           nullable: true
+        franchiseOverrides:
+          type: object
+          nullable: true
+          description: 'Auto franchise collections: movies added to or excluded from each franchise, its movie order, and whether to skip it, keyed by TMDB collection id. Exclude wins over include.'
+          additionalProperties:
+            type: object
+            properties:
+              include:
+                type: array
+                items:
+                  type: integer
+              exclude:
+                type: array
+                items:
+                  type: integer
+              order:
+                type: array
+                description: 'TMDB ids in the order the collection should show them; unlisted movies slot in by release date'
+                items:
+                  type: integer
+              skip:
+                type: boolean
+                description: 'Never build a collection for this franchise'
+          example: { '9888': { 'include': [1196012], 'exclude': [] } }
         useSeparator:
           type: boolean
           description: 'Create a separator collection for auto actor/director collections'
@@ -6880,6 +6952,74 @@ paths:
                     name:
                       type: string
                       example: anime
+  /movie/imdb/{imdbId}:
+    get:
+      summary: Find a movie by IMDb id
+      description: Returns the TMDB id and title of the movie with this IMDb title id
+      tags:
+        - movies
+      parameters:
+        - in: path
+          name: imdbId
+          required: true
+          schema:
+            type: string
+            pattern: '^tt\d+$'
+            example: tt0087800
+          description: IMDb title id
+      responses:
+        '200':
+          description: The matching TMDB movie
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    example: 377
+                  title:
+                    type: string
+                    example: A Nightmare on Elm Street
+        '404':
+          description: No TMDB movie has this IMDb id
+        '500':
+          description: Unable to look up the IMDb id
+  /movie/collection/{collectionId}:
+    get:
+      summary: Get the movies in a TMDB collection
+      description: Returns the name and movie ids of a TMDB collection, so a whole collection can be added at once
+      tags:
+        - movies
+      parameters:
+        - in: path
+          name: collectionId
+          required: true
+          schema:
+            type: integer
+            example: 126209
+          description: TMDB collection id
+      responses:
+        '200':
+          description: The collection and its movie ids
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    example: 126209
+                  name:
+                    type: string
+                    example: Halloween (Rob Zombie) Collection
+                  movieIds:
+                    type: array
+                    items:
+                      type: integer
+                    example: [2082, 24150]
+        '404':
+          description: No TMDB collection has this id
   /movie/{id}:
     get:
       summary: Get movie details
@@ -7623,6 +7763,62 @@ paths:
                     example: 'Failed to delete collection'
                   message:
                     type: string
+  /collections/{id}/franchises:
+    get:
+      summary: Franchises found by the last auto franchise sync
+      description: Lists each franchise and its TMDB members as the last sync of this auto franchise collection found them, merged across linked libraries. Used by the franchise overrides list; reads no external service.
+      tags:
+        - collections
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Collection ID
+          schema:
+            type: string
+            example: 10000
+      responses:
+        '200':
+          description: Franchise list (empty until the collection has synced)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  syncedAt:
+                    type: string
+                    nullable: true
+                  franchises:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                          example: 9888
+                        name:
+                          type: string
+                          example: 'The Crow Collection'
+                        hasCollection:
+                          type: boolean
+                        movies:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              title:
+                                type: string
+                              year:
+                                type: integer
+                              releaseDate:
+                                type: string
+                                example: '2007-08-31'
+                              owned:
+                                type: boolean
+        '404':
+          description: Collection not found
   /collections/{id}/sync:
     post:
       summary: Sync individual collection

@@ -660,6 +660,7 @@ const CollectionSettings = ({
           personMinimumItems: config.personMinimumItems,
           franchiseMinimumItems: config.franchiseMinimumItems,
           franchiseCountReleasedOnly: config.franchiseCountReleasedOnly,
+          franchiseOverrides: config.franchiseOverrides,
           randomizeHomeOrder: config.randomizeHomeOrder,
           customWallpaper: config.customWallpaper,
           customSummary: config.customSummary,

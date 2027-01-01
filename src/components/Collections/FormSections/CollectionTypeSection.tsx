@@ -25,6 +25,7 @@ import useSWR from 'swr';
 
 import Alert from '@app/components/Common/Alert';
 import ApiKeyWarning from './ApiKeyWarning';
+import FranchiseOverridesSection from './FranchiseOverridesSection';
 
 interface TemplatePreset {
   value: string;
@@ -916,6 +917,13 @@ const CollectionTypeSection = ({
           <p className="mt-1 text-xs text-gray-400">
             {intl.formatMessage(messages.franchiseCountReleasedOnlyHelp)}
           </p>
+          <FranchiseOverridesSection
+            configId={values.id || undefined}
+            overrides={values.franchiseOverrides}
+            onChange={(overrides) =>
+              setFieldValue('franchiseOverrides', overrides ?? undefined)
+            }
+          />
         </div>
       )}
 

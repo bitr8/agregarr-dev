@@ -228,6 +228,77 @@ router.use('/anilist', isAuthenticated(), anilistRoutes);
 router.use('/myanimelist', isAuthenticated(), myanimelistRoutes);
 router.use('/uploads', isAuthenticated(), uploadsRoutes);
 
+// The TMDB movie for an IMDb title id, so lists can take IMDb ids and links
+router.get<{ imdbId: string }>(
+  '/movie/imdb/:imdbId',
+  isAuthenticated(),
+  async (req, res, next) => {
+    const tmdb = new TheMovieDb({ originalLanguage: await getTmdbLanguage() });
+
+    try {
+      const found = await tmdb.getByExternalId({
+        externalId: req.params.imdbId,
+        type: 'imdb',
+      });
+      const movie = found.movie_results[0];
+      if (!movie) {
+        return next({
+          status: 404,
+          message: 'No TMDB movie for that IMDb id.',
+        });
+      }
+
+      return res.status(200).json({ id: movie.id, title: movie.title });
+    } catch (e) {
+      logger.debug('Something went wrong finding a movie by IMDb id', {
+        label: 'API',
+        errorMessage: e.message,
+        imdbId: req.params.imdbId,
+      });
+      return next({
+        status: 500,
+        message: 'Unable to look up the IMDb id.',
+      });
+    }
+  }
+);
+
+// A TMDB collection's movie ids, so a whole collection can be added at once
+router.get<{ collectionId: string }>(
+  '/movie/collection/:collectionId',
+  isAuthenticated(),
+  async (req, res, next) => {
+    const tmdb = new TheMovieDb({ originalLanguage: await getTmdbLanguage() });
+
+    try {
+      const collection = await tmdb.getCollection({
+        collectionId: Number(req.params.collectionId),
+      });
+
+      return res.status(200).json({
+        id: collection.id,
+        name: collection.name,
+        // Release order, since TMDB's parts order isn't
+        movieIds: [...(collection.parts ?? [])]
+          .sort((a, b) =>
+            (a.release_date || '9999').localeCompare(b.release_date || '9999')
+          )
+          .map((part) => part.id),
+      });
+    } catch (e) {
+      logger.debug('Something went wrong retrieving a TMDB collection', {
+        label: 'API',
+        errorMessage: e.message,
+        collectionId: req.params.collectionId,
+      });
+      return next({
+        status: 404,
+        message: 'No TMDB collection with that id.',
+      });
+    }
+  }
+);
+
 router.get<{ id: string }>('/movie/:id', async (req, res, next) => {
   const tmdb = new TheMovieDb({ originalLanguage: await getTmdbLanguage() });
 

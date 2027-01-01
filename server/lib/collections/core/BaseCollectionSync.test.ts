@@ -1147,3 +1147,71 @@ describe('generateAutoPoster: inactive template falls back to the default', () =
     expect(inactive.template).toBe(1);
   });
 });
+
+describe('createOrUpdateCollectionStandardized: stale label on removed items', () => {
+  // Every method not set here resolves to undefined
+  const updatingClient = () => {
+    const methods: Record<string, unknown> = {
+      getCollectionMetadata: vi.fn(async () => ({
+        ratingKey: 'c1',
+        title: 'Neon Noir',
+        librarySectionID: '4',
+        labels: [],
+      })),
+      updateCollectionContents: vi.fn(async () => ({
+        added: 0,
+        removed: 2,
+        removedKeys: ['a1', 'a2'],
+      })),
+      getItemsWithLabel: vi.fn(async () => []),
+      addLabelToItem: vi.fn(async () => undefined),
+    };
+    return new Proxy(methods, {
+      get: (target, key: string) =>
+        (target[key] ??= vi.fn(async () => undefined)),
+    }) as unknown as PlexAPI;
+  };
+
+  const update = (plexClient: PlexAPI, skipStaleLabelKeys?: Set<string>) => {
+    const cfg = config({ collectionRatingKey: 'c1' });
+    settings.plex.collectionConfigs = [cfg];
+    return new TestSync().createOrUpdateCollectionStandardized(
+      [{ ratingKey: '55', title: 'Blade Runner', type: 'movie' }],
+      cfg.name,
+      'movie',
+      cfg,
+      plexClient,
+      [],
+      undefined,
+      { skipStaleLabelKeys }
+    );
+  };
+
+  it('labels every item that fell out of the collection', async () => {
+    const plexClient = updatingClient();
+    await update(plexClient);
+
+    expect(plexClient.addLabelToItem).toHaveBeenCalledWith(
+      'a1',
+      'agregarr-stale'
+    );
+    expect(plexClient.addLabelToItem).toHaveBeenCalledWith(
+      'a2',
+      'agregarr-stale'
+    );
+  });
+
+  it('leaves out the items the caller took out on purpose', async () => {
+    const plexClient = updatingClient();
+    await update(plexClient, new Set(['a2']));
+
+    expect(plexClient.addLabelToItem).toHaveBeenCalledWith(
+      'a1',
+      'agregarr-stale'
+    );
+    expect(plexClient.addLabelToItem).not.toHaveBeenCalledWith(
+      'a2',
+      'agregarr-stale'
+    );
+  });
+});

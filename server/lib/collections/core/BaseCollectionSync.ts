@@ -107,6 +107,9 @@ interface CollectionUpdateOptions {
   // here and a second from the caller on every sync - neither able to skip,
   // because they disagreed about the value.
   skipSortTitle?: boolean;
+  // Items the user took out on purpose (an Auto Franchise exclude), not
+  // ones that fell off a list, so they are not labelled agregarr-stale.
+  skipStaleLabelKeys?: ReadonlySet<string>;
 }
 
 interface CollectionUpdateResult {
@@ -1227,6 +1230,8 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
       // Set by a source that writes this collection's sort title itself -
       // see skipSortTitle on CollectionUpdateOptions.
       skipSortTitle?: boolean;
+      // See skipStaleLabelKeys on CollectionUpdateOptions.
+      skipStaleLabelKeys?: ReadonlySet<string>;
     },
     missingItems?: MissingItem[]
   ): Promise<CollectionOperationResult> {
@@ -1265,6 +1270,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
         processedCollectionKeys,
         libraryKey: config.libraryId,
         skipSortTitle: userInfo?.skipSortTitle,
+        skipStaleLabelKeys: userInfo?.skipStaleLabelKeys,
         config,
       }
     );
@@ -1745,8 +1751,11 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
             );
 
             // Label items that fell out of the collection as stale
-            if (updateResult.removedKeys.length > 0) {
-              for (const removedKey of updateResult.removedKeys) {
+            const staleKeys = updateResult.removedKeys.filter(
+              (key) => !options.skipStaleLabelKeys?.has(key)
+            );
+            if (staleKeys.length > 0) {
+              for (const removedKey of staleKeys) {
                 try {
                   await plexClient.addLabelToItem(removedKey, 'agregarr-stale');
                 } catch (error) {
@@ -1760,7 +1769,7 @@ export abstract class BaseCollectionSync<TSource extends CollectionSource>
                 }
               }
               logger.info(
-                `Labeled ${updateResult.removedKeys.length} removed items as agregarr-stale in collection ${collectionName}`,
+                `Labeled ${staleKeys.length} removed items as agregarr-stale in collection ${collectionName}`,
                 { label: 'Collection Update' }
               );
             }

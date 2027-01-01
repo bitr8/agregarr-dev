@@ -25,6 +25,7 @@ import type {
 } from '@server/lib/collections/core/types';
 import { CollectionSyncErrorType } from '@server/lib/collections/core/types';
 import { syncCacheService } from '@server/lib/collections/services/SyncCacheService';
+import { applyFranchiseOverrides } from '@server/lib/collections/utils/franchiseOverrides';
 import {
   countFranchiseParts,
   franchisesWithTooFewReleased,
@@ -33,6 +34,10 @@ import {
   pickFranchisePoster,
   toImageLanguage,
 } from '@server/lib/collections/utils/franchisePoster';
+import {
+  buildFranchiseSnapshot,
+  writeFranchiseSnapshot,
+} from '@server/lib/collections/utils/franchiseSnapshot';
 import { RandomListManager } from '@server/lib/collections/utils/RandomListManager';
 import type { CollectionConfig } from '@server/lib/settings';
 import { getTmdbLanguage } from '@server/lib/settings';
@@ -1572,14 +1577,19 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
 
     // 3. Fetch TMDB movie details and extract franchise info
     const language = await getTmdbLanguage(config.libraryId);
-    const { franchiseMap, failedCount } = await this.discoverFranchises(
-      tmdbIds,
-      language
-    );
+    const { franchiseMap: tmdbFranchises, failedCount } =
+      await this.discoverFranchises(tmdbIds, language);
 
-    logger.info(`Discovered ${franchiseMap.size} unique franchises`, {
+    logger.info(`Discovered ${tmdbFranchises.size} unique franchises`, {
       label: 'TMDB Franchise',
     });
+
+    // The user's added and excluded movies, so every step below counts them
+    const franchiseMap = await applyFranchiseOverrides(
+      tmdbFranchises,
+      config.franchiseOverrides,
+      (tmdbId) => this.resolveFranchiseMovie(tmdbId, language)
+    );
 
     // 4. Pre-filter on TMDB parts; the library-count gate follows
     const libraryOwned = new Set(tmdbIds.map(Number));
@@ -1589,6 +1599,24 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
       !!config.franchiseCountReleasedOnly,
       libraryOwned
     );
+    // Excludes can take a franchise under two parts; keeping it lets the gate remove its collection
+    for (const franchiseId of this.filterFranchisesByMinItems(
+      tmdbFranchises,
+      2,
+      !!config.franchiseCountReleasedOnly,
+      libraryOwned
+    ).keys()) {
+      const franchiseData = franchiseMap.get(franchiseId);
+      if (franchiseData && !validFranchises.has(franchiseId)) {
+        validFranchises.set(franchiseId, franchiseData);
+      }
+    }
+
+    // A skipped franchise never gets a collection, whatever its size
+    const skipped = [...validFranchises.keys()].filter(
+      (franchiseId) => config.franchiseOverrides?.[String(franchiseId)]?.skip
+    );
+    for (const franchiseId of skipped) validFranchises.delete(franchiseId);
 
     logger.info(
       `${validFranchises.size} franchises have 2+ movies in TMDB parts`,
@@ -1636,6 +1664,25 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
         label: 'TMDB Franchise',
         unconfirmed: candidates.length - belowMin.size,
       }
+    );
+
+    // TMDB's own parts, so the settings screen can show excluded movies unticked.
+    // Kept is not built: an unconfirmed count stays kept, and the per-franchise lookup skips it.
+    writeFranchiseSnapshot(
+      config.id,
+      buildFranchiseSnapshot(
+        config.libraryId,
+        tmdbFranchises,
+        new Set(
+          [...qualifying]
+            .filter(
+              ([, franchiseData]) =>
+                countOwned(franchiseData, libraryOwned) >= minimumItems
+            )
+            .map(([franchiseId]) => franchiseId)
+        ),
+        libraryOwned
+      )
     );
 
     // 6. Placeholder cleanup: one call for the whole config (MultiSourceOrchestrator
@@ -1710,6 +1757,13 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
       }
     }
 
+    deleted += await this.removeSkippedFranchiseCollections(
+      config,
+      plexClient,
+      allCollections,
+      skipped
+    );
+
     if (qualifying.size === 0) {
       logger.info(
         `No franchises with ${minimumItems}+ movies in library found`,
@@ -1726,6 +1780,9 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
 
     for (const [franchiseId, franchiseData] of qualifying) {
       try {
+        const excludedIds = new Set(
+          config.franchiseOverrides?.[String(franchiseId)]?.exclude ?? []
+        );
         const result = await this.processSingleFranchise(
           franchiseData,
           config,
@@ -1733,7 +1790,12 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
           allCollections,
           processedCollectionKeys,
           libraryCache,
-          allFranchiseTmdbIds
+          allFranchiseTmdbIds,
+          new Set(
+            libraryMovies
+              .filter((movie) => movie.tmdbId && excludedIds.has(movie.tmdbId))
+              .map((movie) => movie.ratingKey)
+          )
         );
         created += result.created;
         updated += result.updated;
@@ -1917,6 +1979,53 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
       }
     }
 
+    return deleted;
+  }
+
+  // Removes the collections of franchises the user skipped
+  private async removeSkippedFranchiseCollections(
+    config: CollectionConfig,
+    plexClient: PlexAPI,
+    allCollections: PlexCollection[],
+    skipped: number[]
+  ): Promise<number> {
+    let deleted = 0;
+    for (const franchiseId of skipped) {
+      const label =
+        `AgregarrAutoFranchise-${config.id}-${franchiseId}`.toLowerCase();
+      for (const collection of allCollections) {
+        if (collection.libraryKey !== config.libraryId) continue;
+        const labels = Array.isArray(collection.labels)
+          ? collection.labels
+          : [];
+        const hasLabel = labels.some((entry) => {
+          const text = typeof entry === 'string' ? entry : entry?.tag;
+          return !!text && text.toLowerCase() === label;
+        });
+        if (!hasLabel) continue;
+        try {
+          await plexClient.deleteCollection(collection.ratingKey);
+          deleted++;
+          logger.info(
+            `Removed franchise collection skipped in settings: ${collection.title}`,
+            {
+              label: 'TMDB Franchise',
+              ratingKey: collection.ratingKey,
+              franchiseId,
+            }
+          );
+        } catch (error) {
+          logger.warn(
+            `Failed to remove franchise collection "${collection.title}"`,
+            {
+              label: 'TMDB Franchise',
+              ratingKey: collection.ratingKey,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+        }
+      }
+    }
     return deleted;
   }
 
@@ -2131,6 +2240,34 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
     return { franchiseMap, failedCount };
   }
 
+  // A movie the user added to a franchise, read through the same cache as discovery
+  private async resolveFranchiseMovie(
+    tmdbId: number,
+    language: string
+  ): Promise<TmdbFranchiseSourceData['movies'][number] | undefined> {
+    try {
+      let movieDetails = syncCacheService.getTmdbMovieDetails(tmdbId);
+      if (!movieDetails) {
+        movieDetails = await this.tmdbClient.getMovie({
+          movieId: tmdbId,
+          language,
+        });
+        syncCacheService.setTmdbMovieDetails(tmdbId, movieDetails);
+      }
+      return {
+        tmdbId,
+        title: movieDetails.title || 'Unknown',
+        releaseDate: movieDetails.release_date,
+      };
+    } catch (error) {
+      logger.warn(`Could not look up added franchise movie ${tmdbId}`, {
+        label: 'TMDB Franchise',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+  }
+
   /**
    * Filter franchises to only include those with minimum number of movies
    */
@@ -2195,7 +2332,8 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
     allCollections: PlexCollection[],
     processedCollectionKeys?: Set<string>,
     libraryCache?: LibraryItemsCache,
-    sourceTmdbIds?: Set<number>
+    sourceTmdbIds?: Set<number>,
+    excludedRatingKeys?: ReadonlySet<string>
   ): Promise<SyncResult> {
     // Generate collection name using template engine
     const context = this.templateEngine.createFranchiseContext(franchiseData);
@@ -2379,6 +2517,8 @@ export class TmdbCollectionSync extends BaseCollectionSync<'tmdb'> {
       processedCollectionKeys,
       {
         customLabel, // Enables findExistingCollection() to track by label
+        // An excluded movie was taken out on purpose, so it is not stale
+        skipStaleLabelKeys: excludedRatingKeys,
       },
       missingItems // Enable Quick Sync for franchise collections
     );
