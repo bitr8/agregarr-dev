@@ -206,18 +206,49 @@ describe('Rotten Tomatoes Audience Rating preset', () => {
     );
   });
 
-  it('stacks flush under the RT critics tile with the same tile style', () => {
+  it('sits flush beside the RT critics tile with the same tile style', () => {
     const critics = findTile('Rotten Tomatoes Rating');
     const audience = findTile('Rotten Tomatoes Audience Rating');
     expect(critics && audience).toBeTruthy();
-    expect(audience!.y).toBe(critics!.y + critics!.height);
-    expect(audience!.x).toBe(critics!.x);
+    expect(audience!.y).toBe(critics!.y);
+    expect(audience!.x).toBe(critics!.x + critics!.width);
     expect(audience!.width).toBe(critics!.width);
     expect(audience!.height).toBe(critics!.height);
     expect(audience!.properties).toEqual(critics!.properties);
   });
 
-  it('ships its popcorn icon in the system icon folder', () => {
+  it.each(['HDR10', 'Dolby Vision'])(
+    'does not overlap the %s preset',
+    (name) => {
+      const audience = PRESET_TEMPLATES.find(
+        (p) => p.name === 'Rotten Tomatoes Audience Rating'
+      )?.templateData.elements;
+      const technical = PRESET_TEMPLATES.find((p) => p.name === name)
+        ?.templateData.elements;
+      if (!audience || !technical) throw new Error('Missing overlay preset');
+      for (const a of audience) {
+        for (const b of technical) {
+          const overlaps =
+            a.x < b.x + b.width &&
+            a.x + a.width > b.x &&
+            a.y < b.y + b.height &&
+            a.y + a.height > b.y;
+          expect(overlaps, `${a.id} / ${b.id}`).toBe(false);
+        }
+      }
+    }
+  );
+
+  it('ships its popcorn icon in the system icon folder and references it', () => {
+    const logo = PRESET_TEMPLATES.find(
+      (p) => p.name === 'Rotten Tomatoes Audience Rating'
+    )?.templateData.elements.find((e) => e.id === 'rt-audience-logo');
+    expect(logo).toMatchObject({
+      type: 'svg',
+      properties: {
+        iconPath: '/api/v1/posters/icons/system/rt_aud_fresh.svg',
+      },
+    });
     expect(
       fs.existsSync(
         path.join(process.cwd(), 'public/services/rt_aud_fresh.svg')

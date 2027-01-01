@@ -4062,7 +4062,7 @@ export const PRESET_TEMPLATES: {
   {
     name: 'Rotten Tomatoes Audience Rating',
     description:
-      'Shows RT audience (Popcornmeter) score below the RT critics badge',
+      'Shows RT audience (Popcornmeter) score beside the RT critics badge',
     type: 'rating',
     tags: ['Ratings'],
     // No condition - will automatically skip if rtAudienceScore is undefined
@@ -4071,12 +4071,12 @@ export const PRESET_TEMPLATES: {
       height: 1500,
       elements: [
         {
-          // Stacks flush under the RT critics tile (y 310-465), same size and fill
+          // Sits beside the RT critics tile, clear of the HDR presets
           id: 'rt-audience-badge-bg',
           layerOrder: 0,
           type: 'tile',
-          x: 0,
-          y: 465,
+          x: 162,
+          y: 310,
           width: 162,
           height: 155,
           properties: {
@@ -4093,8 +4093,8 @@ export const PRESET_TEMPLATES: {
           id: 'rt-audience-rating',
           layerOrder: 1,
           type: 'variable',
-          x: 16,
-          y: 530,
+          x: 178,
+          y: 375,
           width: 127,
           height: 108,
           properties: {
@@ -4112,8 +4112,8 @@ export const PRESET_TEMPLATES: {
           id: 'rt-audience-logo',
           layerOrder: 2,
           type: 'svg',
-          x: 33,
-          y: 463,
+          x: 195,
+          y: 308,
           width: 93,
           height: 93,
           properties: {
