@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   save: vi.fn(),
   individualRunning: false,
+  buttonSyncRunning: false,
   overlayRunning: false,
   onIndividualWait: undefined as undefined | (() => void),
 }));
@@ -65,7 +66,8 @@ vi.mock(
   '@server/lib/collections/services/IndividualCollectionScheduler',
   () => ({
     IndividualCollectionScheduler: {
-      anyIndividualSyncRunning: () => h.individualRunning,
+      anyIndividualSyncRunning: () =>
+        h.individualRunning || h.buttonSyncRunning,
       manualSyncCount: 0,
       getLibraryQueuesStatus: () =>
         h.individualRunning
@@ -116,6 +118,7 @@ vi.mock('@server/lib/metadata/MetadataTrackingService', () => ({
   default: { getPosterLocalPath: vi.fn(async () => null) },
 }));
 
+import { IndividualCollectionScheduler } from '@server/lib/collections/services/IndividualCollectionScheduler';
 import collectionsSync from '@server/lib/collectionsSync';
 import rotationGroupService from '@server/lib/rotation/RotationGroupService';
 
@@ -134,6 +137,7 @@ beforeEach(() => {
   h.order.length = 0;
   h.save.mockClear();
   h.individualRunning = false;
+  h.buttonSyncRunning = false;
   h.overlayRunning = false;
   h.onIndividualWait = undefined;
   vi.restoreAllMocks();
@@ -196,5 +200,38 @@ describe('collectionsSync.run rotation hook', () => {
     await run;
 
     expect(h.order).toEqual(['overlays done', 'plex', 'configs']);
+  });
+
+  it('waits for a button sync when no library queue is busy', async () => {
+    h.buttonSyncRunning = true;
+    h.onIndividualWait = () => {
+      h.order.push('button sync done');
+      h.buttonSyncRunning = false;
+    };
+
+    await collectionsSync.run();
+
+    expect(h.order).toEqual(['button sync done', 'plex', 'configs']);
+  });
+
+  it('shares one wait limit across repeated individual waits', async () => {
+    vi.useFakeTimers();
+    const wait = vi.mocked(
+      IndividualCollectionScheduler.waitForIndividualSyncsToComplete
+    );
+    wait.mockClear();
+    const minute = 60 * 1000;
+    h.individualRunning = true;
+    h.onIndividualWait = () => {
+      vi.setSystemTime(Date.now() + 90 * minute);
+      h.individualRunning = wait.mock.calls.length < 2;
+    };
+
+    await collectionsSync.run();
+
+    expect(wait.mock.calls.map((call) => call[1])).toEqual([
+      120 * minute,
+      30 * minute,
+    ]);
   });
 });

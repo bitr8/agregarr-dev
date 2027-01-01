@@ -382,6 +382,8 @@ class CollectionsSync {
       '@server/lib/collections/services/IndividualCollectionScheduler'
     );
 
+    let individualWaitLeft = INDIVIDUAL_SYNC_WAIT_MS;
+
     // Overlay Application only checks `running`, so it can start during this
     // wait; repeat both waits until neither is running
     while (
@@ -407,11 +409,13 @@ class CollectionsSync {
         }
       );
 
+      const waitStart = Date.now();
       const cleared =
         await IndividualCollectionScheduler.waitForIndividualSyncsToComplete(
           () => this.cancelled,
-          INDIVIDUAL_SYNC_WAIT_MS
+          individualWaitLeft
         );
+      individualWaitLeft -= Date.now() - waitStart;
       if (!cleared && !this.cancelled) {
         logger.warn(
           'Individual collection syncs did not finish in time, skipping this Collections Sync',
