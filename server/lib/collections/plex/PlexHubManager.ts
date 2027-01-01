@@ -339,11 +339,18 @@ class PlexHubManager {
         (id: string) => !excludedIdentifiers.has(id)
       );
 
-      // Excluded hubs already at the top stay above the managed ones
+      // Excluded hubs at the top of the visible shelf stay above the managed ones
       let lastTopExcluded: string | undefined;
-      for (const id of liveOrder) {
-        if (!excludedIdentifiers.has(id)) break;
-        lastTopExcluded = id;
+      for (const hub of currentHubs) {
+        if (excludedIdentifiers.has(hub.identifier)) {
+          lastTopExcluded = hub.identifier;
+        } else if (
+          hub.promotedToRecommended ||
+          hub.promotedToOwnHome ||
+          hub.promotedToSharedHome
+        ) {
+          break;
+        }
       }
 
       // Create complete desired order: our managed items first, then all unmanaged items at bottom
@@ -388,8 +395,14 @@ class PlexHubManager {
 
       let moveCount = 0;
 
+      // A hidden managed hub can sit first in our order yet above the excluded rows
+      const firstIsAboveExcluded =
+        lastTopExcluded !== undefined &&
+        liveOrder.indexOf(completeDesiredOrder[0]) <
+          liveOrder.indexOf(lastTopExcluded);
+
       // Check if first item needs to be moved (use anchor positioning)
-      if (currentOrder[0] !== completeDesiredOrder[0]) {
+      if (currentOrder[0] !== completeDesiredOrder[0] || firstIsAboveExcluded) {
         // Determine anchor for positioning first item
         let requiredAnchor: string | null = null;
         if (lastTopExcluded) {
@@ -417,6 +430,16 @@ class PlexHubManager {
               requiredAnchor
             );
             moveCount++;
+            if (lastTopExcluded) {
+              // Read back: Plex can accept a move without making it
+              const afterMove = await this.getHubManagement(sectionId);
+              currentOrder.length = 0;
+              currentOrder.push(
+                ...afterMove.MediaContainer.Hub.map(
+                  (h: { identifier: string }) => h.identifier
+                ).filter((id: string) => !excludedIdentifiers.has(id))
+              );
+            }
           } catch (error) {
             logger.error(
               `Failed to move first item ${completeDesiredOrder[0]} after anchor`,

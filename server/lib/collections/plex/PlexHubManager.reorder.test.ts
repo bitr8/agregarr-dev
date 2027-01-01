@@ -16,12 +16,16 @@ interface Hub {
   promotedToSharedHome: boolean;
 }
 
-const fakePlex = (order: string[], dropFirstMoveOf?: string) => {
+const fakePlex = (
+  order: string[],
+  dropFirstMoveOf?: string,
+  hidden: string[] = []
+) => {
   const hubs: Hub[] = order.map((identifier, i) => ({
     identifier,
-    promotedToRecommended: i % 2 === 0,
-    promotedToOwnHome: i % 3 === 0,
-    promotedToSharedHome: true,
+    promotedToRecommended: i % 2 === 0 && !hidden.includes(identifier),
+    promotedToOwnHome: i % 3 === 0 && !hidden.includes(identifier),
+    promotedToSharedHome: !hidden.includes(identifier),
   }));
   const calls: string[] = [];
   let dropped = false;
@@ -69,7 +73,7 @@ const fakePlex = (order: string[], dropFirstMoveOf?: string) => {
     api: api as unknown as PlexAPI,
     calls,
     order: () => hubs.map((h) => h.identifier),
-    flags: () => Object.fromEntries(hubs.map((h) => [h.identifier, h])),
+    flags: () => Object.fromEntries(hubs.map((h) => [h.identifier, { ...h }])),
     moved: () =>
       calls
         .filter((c) => c.includes('/move'))
@@ -180,6 +184,47 @@ describe.each([
 
     expect(plex.order()).toEqual([exA, exB, y, x]);
     expect(plex.moved()).not.toContain(exA);
+  });
+
+  it('keeps excluded rows first on the shelf below hidden built-in hubs', async () => {
+    const plex = fakePlex([builtIn, exA, exB, x, y], undefined, [builtIn]);
+    const before = plex.flags();
+
+    await expect(reorder(plex, [y, x])).resolves.toBe(false);
+
+    expect(plex.order()).toEqual([exA, exB, y, x, builtIn]);
+    expect(plex.flags()).toEqual(before);
+    expect(plex.moved().filter((h) => excluded.includes(h))).toEqual([]);
+  });
+
+  it('keeps excluded rows first for every order of hidden managed hubs', async () => {
+    for (const desired of permutations([x, y, z, w])) {
+      const plex = fakePlex([x, y, exA, exB, z, w, builtIn], undefined, [x, y]);
+      if (desired.join() === [x, y, z, w].join()) continue;
+      await expect(reorder(plex, desired)).resolves.toBe(false);
+
+      expect(plex.order()).toEqual([exA, exB, ...desired, builtIn]);
+      expect(plex.moved().filter((h) => excluded.includes(h))).toEqual([]);
+    }
+  });
+
+  it.each([[[]], [[builtIn]]])(
+    'recovers without a reset when Plex ignores the first move (hidden: %j)',
+    async (hidden) => {
+      const plex = fakePlex([...hidden, exA, exB, x, y], y, hidden);
+
+      await reorder(plex, [y, x]);
+
+      expect(plex.order()).toEqual([exA, exB, y, x, ...hidden]);
+    }
+  );
+
+  it('uses the built-in anchor when a visible hub sits above the excluded rows', async () => {
+    const plex = fakePlex([builtIn, exA, x, y]);
+
+    await reorder(plex, [y, x]);
+
+    expect(plex.calls[0]).toBe(url(y, anchor));
   });
 
   it('leaves excluded rows alone while recovering a failed move', async () => {
