@@ -1,4 +1,6 @@
 import { extractUsedContextFields } from '@server/utils/metadataHashing';
+import fs from 'fs';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
 
 import { getDefaultMappings } from './DefaultMappingsService';
@@ -184,6 +186,77 @@ describe('Awaiting Download preset', () => {
   });
 });
 
+describe('Rotten Tomatoes Audience Rating preset', () => {
+  const findTile = (name: string) =>
+    PRESET_TEMPLATES.find((p) => p.name === name)?.templateData.elements.find(
+      (e) => e.type === 'tile'
+    );
+
+  it('uses the RT audience score', () => {
+    const preset = PRESET_TEMPLATES.find(
+      (p) => p.name === 'Rotten Tomatoes Audience Rating'
+    );
+    expect(preset).toBeDefined();
+    // Appended last so existing presets keep their display order
+    expect(PRESET_TEMPLATES.at(-1)?.name).toBe(
+      'Rotten Tomatoes Audience Rating'
+    );
+    expect(extractUsedContextFields([preset!.templateData])).toContain(
+      'rtAudienceScore'
+    );
+  });
+
+  it('sits flush beside the RT critics tile with the same tile style', () => {
+    const critics = findTile('Rotten Tomatoes Rating');
+    const audience = findTile('Rotten Tomatoes Audience Rating');
+    expect(critics && audience).toBeTruthy();
+    expect(audience!.y).toBe(critics!.y);
+    expect(audience!.x).toBe(critics!.x + critics!.width);
+    expect(audience!.width).toBe(critics!.width);
+    expect(audience!.height).toBe(critics!.height);
+    expect(audience!.properties).toEqual(critics!.properties);
+  });
+
+  it.each(['HDR10', 'Dolby Vision'])(
+    'does not overlap the %s preset',
+    (name) => {
+      const audience = PRESET_TEMPLATES.find(
+        (p) => p.name === 'Rotten Tomatoes Audience Rating'
+      )?.templateData.elements;
+      const technical = PRESET_TEMPLATES.find((p) => p.name === name)
+        ?.templateData.elements;
+      if (!audience || !technical) throw new Error('Missing overlay preset');
+      for (const a of audience) {
+        for (const b of technical) {
+          const overlaps =
+            a.x < b.x + b.width &&
+            a.x + a.width > b.x &&
+            a.y < b.y + b.height &&
+            a.y + a.height > b.y;
+          expect(overlaps, `${a.id} / ${b.id}`).toBe(false);
+        }
+      }
+    }
+  );
+
+  it('ships its popcorn icon in the system icon folder and references it', () => {
+    const logo = PRESET_TEMPLATES.find(
+      (p) => p.name === 'Rotten Tomatoes Audience Rating'
+    )?.templateData.elements.find((e) => e.id === 'rt-audience-logo');
+    expect(logo).toMatchObject({
+      type: 'svg',
+      properties: {
+        iconPath: '/api/v1/posters/icons/system/rt_aud_fresh.svg',
+      },
+    });
+    expect(
+      fs.existsSync(
+        path.join(process.cwd(), 'public/services/rt_aud_fresh.svg')
+      )
+    ).toBe(true);
+  });
+});
+
 describe('Episode Info - Episode Card preset', () => {
   const name = 'Episode Info - Episode Card';
   const preset = PRESET_TEMPLATES.find((p) => p.name === name);
@@ -280,7 +353,7 @@ describe('Multiple Versions presets', () => {
       PRESET_TEMPLATES.findIndex((p) => p.name === n);
     expect(index('Episode Info - Episode Card')).toBe(41);
     expect(cases.map((c) => index(c.name))).toEqual([42, 43, 44]);
-    expect(PRESET_TEMPLATES).toHaveLength(45);
+    expect(PRESET_TEMPLATES).toHaveLength(46);
   });
 
   it('leave every earlier preset untouched by the new fields', () => {
