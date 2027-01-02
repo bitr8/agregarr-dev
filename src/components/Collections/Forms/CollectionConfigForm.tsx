@@ -77,6 +77,7 @@ import {
   placeholderSaveValues,
   placeholderWindowSchemas,
 } from '@app/utils/collections/placeholderForm';
+import { singleSourceFromConfig } from '@app/utils/collections/singleSourceFromConfig';
 import type { SortTitleArticleMode } from '@app/utils/collections/sortTitle';
 import {
   agregarrOwnsSortTitle,
@@ -2374,27 +2375,7 @@ const CollectionFormConfigForm = ({
 
             // For single-source configs, create single source from existing config
             if (existingConfig.type) {
-              return [
-                {
-                  id: '0',
-                  type: existingConfig.type,
-                  subtype: existingConfig.subtype,
-                  timePeriod: existingConfig.timePeriod,
-                  customUrl:
-                    existingConfig.traktCustomListUrl ||
-                    existingConfig.tmdbCustomCollectionUrl ||
-                    existingConfig.imdbCustomListUrl ||
-                    existingConfig.letterboxdCustomListUrl,
-                  customDays: existingConfig.customDays,
-                  minimumPlays: existingConfig.minimumPlays,
-                  networksCountry: existingConfig.networksCountry,
-                  ...(existingConfig.subtype === 'advanced_custom_tmdb' && {
-                    tmdbAdvancedFilters: existingConfig.tmdbAdvancedFilters,
-                  }),
-                  priority: 0,
-                  isExpanded: true,
-                },
-              ] as CollectionSourceConfig[];
+              return [singleSourceFromConfig(existingConfig)];
             }
             return [] as CollectionSourceConfig[];
           })(),
