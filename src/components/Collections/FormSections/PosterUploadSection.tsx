@@ -234,9 +234,11 @@ const PosterUploadSection = ({
               {intl.formatMessage(messages.autoPoster)}
             </label>
           </div>
-          <div className="label-tip">
-            {intl.formatMessage(messages.autoPosterHelp)}
-          </div>
+          {!isPreExisting && (
+            <div className="label-tip">
+              {intl.formatMessage(messages.autoPosterHelp)}
+            </div>
+          )}
 
           {/* Template selection when auto-poster is enabled */}
           {isAutoPosterEnabled && (
@@ -371,8 +373,8 @@ const PosterUploadSection = ({
           </>
         )}
 
-      {/* Manual poster uploads - show when auto-poster is disabled OR when not an Agregarr collection */}
-      {(!isAgregarrCollection || !isAutoPosterEnabled) && (
+      {/* Manual poster uploads - the sync never applies them to imported collections */}
+      {!isPreExisting && (!isAgregarrCollection || !isAutoPosterEnabled) && (
         <>
           {/* Horizontal library poster uploads */}
           <div className="flex flex-wrap gap-4">
