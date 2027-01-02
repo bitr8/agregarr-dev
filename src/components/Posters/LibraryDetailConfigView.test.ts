@@ -20,8 +20,22 @@ const mocks = vi.hoisted(() => ({
   ],
   configLoaded: true,
   fetch: vi.fn(),
+  dragEnd: undefined as undefined | ((event: object) => void),
 }));
 
+vi.mock('@dnd-kit/core', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  DndContext: ({
+    children,
+    onDragEnd,
+  }: {
+    children: React.ReactNode;
+    onDragEnd: (event: object) => void;
+  }) => {
+    mocks.dragEnd = onDragEnd;
+    return React.createElement(React.Fragment, null, children);
+  },
+}));
 vi.mock('swr', () => ({
   default: (url: string) => ({
     data:
@@ -189,6 +203,30 @@ describe('library overlay scope controls', () => {
     await render();
     expect(checkboxes('Episode cards')[0].checked).toBe(true);
     expect(container.textContent).not.toContain('No enabled template for:');
+  });
+
+  it('saves a dragged order without changing the loaded config', async () => {
+    mocks.config.enabledOverlays = [
+      { templateId: 1, enabled: true, layerOrder: 1 },
+      { templateId: 2, enabled: true, layerOrder: 0 },
+    ];
+    mocks.templates = [1, 2].map((id) => ({
+      id,
+      name: `Overlay ${id}`,
+      type: 'custom',
+      tags: ['target:main'],
+    }));
+    const loaded = structuredClone(mocks.config.enabledOverlays);
+    await render();
+    await act(async () =>
+      mocks.dragEnd?.({ active: { id: 1 }, over: { id: 2 } })
+    );
+
+    expect((await save()).enabledOverlays).toEqual([
+      { templateId: 1, enabled: true, layerOrder: 0 },
+      { templateId: 2, enabled: true, layerOrder: 1 },
+    ]);
+    expect(mocks.config.enabledOverlays).toEqual(loaded);
   });
 
   describe('layer overrides', () => {

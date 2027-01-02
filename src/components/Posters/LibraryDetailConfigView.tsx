@@ -729,7 +729,8 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
 
     // Update layer orders based on new positions (reversed - top of list = highest layer)
     setEnabledOverlays((prev) => {
-      const updated = [...prev];
+      // Copies: these objects belong to the loaded config
+      const updated = prev.map((overlay) => ({ ...overlay }));
       const totalTemplates = reordered.length;
       reordered.forEach((template, index) => {
         const layerOrder = totalTemplates - index - 1; // Reverse: index 0 = highest layer
