@@ -128,9 +128,12 @@ class RandomizeHomeOrder {
     // Check if collections sync is running to prevent conflicts
     const collectionsSync = (await import('@server/lib/collectionsSync'))
       .default;
-    if (!options?.fromCollectionsSync && collectionsSync.running) {
+    if (
+      !options?.fromCollectionsSync &&
+      (collectionsSync.running || collectionsSync.pending)
+    ) {
       logger.warn(
-        'Collections sync is currently running. Skipping randomization to avoid conflicts.',
+        'Collections sync is running or waiting to start. Skipping randomization to avoid conflicts.',
         {
           label: 'Randomize Home Order',
         }

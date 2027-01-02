@@ -113,9 +113,10 @@ class MetadataTrackingService {
     metadata.lastPosterInputHash = inputHash;
     metadata.lastPosterUploadUrl = uploadUrl;
     metadata.lastPosterAppliedAt = new Date();
-    if (options?.posterLocalPath !== undefined) {
-      metadata.posterLocalPath = options.posterLocalPath;
-    }
+    // save() skips undefined, so only null clears the old file
+    Object.assign(metadata, {
+      posterLocalPath: options?.posterLocalPath ?? null,
+    });
 
     await repo.save(metadata);
 
@@ -158,7 +159,7 @@ class MetadataTrackingService {
       });
     }
 
-    metadata.posterLocalPath = posterLocalPath || undefined;
+    Object.assign(metadata, { posterLocalPath });
 
     await repo.save(metadata);
 

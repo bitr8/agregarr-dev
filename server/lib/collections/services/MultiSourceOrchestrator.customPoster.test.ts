@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
     lastPosterUploadUrl: string;
   },
   recordPosterApplication: vi.fn(),
+  updatePosterLocalPath: vi.fn(),
 }));
 
 vi.mock('@server/datasource', () => ({
@@ -26,11 +27,14 @@ vi.mock('@server/entity/User', () => ({ User: class {} }));
 vi.mock('@server/api/imdbRatings', () => ({ default: class {} }));
 vi.mock('@server/lib/cache', () => ({ default: { getCache: vi.fn() } }));
 vi.mock('@server/lib/posterStorage', () => ({
-  generatePoster: vi.fn(),
+  generatePoster: async () => '/no/such/generated.jpg',
   getPosterPath: (file: string) => `/config/posters/${file}`,
 }));
 vi.mock('@server/lib/metadata/MetadataTrackingService', () => ({
-  default: { recordPosterApplication: h.recordPosterApplication },
+  default: {
+    recordPosterApplication: h.recordPosterApplication,
+    updatePosterLocalPath: h.updatePosterLocalPath,
+  },
 }));
 vi.mock('@server/lib/collections/services/ServiceUserManager', () => ({
   serviceUserManager: {},
@@ -151,5 +155,22 @@ describe('multi-source custom poster', () => {
     await sync(client, { autoPoster: false });
 
     expect(client.updateCollectionPoster).not.toHaveBeenCalled();
+  });
+
+  it('forgets the custom poster file once a generated poster is uploaded', async () => {
+    const client = plex();
+    const o = new MultiSourceOrchestrator() as unknown as Internals;
+    await o.generateMultiSourcePoster(
+      { id: '5', name: 'Valentine Picks', sources: [] },
+      '77',
+      client,
+      []
+    );
+
+    expect(client.updateCollectionPoster).toHaveBeenCalledWith(
+      '77',
+      '/no/such/generated.jpg'
+    );
+    expect(h.updatePosterLocalPath).toHaveBeenCalledWith('77', null);
   });
 });

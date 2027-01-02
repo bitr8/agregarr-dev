@@ -2974,6 +2974,13 @@ export class MultiSourceOrchestrator {
           );
         }
       }
+
+      if (posterFilename) {
+        const metadataService = (
+          await import('@server/lib/metadata/MetadataTrackingService')
+        ).default;
+        await metadataService.updatePosterLocalPath(collectionRatingKey, null);
+      }
     } catch (error) {
       logger.error(
         `Failed to generate poster for multi-source collection: ${config.name}`,
