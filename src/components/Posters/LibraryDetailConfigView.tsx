@@ -32,6 +32,10 @@ import type {
   OverlayTemplateType,
 } from '@server/entity/OverlayTemplate';
 import {
+  layerDrawsOn,
+  type LayerOverride,
+} from '@server/lib/overlays/layerOverrides';
+import {
   ALL_OVERLAY_ARTWORK_TARGETS,
   getDefaultOverlaySyncTargets,
   getOverlayTargets,
@@ -39,9 +43,14 @@ import {
   normalizeOverlaySyncTargets,
   type OverlayArtworkTarget,
 } from '@server/lib/overlays/overlayTargets';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import useSWR, { mutate } from 'swr';
+import LayerOverridesSection, {
+  toLayerOverrides,
+  toOverrideRows,
+  type OverrideRow,
+} from './LayerOverridesSection';
 
 // Operator display labels
 const OPERATOR_LABELS: Record<string, string> = {
@@ -210,6 +219,7 @@ interface LibraryConfig {
   libraryName: string;
   mediaType: 'movie' | 'show';
   enabledOverlays: EnabledOverlay[];
+  layerOverrides?: LayerOverride[];
   fullSyncTargets?: OverlayArtworkTarget[];
   quickSyncTargets?: OverlayArtworkTarget[];
   tmdbLanguage?: string;
@@ -447,6 +457,21 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
     isOpen ? `/api/v1/overlay-library-configs/${libraryId}` : null
   );
 
+  // Row keys must survive a render, or the layer field loses focus
+  const savedRows = useMemo(
+    () => toOverrideRows(configData?.layerOverrides),
+    [configData?.layerOverrides]
+  );
+  const [editedRows, setEditedRows] = useState<OverrideRow[]>();
+  const overrideRows = editedRows ?? savedRows;
+  const layerOverrides = toLayerOverrides(overrideRows);
+  // Main only, and a string: every redraw picks another random poster
+  const previewOverrides = JSON.stringify(
+    layerOverrides.flatMap(({ templateId, targets: { main } }) =>
+      main ? [{ templateId, targets: { main } }] : []
+    )
+  );
+
   const { data: overlaySettings } = useSWR<{
     defaultPosterSource: 'tmdb' | 'plex' | 'local';
   }>(isOpen ? '/api/v1/overlay-settings' : null);
@@ -456,6 +481,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
     if (configData?.enabledOverlays) {
       setEnabledOverlays(configData.enabledOverlays);
     }
+    setEditedRows(undefined);
     setFullSyncTargets(
       normalizeOverlaySyncTargets(
         configData?.fullSyncTargets,
@@ -522,6 +548,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
             templateIds: enabledIds,
             contextId: 'modal-config', // Scope deduplication to this modal
             target: 'main',
+            layerOverrides: JSON.parse(previewOverrides),
           }),
           signal: abortController.signal,
         }
@@ -547,7 +574,7 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
         previewAbortControllerRef.current = null;
       }
     }
-  }, [enabledOverlays, hiddenFromPreview]);
+  }, [enabledOverlays, hiddenFromPreview, previewOverrides]);
 
   // Debounce preview fetching
   useEffect(() => {
@@ -620,13 +647,14 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
           target === 'season' ? messages.seasonPosters : messages.episodeCards
         );
 
-  const enabledTemplateTargets = new Set<OverlayArtworkTarget>(
-    sortedTemplates
-      .filter((template) => isEnabled(template.id))
-      .flatMap((template) => getOverlayTargets(template.tags))
-  );
+  const hasLayerFor = (target: OverlayArtworkTarget) =>
+    sortedTemplates.some(
+      ({ id, tags = [] }) =>
+        isEnabled(id) &&
+        layerDrawsOn({ id, getTags: () => tags }, target, layerOverrides)
+    );
   const missingTemplateWarnings = availableSyncTargets
-    .filter((target) => !enabledTemplateTargets.has(target))
+    .filter((target) => !hasLayerFor(target))
     .flatMap((target) => {
       const jobs = [
         ...(fullSyncTargets.includes(target)
@@ -732,6 +760,8 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
             libraryName,
             mediaType: detectedLibraryType,
             enabledOverlays,
+            // Unedited overrides stay out, so a save can't replace newer ones
+            layerOverrides: editedRows && layerOverrides,
             fullSyncTargets,
             quickSyncTargets,
             tmdbLanguage: tmdbLanguage || undefined,
@@ -949,6 +979,25 @@ const LibraryDetailConfigView: React.FC<LibraryDetailConfigViewProps> = ({
               </div>
             )}
           </div>
+
+          {availableSyncTargets.length > 1 && (
+            <LayerOverridesSection
+              layers={sortedTemplates}
+              isEnabled={isEnabled}
+              targets={availableSyncTargets}
+              getScope={(target) =>
+                fullSyncTargets.includes(target) ||
+                quickSyncTargets.includes(target)
+                  ? 'in'
+                  : // The season countdown toggle draws on seasons outside the scope
+                  target === 'season' && enableMaintainerrSeasonOverlays
+                  ? 'countdownOnly'
+                  : 'out'
+              }
+              rows={overrideRows}
+              onChange={setEditedRows}
+            />
+          )}
 
           {/* Episode Scanning Toggle - Only for show libraries */}
           {detectedLibraryType === 'show' && (

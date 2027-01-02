@@ -13,12 +13,15 @@ import {
 import { sampleCollectionRankContext } from '@server/lib/overlays/collectionRank';
 import { hasEffectiveCondition } from '@server/lib/overlays/conditionEvaluator';
 import { deleteOverlayTemplate } from '@server/lib/overlays/deleteOverlayTemplate';
+import {
+  layerDrawsOn,
+  type LayerOverride,
+} from '@server/lib/overlays/layerOverrides';
 import { extractStreamingProvider } from '@server/lib/overlays/OverlayContextBuilder';
 import { overlayOutputFormat } from '@server/lib/overlays/overlayOutputQuality';
 import { createOverlayPreviewArtwork } from '@server/lib/overlays/overlayPreviewArtwork';
 import {
   getPrimaryOverlayTarget,
-  targetsArtwork,
   type OverlayArtworkTarget,
 } from '@server/lib/overlays/overlayTargets';
 import { overlayTemplateRenderer } from '@server/lib/overlays/OverlayTemplateRenderer';
@@ -859,10 +862,12 @@ router.post('/combined-preview', fileRouteLimiter, async (req, res, next) => {
       templateIds,
       contextId,
       target = 'main',
+      layerOverrides,
     } = req.body as {
       templateIds: number[];
       contextId?: string;
       target?: OverlayArtworkTarget;
+      layerOverrides?: LayerOverride[];
     };
 
     if (
@@ -915,7 +920,7 @@ router.post('/combined-preview', fileRouteLimiter, async (req, res, next) => {
       .map((id) => templates.find((t) => t.id === id))
       .filter(
         (t): t is OverlayTemplate =>
-          t !== undefined && targetsArtwork(t.getTags(), target)
+          t !== undefined && layerDrawsOn(t, target, layerOverrides)
       );
 
     // Get list of preview posters
