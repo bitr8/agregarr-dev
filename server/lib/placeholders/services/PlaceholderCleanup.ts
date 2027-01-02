@@ -8,6 +8,7 @@ import {
   getPlaceholderRootFolder,
   isInsideSectionPaths,
 } from '@server/lib/placeholders/helpers/placeholderPathHelpers';
+import { unlistedSince } from '@server/lib/placeholders/helpers/placeholderSeason';
 import type { CollectionConfig } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -1802,6 +1803,10 @@ export async function cleanupPlaceholdersForConfig(
         }
 
         const isOrphaned = !sourceTmdbIds.has(placeholder.tmdbId);
+        const seasonUnlistedSince = await unlistedSince(
+          placeholder,
+          !isOrphaned
+        );
 
         // Self-healing: if item is still in source but placeholder file is
         // missing (external deletion, disk issue), remove the DB record so the
@@ -2012,9 +2017,11 @@ export async function cleanupPlaceholdersForConfig(
           );
           let context: { releaseDate?: string } = {};
           try {
-            context = await placeholderContextService.getPlaceholderContext(
-              placeholder
-            );
+            if (!seasonUnlistedSince) {
+              context = await placeholderContextService.getPlaceholderContext(
+                placeholder
+              );
+            }
           } catch (contextError) {
             logger.warn(
               'Failed to fetch context for orphaned placeholder, using creation date',
@@ -2030,8 +2037,11 @@ export async function cleanupPlaceholdersForConfig(
             );
           }
 
-          let windowStartDate: Date = placeholder.createdAt;
-          let windowType = 'creation';
+          let windowStartDate: Date =
+            seasonUnlistedSince ?? placeholder.createdAt;
+          let windowType = seasonUnlistedSince
+            ? 'leaving the list'
+            : 'creation';
 
           if (context.releaseDate) {
             // Check if release date is in the past (item has been released)

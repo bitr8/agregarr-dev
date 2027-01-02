@@ -6,6 +6,7 @@ import {
   findPlexItemsByTmdbIds,
   type LibraryItemsCache,
 } from '@server/lib/collections/core/CollectionUtilities';
+import { isSeasonDownloaded } from '@server/lib/placeholders/helpers/placeholderSeason';
 import logger from '@server/logger';
 
 /**
@@ -248,7 +249,10 @@ export async function discoverPlaceholdersFromMarkers(
       const arrStatus = effectiveTvdbId
         ? showsByTvdbId.get(effectiveTvdbId)
         : undefined;
-      const isDownloadedInArr = arrStatus?.downloaded === true;
+      const isDownloadedInArr = isSeasonDownloaded(
+        arrStatus,
+        marker.seasonNumber
+      );
 
       // Two independent detection methods (mirrors the movie discovery path):
       // 1. Check Plex metadata for real seasons (Season 1+)
@@ -398,7 +402,10 @@ export async function discoverPlaceholdersFromMarkers(
               ])
             ).showsByTvdbId.get(dbRecord.tvdbId)
           : undefined;
-        const isDownloadedInArr = arrStatus?.downloaded === true;
+        const isDownloadedInArr = isSeasonDownloaded(
+          arrStatus,
+          marker.seasonNumber
+        );
 
         // Two independent detection methods (mirrors Tier 1 and movie path):
         // 1. Check Plex metadata for real seasons (Season 1+)

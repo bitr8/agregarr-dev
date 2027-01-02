@@ -2283,7 +2283,7 @@ export function extractTmdbIdFromGuids(
 /**
  * Get all items from a Plex library using pagination
  */
-async function getAllLibraryItems(
+export async function getAllLibraryItems(
   plexClient: PlexAPI,
   libraryKey: string
 ): Promise<LibraryItemsCache[string]> {

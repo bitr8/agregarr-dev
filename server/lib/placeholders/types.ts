@@ -12,6 +12,8 @@ export interface PlaceholderOptions {
   tmdbId: number;
   /** TVDB ID for TV shows */
   tvdbId?: number;
+  /** The upcoming season a TV placeholder stands for */
+  seasonNumber?: number;
   /** Item title */
   title: string;
   /** Release year */

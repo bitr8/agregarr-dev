@@ -2,6 +2,11 @@ import RadarrAPI from '@server/api/servarr/radarr';
 import SonarrAPI from '@server/api/servarr/sonarr';
 import TheMovieDb from '@server/api/themoviedb';
 import type { PlaceholderItem } from '@server/entity/PlaceholderItem';
+import {
+  latestAcross,
+  latestSeasonWithFiles,
+  type ShowFileStatus,
+} from '@server/lib/placeholders/helpers/placeholderSeason';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { determineReleaseDate } from '@server/utils/dateHelpers';
@@ -533,7 +538,7 @@ export class PlaceholderContextService {
     moviesByTmdbId: Map<number, { downloaded: boolean; inRadarr: boolean }>;
     showsByTvdbId: Map<
       number,
-      { downloaded: boolean; inSonarr: boolean; folderName?: string }
+      ShowFileStatus & { inSonarr: boolean; folderName?: string }
     >;
   }> {
     const settings = getSettings();
@@ -543,7 +548,7 @@ export class PlaceholderContextService {
     >();
     const showsByTvdbId = new Map<
       number,
-      { downloaded: boolean; inSonarr: boolean; folderName?: string }
+      ShowFileStatus & { inSonarr: boolean; folderName?: string }
     >();
 
     // Check if we have any movies or TV items to look up
@@ -613,10 +618,13 @@ export class PlaceholderContextService {
                 : undefined;
               // Keep the first folder name we find (don't overwrite with undefined)
               // OR downloaded status across instances - if ANY instance has it, it's downloaded
+              const files = {
+                downloaded: (show.statistics?.episodeFileCount || 0) > 0,
+                latestSeasonWithFiles: latestSeasonWithFiles(show),
+              };
               showsByTvdbId.set(show.tvdbId, {
-                downloaded:
-                  existing?.downloaded ||
-                  (show.statistics?.episodeFileCount || 0) > 0,
+                downloaded: existing?.downloaded || files.downloaded,
+                latestSeasonWithFiles: latestAcross(existing, files),
                 inSonarr: true,
                 folderName: existing?.folderName || folderName,
               });

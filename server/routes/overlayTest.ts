@@ -31,6 +31,7 @@ import {
 } from '@server/lib/overlays/OverlayTemplateRenderer';
 import {
   isPlaceholderSpecialsSeason,
+  placeholderSonarrStatus,
   showPosterPlaceholderResolver,
 } from '@server/lib/overlays/placeholderSeasons';
 import {
@@ -544,6 +545,7 @@ overlayTestRouter.post('/', async (req, res) => {
         radarrPhysicalRelease,
         sonarrMonitoredSeasons: monitoredSeasons,
         sonarrLookupFailed,
+        sonarrSeasons,
         ...status
       } = await checkMonitoringStatus(
         tmdbId,
@@ -552,6 +554,12 @@ overlayTestRouter.post('/', async (req, res) => {
         undefined
       );
       monitoringContext = status;
+      if (isPlaceholder && actualMediaType === 'show' && status.hasFile) {
+        Object.assign(
+          monitoringContext,
+          await placeholderSonarrStatus(tmdbId, sonarrSeasons)
+        );
+      }
       radarrDates = { radarrDigitalRelease, radarrPhysicalRelease };
       sonarrMonitoredSeasons = monitoredSeasons;
       if (sonarrLookupFailed && config.qualityMonitoredSeasonsOnly) {

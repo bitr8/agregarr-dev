@@ -736,6 +736,7 @@ export interface PlaceholderSourceData {
   downloadedDate?: string; // When file was downloaded (for NEW detection)
   isReturning?: boolean; // True if this is a returning show (has previous episodes)
   seasonNumber?: number; // Season number of the upcoming episode
+  placeholderSeason?: number; // Only from Sonarr: TMDB can number seasons differently
   episodeNumber?: number; // Episode number of the upcoming episode
   releaseDateSortValue?: string; // ISO date string for sorting (set during fetchSourceData)
   isEstimatedDate?: boolean; // True if releaseDate is an estimate (theatrical + 3 months)

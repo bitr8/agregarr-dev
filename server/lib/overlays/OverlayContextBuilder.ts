@@ -1984,6 +1984,7 @@ export async function checkMonitoringStatus(
   radarrPhysicalRelease?: string;
   sonarrMonitoredSeasons?: number[];
   sonarrLookupFailed?: boolean;
+  sonarrSeasons?: SonarrSeries['seasons'];
 }> {
   try {
     const settings = getSettings();
@@ -2164,6 +2165,7 @@ export async function checkMonitoringStatus(
               missingEpisodeCount: calculateMissingEpisodeCount(series.seasons),
               sonarrTags: tagNames.length > 0 ? tagNames : undefined,
               sonarrMonitoredSeasons: monitoredSeasonNumbers(series, tvdbId),
+              sonarrSeasons: series.seasons,
               ...(sonarrLookupFailed ? { sonarrLookupFailed } : {}),
             };
           }

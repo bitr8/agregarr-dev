@@ -2,16 +2,29 @@ import type { PlexLibraryItem } from '@server/api/plexapi';
 import { describe, expect, it, vi } from 'vitest';
 
 const mockCheckMonitoringStatus = vi.fn();
-vi.mock('@server/lib/overlays/OverlayContextBuilder', () => ({
-  checkMonitoringStatus: (...args: unknown[]) =>
-    mockCheckMonitoringStatus(...args),
-}));
+vi.mock(
+  '@server/lib/overlays/OverlayContextBuilder',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    checkMonitoringStatus: (...args: unknown[]) =>
+      mockCheckMonitoringStatus(...args),
+  })
+);
+const mockSavedSeason = vi.fn<() => Promise<number | undefined>>();
+vi.mock(
+  '@server/lib/placeholders/helpers/placeholderSeason',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    savedPlaceholderSeason: () => mockSavedSeason(),
+  })
+);
 
 import {
   findPlaceholderShowKeys,
   hasOwnSeasonPoster,
   isPlaceholderSpecialsSeason,
   partitionPlaceholderSeasons,
+  placeholderSonarrStatus,
   plexPlaceholderShowResolver,
   shouldSkipPlaceholderSeason,
   showPosterPlaceholderResolver,
@@ -144,6 +157,33 @@ describe('placeholder Specials season', () => {
   });
 });
 
+const seasons = [
+  [1, 10, 9],
+  [2, 8, 8],
+  [3, 2, 0],
+].map(([seasonNumber, episodeCount, episodeFileCount]) => ({
+  seasonNumber,
+  monitored: true,
+  statistics: { episodeCount, episodeFileCount },
+})) as never;
+
+describe("a placeholder's Sonarr status", () => {
+  it('covers only the season it waits for', async () => {
+    mockSavedSeason.mockResolvedValueOnce(3);
+    expect(await placeholderSonarrStatus(1, seasons)).toEqual({
+      hasFile: false,
+      missingEpisodeCount: 2,
+    });
+  });
+
+  it('changes nothing without a saved season or when it cannot be read', async () => {
+    mockSavedSeason.mockResolvedValueOnce(undefined);
+    expect(await placeholderSonarrStatus(1, seasons)).toEqual({});
+    mockSavedSeason.mockRejectedValueOnce(new Error('db'));
+    expect(await placeholderSonarrStatus(1, seasons)).toEqual({});
+  });
+});
+
 describe("the show poster's placeholder verdict", () => {
   const plexWith = (seasonIndexes: number[]) =>
     ({
@@ -169,6 +209,20 @@ describe("the show poster's placeholder verdict", () => {
       undefined,
       undefined
     );
+  });
+
+  it('stays a placeholder while Sonarr only has older seasons', async () => {
+    const verdict = async (saved: number | undefined) => {
+      mockSavedSeason.mockResolvedValueOnce(saved);
+      mockCheckMonitoringStatus.mockResolvedValueOnce({
+        hasFile: true,
+        sonarrSeasons: seasons,
+      });
+      return showPosterPlaceholderResolver(plexWith([0]))('show');
+    };
+    expect(await verdict(3)).toBe(true);
+    expect(await verdict(2)).toBe(false);
+    expect(await verdict(undefined)).toBe(false);
   });
 
   it('looks up only candidate shows when full sync knows them', async () => {

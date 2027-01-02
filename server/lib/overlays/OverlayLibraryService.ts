@@ -95,6 +95,7 @@ import {
   findPlaceholderShowKeys,
   isPlaceholderSpecialsSeason,
   partitionPlaceholderSeasons,
+  placeholderSonarrStatus,
   PLACEHOLDER_SEASON_SKIP_MESSAGE,
   plexPlaceholderShowResolver,
   showPosterPlaceholderResolver,
@@ -4172,6 +4173,7 @@ class OverlayLibraryService {
           radarrPhysicalRelease,
           sonarrMonitoredSeasons: monitoredSeasons,
           sonarrLookupFailed,
+          sonarrSeasons,
           ...status
         } = await checkMonitoringStatus(
           tmdbId,
@@ -4180,6 +4182,12 @@ class OverlayLibraryService {
           this.sonarrSeriesCache
         );
         monitoringContext = status;
+        if (isPlaceholder && actualMediaType === 'show' && status.hasFile) {
+          Object.assign(
+            monitoringContext,
+            await placeholderSonarrStatus(tmdbId, sonarrSeasons)
+          );
+        }
         radarrDates = { radarrDigitalRelease, radarrPhysicalRelease };
         sonarrMonitoredSeasons = monitoredSeasons;
         // Rendering the whole-series rollup instead would flip the badge

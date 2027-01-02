@@ -438,6 +438,7 @@ async function createTVPlaceholder(
     year,
     tmdbId: options.tmdbId,
     tvdbId: options.tvdbId,
+    seasonNumber: options.seasonNumber,
   });
 
   logger.info('Created TV show placeholder', {
@@ -771,6 +772,8 @@ export interface PlaceholderMarker {
   year?: number;
   tmdbId?: number; // Optional for backward compatibility with old markers
   tvdbId?: number;
+  seasonNumber?: number; // The upcoming season this placeholder stands for
+  // Also set when a season's placeholder drops off its list (unlistedSince).
   // Set by the global orphan sweep on first sighting of a record-less but
   // Agregarr-marked file; the deletion grace runs from here. Cleared by the
   // creation short-circuit when the item is resumed (proof it is still wanted),

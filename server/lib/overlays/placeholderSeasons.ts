@@ -1,7 +1,15 @@
 import type PlexAPI from '@server/api/plexapi';
 import type { PlexLibraryItem } from '@server/api/plexapi';
 import type { SonarrSeries } from '@server/api/servarr/sonarr';
-import { checkMonitoringStatus } from '@server/lib/overlays/OverlayContextBuilder';
+import {
+  calculateMissingEpisodeCount,
+  checkMonitoringStatus,
+} from '@server/lib/overlays/OverlayContextBuilder';
+import {
+  isSeasonDownloaded,
+  latestSeasonWithFiles,
+  savedPlaceholderSeason,
+} from '@server/lib/placeholders/helpers/placeholderSeason';
 import { placeholderContextService } from '@server/lib/placeholders/services/PlaceholderContextService';
 
 export const PLACEHOLDER_SEASON_SKIP_MESSAGE =
@@ -118,6 +126,27 @@ export function plexPlaceholderShowResolver(
   };
 }
 
+/** A placeholder's Sonarr status for the season it waits for, so older seasons kept elsewhere don't count. */
+export async function placeholderSonarrStatus(
+  tmdbId: number,
+  seasons: SonarrSeries['seasons'] | undefined
+): Promise<{ hasFile?: boolean; missingEpisodeCount?: number }> {
+  const season = await savedPlaceholderSeason(tmdbId).catch(() => undefined);
+  if (!season || !seasons) return {};
+  return {
+    hasFile: isSeasonDownloaded(
+      {
+        downloaded: true,
+        latestSeasonWithFiles: latestSeasonWithFiles({ seasons }),
+      },
+      season
+    ),
+    missingEpisodeCount: calculateMissingEpisodeCount(
+      seasons.filter((s) => s.seasonNumber >= season)
+    ),
+  };
+}
+
 /** The show poster's verdict: the placeholder check, overridden when Sonarr has a file. */
 export function showPosterPlaceholderResolver(
   plexApi: Pick<PlexAPI, 'getMetadata'>,
@@ -135,13 +164,16 @@ export function showPosterPlaceholderResolver(
       if (!placeholderContextService.isPlaceholderItem(show)) return false;
       const tmdbGuid = show.Guid?.find((g) => g.id?.startsWith('tmdb://'));
       if (!tmdbGuid) return true;
-      const { hasFile } = await checkMonitoringStatus(
-        Number(tmdbGuid.id.slice('tmdb://'.length)),
+      const tmdbId = Number(tmdbGuid.id.slice('tmdb://'.length));
+      const { hasFile, sonarrSeasons } = await checkMonitoringStatus(
+        tmdbId,
         'show',
         undefined,
         sonarrCache
       );
-      return hasFile !== true;
+      if (!hasFile) return true;
+      const own = await placeholderSonarrStatus(tmdbId, sonarrSeasons);
+      return own.hasFile === false;
     } catch {
       return false;
     }

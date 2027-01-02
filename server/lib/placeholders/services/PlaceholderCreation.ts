@@ -9,6 +9,7 @@ import { ComingSoonItem } from '@server/entity/ComingSoonItem';
 import {
   findPlexItemsByTitle,
   findPlexItemsByTmdbIds,
+  getAllLibraryItems,
 } from '@server/lib/collections/core/CollectionUtilities';
 import type {
   CollectionItem,
@@ -17,6 +18,10 @@ import type {
   PlaceholderSourceData,
 } from '@server/lib/collections/core/types';
 import { isInsideSectionPaths } from '@server/lib/placeholders/helpers/placeholderPathHelpers';
+import {
+  folderHasRealContent,
+  isSeasonDownloaded,
+} from '@server/lib/placeholders/helpers/placeholderSeason';
 import { ensurePlexVersion, plexVersionKnown } from '@server/lib/plexVersion';
 import type { CollectionConfig, Library } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
@@ -246,6 +251,9 @@ export async function processPlaceholdersForMissingItems(
 
   const itemsNotDownloaded: MissingItem[] = [];
   let skippedAlreadyDownloaded = 0;
+  let libraryShows: ReturnType<typeof getAllLibraryItems> | undefined;
+  const getLibraryShows = () =>
+    (libraryShows ??= getAllLibraryItems(plexClient, config.libraryId));
 
   for (const item of filteredMissingItems) {
     let isDownloaded = false;
@@ -255,7 +263,19 @@ export async function processPlaceholdersForMissingItems(
       isDownloaded = radarrStatus?.downloaded ?? false;
     } else if (item.mediaType === 'tv' && item.tvdbId) {
       const sonarrStatus = showsByTvdbId.get(item.tvdbId);
-      isDownloaded = sonarrStatus?.downloaded ?? false;
+      isDownloaded = isSeasonDownloaded(
+        sonarrStatus,
+        upcomingSonarrSeason(item)
+      );
+      if (!isDownloaded && sonarrStatus?.downloaded) {
+        isDownloaded = await realShowIsHere(
+          plexClient,
+          config.libraryId,
+          item,
+          getLibraryShows,
+          sonarrStatus.folderName
+        );
+      }
     }
 
     if (isDownloaded) {
@@ -314,8 +334,13 @@ export async function processPlaceholdersForMissingItems(
 
   // Filter sourceData to match remaining items
   const remainingTmdbIds = new Set(itemsToCreate.map((i) => i.tmdbId));
-  const remainingSourceData = filteredSourceData.filter((s) =>
-    remainingTmdbIds.has(s.tmdbId)
+  const remainingSourceData = filteredSourceData.filter(
+    (s) =>
+      remainingTmdbIds.has(s.tmdbId) &&
+      (!s.placeholderSeason ||
+        itemsToCreate.some(
+          (i) => i.tmdbId === s.tmdbId && i.seasonNumber === s.placeholderSeason
+        ))
   );
 
   // Build a map of TVDB ID -> Sonarr folder name for TV shows
@@ -447,6 +472,59 @@ export function classifyRecordlessPlaceholder({
   return 'delete';
 }
 
+/** The season a Sonarr item is waiting for. */
+function upcomingSonarrSeason(item: MissingItem): number | undefined {
+  return item.source === 'sonarr' ? item.seasonNumber : undefined;
+}
+
+/** Whether the real show is in this library or its folder, where a trailer must not go; unknown counts as yes. */
+async function realShowIsHere(
+  plexClient: PlexAPI,
+  libraryId: string,
+  item: MissingItem,
+  getLibraryShows: () => ReturnType<typeof getAllLibraryItems>,
+  folderName?: string
+): Promise<boolean> {
+  const { getPlaceholderRootFolder } = await import(
+    '@server/lib/placeholders/helpers/placeholderPathHelpers'
+  );
+  const { placeholderContextService } = await import(
+    '@server/lib/placeholders/services/PlaceholderContextService'
+  );
+  try {
+    const root = getPlaceholderRootFolder(libraryId, 'tv');
+    if (
+      root &&
+      folderName &&
+      (await folderHasRealContent(path.join(root, folderName)))
+    ) {
+      return true;
+    }
+    // Plex can hold a show without a TMDB id, which makes it look missing
+    const title = item.title.toLowerCase().trim();
+    const shows = (await getLibraryShows()).filter(
+      (show) =>
+        show.Guid?.some((guid) => guid.id === `tvdb://${item.tvdbId}`) ||
+        (show.title.toLowerCase().trim() === title &&
+          !show.Guid?.some((guid) => guid.id.startsWith('tmdb://')))
+    );
+    for (const show of shows) {
+      const metadata = await plexClient.getMetadata(show.ratingKey, {
+        includeChildren: true,
+      });
+      if (!placeholderContextService.isPlaceholderItem(metadata)) return true;
+    }
+    return false;
+  } catch (error) {
+    logger.warn('Could not check for the real show, skipping its placeholder', {
+      label: 'PlaceholderService',
+      title: item.title,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return true;
+  }
+}
+
 /**
  * Convert MissingItem array to PlaceholderSourceData array
  * This allows any collection type to provide placeholder metadata
@@ -486,6 +564,7 @@ function missingItemsToPlaceholderSourceData(
       monitored: item.monitored ?? false,
       isEstimatedDate: item.isEstimatedDate,
       seasonNumber: item.seasonNumber,
+      placeholderSeason: upcomingSonarrSeason(item),
       episodeNumber: item.episodeNumber,
       // These will be calculated during placeholder creation
       releaseDateSortValue: undefined,
@@ -666,6 +745,7 @@ export async function createPlaceholderFile(
   const result = await createPlaceholder({
     tmdbId: sourceItem.tmdbId,
     tvdbId: sourceItem.tvdbId,
+    seasonNumber: sourceItem.placeholderSeason,
     title: sourceItem.title,
     year: sourceItem.year,
     mediaType: sourceItem.mediaType,
